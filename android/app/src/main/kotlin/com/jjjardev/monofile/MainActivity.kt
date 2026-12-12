@@ -1,0 +1,95 @@
+package com.jjjardev.monofile
+
+import android.content.Intent
+import android.net.Uri
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+class MainActivity : FlutterActivity() {
+    private var pendingText: String? = null
+    private var pendingSource: String = "shared"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "takePayload") {
+                    val text = pendingText
+                    val source = pendingSource
+                    pendingText = null
+                    result.success(mapOf("text" to text, "source" to source))
+                } else {
+                    result.notImplemented()
+                }
+            }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        try {
+            when (intent.action) {
+                Intent.ACTION_SEND -> {
+                    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (!text.isNullOrBlank()) {
+                        pendingText = text
+                        pendingSource = "shared text"
+                        return
+                    }
+                    val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    if (stream != null) readUri(stream, "shared file")
+                }
+                Intent.ACTION_SEND_MULTIPLE -> {
+                    val streams = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                    val first = streams?.firstOrNull()
+                    if (first != null) readUri(first, "shared file")
+                }
+                Intent.ACTION_VIEW -> {
+                    val data = intent.data
+                    if (data != null) readUri(data, "opened file")
+                }
+            }
+        } catch (_: Exception) {
+            // Malformed share payloads are dropped; the Dart side shows nothing.
+        }
+    }
+
+    private fun readUri(uri: Uri, source: String) {
+        val scheme = uri.scheme
+        val text: String? = when (scheme) {
+            "content", "file" -> contentResolver.openInputStream(uri)?.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+            else -> null
+        }
+        if (!text.isNullOrBlank()) {
+            pendingText = text
+            pendingSource = source
+            return
+        }
+        // Fall back to copying into cache and reading as malformed-tolerant UTF-8.
+        try {
+            val tmp = File(cacheDir, "intake-${System.currentTimeMillis()}.txt")
+            contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { out -> input.copyTo(out) }
+            }
+            if (tmp.exists()) {
+                pendingText = tmp.readText(Charsets.UTF_8)
+                pendingSource = source
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        private const val CHANNEL = "com.jjjardev.monofile/intake"
+    }
+}

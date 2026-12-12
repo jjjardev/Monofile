@@ -1,0 +1,163 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../prompt_kit.dart';
+import '../storage.dart';
+
+class PromptKitScreen extends StatefulWidget {
+  final MonofileStore store;
+  const PromptKitScreen({super.key, required this.store});
+
+  @override
+  State<PromptKitScreen> createState() => _PromptKitScreenState();
+}
+
+class _PromptKitScreenState extends State<PromptKitScreen> {
+  bool _includeRows = false;
+
+  Future<void> _showPrompt(String title, String text) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: SelectableText(text,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Prompt copied.')));
+              }
+            },
+            child: const Text('Copy'),
+          ),
+          FilledButton(
+            onPressed: () => SharePlus.instance.share(ShareParams(text: text, subject: title)),
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _improve() async {
+    if (widget.store.apps.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Install an app first, then improve it.')));
+      return;
+    }
+    final app = await showDialog<dynamic>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Improve which app?'),
+        children: widget.store.apps
+            .map((a) => SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, a),
+                  child: Text('${a.name} (schema ${a.schemaVersion})'),
+                ))
+            .toList(),
+      ),
+    );
+    if (app == null || !mounted) return;
+    final code = await widget.store.codeFile(app).readAsString();
+    final schemaText = await widget.store
+        .sampleSchemaAndRows(app, includeRows: _includeRows);
+    final manifestJson = jsonEncode({
+      'name': app.name,
+      'version': app.version,
+      'schemaVersion': app.schemaVersion,
+      'manifestId': app.manifestId,
+    });
+    final prompt = buildImprovePrompt(
+      code: code,
+      manifestJson: manifestJson,
+      schemaVersion: app.schemaVersion,
+      includeSampleRows: _includeRows,
+      sampleRowsText: schemaText,
+    );
+    if (!mounted) return;
+    await _showPrompt('Improve ${app.name}', prompt);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Monofile Builder')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text(
+            'Copy a prompt into any AI (ChatGPT, Claude, Gemini, …). '
+            'The AI writes one file that runs in Monofile, offline, '
+            'with its own private database.',
+          ),
+          const SizedBox(height: 8),
+          Text('Prompt stamp: $promptVersionStamp',
+              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 16),
+          _tile(
+            icon: Icons.web,
+            title: 'New HTML app',
+            subtitle:
+                '${wordCount(variantNewHtml())} words · ready now',
+            onTap: () => _showPrompt('New HTML app', variantNewHtml()),
+          ),
+          _tile(
+            icon: Icons.upgrade,
+            title: 'Improve this app',
+            subtitle: 'Sends current code + real schema; '
+                'sample rows only if you opt in below',
+            onTap: _improve,
+          ),
+          SwitchListTile(
+            title: const Text('Include sample rows in Improve prompt'),
+            subtitle: const Text(
+                'Off by default (D32). Rows may contain personal data sent to an external AI.'),
+            value: _includeRows,
+            onChanged: (v) => setState(() => _includeRows = v),
+          ),
+          _tile(
+            icon: Icons.terminal,
+            title: 'New Python app',
+            subtitle: 'Phase 2 — runtime gated by device spike',
+            onTap: () => _showPrompt('New Python app (phase 2)', variantNewPython()),
+          ),
+          _tile(
+            icon: Icons.merge_type,
+            title: 'New hybrid app',
+            subtitle: 'Phase 2 — HTML interface + Python logic',
+            onTap: () => _showPrompt('New hybrid app (phase 2)', variantHybrid()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Card(
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.copy),
+        onTap: onTap,
+      ),
+    );
+  }
+}

@@ -1,0 +1,259 @@
+import 'dart:convert';
+
+enum AppFormat { html, python, hybrid }
+
+AppFormat detectFormat(String content) {
+  final lower = content.toLowerCase();
+  final hasPythonBlock = lower.contains('type="text/python"') ||
+      lower.contains("type='text/python'") ||
+      lower.contains('type="text/py"');
+  final hasHtml = lower.contains('<!doctype html') ||
+      lower.contains('<html') ||
+      lower.contains('<head') ||
+      lower.contains('<body') ||
+      lower.contains('<script') ||
+      lower.contains('<div');
+  if (hasHtml && hasPythonBlock) return AppFormat.hybrid;
+  if (hasHtml) return AppFormat.html;
+  return AppFormat.python;
+}
+
+class Migration {
+  final int to;
+  final String sql;
+  const Migration(this.to, this.sql);
+  factory Migration.fromJson(Map<String, dynamic> j) =>
+      Migration((j['to'] as num).toInt(), j['sql'] as String);
+}
+
+class Manifest {
+  final String? id;
+  final String name;
+  final String version;
+  final String minHost;
+  final List<String> runtime;
+  final List<String> permissions;
+  final List<String> networkAllowlist;
+  final int schemaVersion;
+  final List<Migration> migrations;
+  const Manifest({
+    this.id,
+    required this.name,
+    this.version = '1.0',
+    this.minHost = '1.0',
+    this.runtime = const [],
+    this.permissions = const [],
+    this.networkAllowlist = const [],
+    this.schemaVersion = 0,
+    this.migrations = const [],
+  });
+}
+
+Manifest? parseManifest(String content) {
+  final patterns = [
+    RegExp(
+        r'''<script[^>]*id=["']monofile-manifest["'][^>]*>(.*?)</script>''',
+        caseSensitive: false, dotAll: true),
+    RegExp(
+        r'''<script[^>]*type=["']application/json["'][^>]*data-monofile=["'][^>]*>(.*?)</script>''',
+        caseSensitive: false, dotAll: true),
+  ];
+  for (final re in patterns) {
+    final m = re.firstMatch(content);
+    if (m == null) continue;
+    try {
+      final j = jsonDecode(m.group(1)!.trim()) as Map<String, dynamic>;
+      final network = j['network'];
+      final schema = (j['schema'] as Map?)?.cast<String, dynamic>();
+      return Manifest(
+        id: j['id'] as String?,
+        name: (j['name'] ?? 'Untitled app') as String,
+        version: (j['version'] ?? '1.0').toString(),
+        minHost: (j['minHost'] ?? '1.0').toString(),
+        runtime: ((j['runtime'] as List?) ?? []).map((e) => e.toString()).toList(),
+        permissions:
+            ((j['permissions'] as List?) ?? []).map((e) => e.toString()).toList(),
+        networkAllowlist: network is Map
+            ? (((network['allowlist'] as List?) ?? []).map((e) => e.toString()).toList())
+            : <String>[],
+        schemaVersion: ((schema?['version'] as num?)?.toInt() ?? 0),
+        migrations: (((schema?['migrations'] as List?) ?? [])
+            .map((e) => Migration.fromJson((e as Map).cast<String, dynamic>()))
+            .toList()),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/// Parses the in-file Monofile Builder header block (HTML comment or
+/// leading `#` comment lines in Python files).
+Map<String, String> parseHeader(String content) {
+  final out = <String, String>{};
+  final text = content.length > 8192 ? content.substring(0, 8192) : content;
+  for (final line in text.split('\n')) {
+    final m = RegExp(r'^\s*(?:<!--|#)?\s*([A-Za-z][A-Za-z0-9-]*):\s*(.+?)\s*(?:-->)?\s*$')
+        .firstMatch(line);
+    if (m != null) out[m.group(1)!] = m.group(2)!;
+  }
+  return out;
+}
+
+String? titleOf(String content) {
+  final m = RegExp(r'<title[^>]*>(.*?)</title>', caseSensitive: false, dotAll: true)
+      .firstMatch(content);
+  return m?.group(1)?.trim();
+}
+
+/// Numeric dotted-version comparison with zero-padding.
+/// Returns true when [required] <= [host].
+bool minHostAllowed(String required, String host) {
+  List<int> parts(String v) =>
+      v.split('.').map((p) => int.tryParse(p.trim()) ?? 0).toList();
+  final a = parts(required), b = parts(host);
+  final n = a.length > b.length ? a.length : b.length;
+  for (var i = 0; i < n; i++) {
+    final av = i < a.length ? a[i] : 0;
+    final bv = i < b.length ? b[i] : 0;
+    if (av != bv) return av < bv;
+  }
+  return true;
+}
+
+final _deniedSqlWords = RegExp(
+    r'\b(ATTACH|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE)\b',
+    caseSensitive: false);
+final _firstWord = RegExp(r'^\s*([A-Za-z]+)');
+
+/// Bridge statement allowlist (D54): single statement, first keyword in
+/// SELECT/INSERT/UPDATE/DELETE/WITH, no DDL/ATTACH/PRAGMA/VACUUM tokens.
+bool statementAllowed(String sql) {
+  var s = sql.trim();
+  if (s.isEmpty) return false;
+  if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
+  // Ignore content inside string literals for shape checks.
+  final stripped = s.replaceAll(RegExp(r"'([^']|'')*'") , "''");
+  if (stripped.contains(';')) return false;
+  final m = _firstWord.firstMatch(s);
+  if (m == null) return false;
+  const allowed = {'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'WITH'};
+  if (!allowed.contains(m.group(1)!.toUpperCase())) return false;
+  if (_deniedSqlWords.hasMatch(stripped)) return false;
+  return true;
+}
+
+/// Validates that the migrations in (from, to] form a contiguous chain
+/// from [from]+1 to [to].
+bool chainComplete(List<Migration> migrations, int from, int target) {
+  if (target <= from) return true;
+  final sorted = migrations.where((m) => m.to > from && m.to <= target).toList()
+    ..sort((a, b) => a.to.compareTo(b.to));
+  var expect = from + 1;
+  for (final mig in sorted) {
+    if (mig.to != expect) return false;
+    expect++;
+  }
+  return expect == target + 1;
+}
+
+List<Migration> planMigrations(List<Migration> all, int from, int to) {
+  return all.where((m) => m.to > from && m.to <= to).toList()
+    ..sort((a, b) => a.to.compareTo(b.to));
+}
+
+/// Plain-language summary lines for a migration set (D7/D45, DC-4).
+List<String> migrationSummary(List<Migration> migrations) {
+  final out = <String>[];
+  final createTable = RegExp(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
+  final addColumn = RegExp(r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+ADD\s+COLUMN\s+["`\[]?(\w+)', caseSensitive: false);
+  final dropTable = RegExp(r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
+  final createIndex = RegExp(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
+  for (final mig in migrations) {
+    final sql = mig.sql;
+    var matched = false;
+    for (final m in createTable.allMatches(sql)) {
+      out.add('Creates a new table: ${m.group(1)}'); matched = true;
+    }
+    for (final m in addColumn.allMatches(sql)) {
+      out.add('Adds a ${m.group(2)} column to ${m.group(1)}'); matched = true;
+    }
+    for (final m in dropTable.allMatches(sql)) {
+      out.add('WARNING: drops table ${m.group(1)} (data in it will be removed)'); matched = true;
+    }
+    for (final m in createIndex.allMatches(sql)) {
+      out.add('Adds an index: ${m.group(1)}'); matched = true;
+    }
+    if (!matched) out.add('Changes the database (version ${mig.to})');
+  }
+  return out;
+}
+
+class AppMeta {
+  final String uuid;
+  String? manifestId;
+  String name;
+  String version;
+  int schemaVersion;
+  List<String> tags;
+  String format; // 'html' | 'python' | 'hybrid'
+  String source;
+  String contentHash;
+  DateTime createdAt;
+  DateTime lastOpenedAt;
+  bool exportedWithData;
+  List<String> approvedPermissions; // persistently approved capability names
+  List<String> approvedHosts; // persistently approved network hosts
+
+  AppMeta({
+    required this.uuid,
+    this.manifestId,
+    required this.name,
+    this.version = '1.0',
+    this.schemaVersion = 0,
+    this.tags = const [],
+    required this.format,
+    required this.source,
+    required this.contentHash,
+    required this.createdAt,
+    required this.lastOpenedAt,
+    this.exportedWithData = false,
+    this.approvedPermissions = const [],
+    this.approvedHosts = const [],
+  });
+
+  Map<String, dynamic> toJson() => {
+        'uuid': uuid,
+        'manifestId': manifestId,
+        'name': name,
+        'version': version,
+        'schemaVersion': schemaVersion,
+        'tags': tags,
+        'format': format,
+        'source': source,
+        'contentHash': contentHash,
+        'createdAt': createdAt.toIso8601String(),
+        'lastOpenedAt': lastOpenedAt.toIso8601String(),
+        'approvedPermissions': approvedPermissions,
+        'approvedHosts': approvedHosts,
+      };
+
+  factory AppMeta.fromJson(Map<String, dynamic> j) => AppMeta(
+        uuid: j['uuid'] as String,
+        manifestId: j['manifestId'] as String?,
+        name: j['name'] as String,
+        version: (j['version'] ?? '1.0').toString(),
+        schemaVersion: ((j['schemaVersion'] as num?)?.toInt() ?? 0),
+        tags: (((j['tags'] as List?) ?? []).map((e) => e.toString()).toList()),
+        format: j['format'] as String,
+        source: (j['source'] ?? 'file') as String,
+        contentHash: (j['contentHash'] ?? '') as String,
+        createdAt: DateTime.tryParse(j['createdAt']?.toString() ?? '') ?? DateTime.now(),
+        lastOpenedAt: DateTime.tryParse(j['lastOpenedAt']?.toString() ?? '') ?? DateTime.now(),
+        approvedPermissions:
+            (((j['approvedPermissions'] as List?) ?? []).map((e) => e.toString()).toList()),
+        approvedHosts:
+            (((j['approvedHosts'] as List?) ?? []).map((e) => e.toString()).toList()),
+      );
+}

@@ -1,0 +1,160 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:monofile/export_block.dart';
+import 'package:monofile/models.dart';
+import 'package:monofile/prompt_kit.dart';
+
+void main() {
+  group('format detection (D3)', () {
+    test('html detected by content', () {
+      expect(detectFormat('<!doctype html><html><body>x</body></html>'),
+          AppFormat.html);
+    });
+    test('python detected', () {
+      expect(detectFormat('import sys\nprint(sys.argv)'), AppFormat.python);
+    });
+    test('hybrid detected', () {
+      expect(
+          detectFormat(
+              '<html><script type="text/python">print(1)</script></html>'),
+          AppFormat.hybrid);
+    });
+  });
+
+  group('manifest parsing (D22)', () {
+    const sample = '''
+<html><head>
+<script type="application/json" id="monofile-manifest">
+{"id":"com.example.todo","name":"Todo","version":"1.2.0","minHost":"1.0",
+ "runtime":["html"],"permissions":["notifications"],
+ "network":{"mode":"deny","allowlist":["api.example.com"]},
+ "schema":{"version":2,"migrations":[
+   {"to":1,"sql":"CREATE TABLE t (id INTEGER PRIMARY KEY);"},
+   {"to":2,"sql":"ALTER TABLE t ADD COLUMN title TEXT;"}]}}
+</script></head><body>x</body></html>''';
+    test('parses all fields', () {
+      final m = parseManifest(sample)!;
+      expect(m.id, 'com.example.todo');
+      expect(m.name, 'Todo');
+      expect(m.permissions, ['notifications']);
+      expect(m.networkAllowlist, ['api.example.com']);
+      expect(m.schemaVersion, 2);
+      expect(m.migrations, hasLength(2));
+    });
+    test('missing manifest is null, not an error', () {
+      expect(parseManifest('<html><body>hi</body></html>'), isNull);
+    });
+  });
+
+  group('minHost comparison (D62)', () {
+    test('numeric with zero padding', () {
+      expect(minHostAllowed('1.0', '1.0.0'), isTrue);
+      expect(minHostAllowed('1.0.1', '1.0'), isFalse);
+      expect(minHostAllowed('0.9', '1.0'), isTrue);
+      expect(minHostAllowed('2', '1.0'), isFalse);
+      expect(minHostAllowed('1.0', '10.0'), isTrue);
+    });
+  });
+
+  group('statement allowlist (D54)', () {
+    test('allows data statements', () {
+      expect(statementAllowed('SELECT * FROM t WHERE id=?'), isTrue);
+      expect(statementAllowed("INSERT INTO t VALUES ('a;b')"), isTrue);
+      expect(statementAllowed('UPDATE t SET x=1;'), isTrue);
+      expect(statementAllowed('DELETE FROM t WHERE id=1'), isTrue);
+    });
+    test('denies DDL and control', () {
+      expect(statementAllowed('DROP TABLE t'), isFalse);
+      expect(statementAllowed('CREATE TABLE t (id INTEGER)'), isFalse);
+      expect(statementAllowed('ATTACH DATABASE "x.db" AS x'), isFalse);
+      expect(statementAllowed('PRAGMA wal_checkpoint'), isFalse);
+      expect(statementAllowed('VACUUM'), isFalse);
+      expect(statementAllowed('SELECT 1; DROP TABLE t'), isFalse);
+      expect(statementAllowed('BEGIN'), isFalse);
+    });
+  });
+
+  group('migration chain (D59)', () {
+    final migs = [const Migration(1, 'CREATE TABLE t(id INTEGER);'), const Migration(2, 'ALTER TABLE t ADD COLUMN x TEXT;')];
+    test('complete chain validates', () {
+      expect(chainComplete(migs, 0, 2), isTrue);
+      expect(chainComplete(migs, 1, 2), isTrue);
+      expect(planMigrations(migs, 1, 2), hasLength(1));
+    });
+    test('gap fails', () {
+      expect(chainComplete([const Migration(2, 'SELECT 1')], 0, 2), isFalse);
+    });
+    test('summary is plain language', () {
+      final s = migrationSummary(migs).join(' ');
+      expect(s, contains('Creates a new table: t'));
+      expect(s, contains('Adds a x column to t'));
+    });
+  });
+
+  group('export block (D58)', () {
+    test('roundtrip html', () {
+      final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
+      final out = encodeExport(
+          code: '<html></html>', dbBytes: bytes, schemaVersion: 3, isHtml: true);
+      final back = decodeExport(out)!;
+      expect(back.bytes, bytes);
+      expect(back.schemaVersion, 3);
+      expect(stripExportBlock(out), contains('<html></html>'));
+      expect(stripExportBlock(out), isNot(contains('monofile:data')));
+    });
+    test('roundtrip python', () {
+      final bytes = Uint8List.fromList([1, 2, 3, 250]);
+      final out = encodeExport(
+          code: 'print(1)', dbBytes: bytes, schemaVersion: 1, isHtml: false);
+      expect(decodeExport(out)!.bytes, bytes);
+    });
+    test('corrupt checksum rejected', () {
+      final bytes = Uint8List.fromList(utf8.encode('abc'));
+      final out = encodeExport(
+          code: '<html/>', dbBytes: bytes, schemaVersion: 1, isHtml: true);
+      final tampered = out.replaceFirst('sha256:', 'sha256:0');
+      expect(() => decodeExport(tampered), throwsFormatException);
+    });
+  });
+
+  group('Monofile Builder prompt kit (D42-D51)', () {
+    test('word budgets', () {
+      expect(wordCount(variantNewHtml()), lessThanOrEqualTo(1650));
+      expect(wordCount(variantNewPython()), lessThanOrEqualTo(1650));
+      expect(wordCount(variantHybrid()), lessThanOrEqualTo(1650));
+    });
+    test('no TAM jargon in user-facing prompts', () {
+      for (final p in [
+        variantNewHtml(),
+        variantNewPython(),
+        variantHybrid(),
+        buildImprovePrompt(
+            code: 'x', manifestJson: '{}', schemaVersion: 1),
+      ]) {
+        expect(p.contains('TAM'), isFalse);
+        expect(p, contains('Monofile Builder'));
+      }
+    });
+    test('improve prompt: schema by default, rows opt-in (D32)', () {
+      final noRows = buildImprovePrompt(
+          code: 'CODE', manifestJson: '{}', schemaVersion: 2);
+      expect(noRows, contains('CURRENT FILE:'));
+      expect(noRows, contains('SAMPLE ROWS: not included'));
+      final withRows = buildImprovePrompt(
+          code: 'CODE',
+          manifestJson: '{}',
+          schemaVersion: 2,
+          includeSampleRows: true,
+          sampleRowsText: 'TABLE t (id)');
+      expect(withRows, contains('TABLE t (id)'));
+    });
+    test('prompt names bridge contract', () {
+      final p = variantNewHtml();
+      expect(p, contains('monofile.db.query'));
+      expect(p, contains('CHECK '));
+      expect(p, contains('Migration rules'));
+    });
+  });
+}
