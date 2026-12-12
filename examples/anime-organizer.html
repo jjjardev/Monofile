@@ -1,0 +1,461 @@
+<!-- Monofile-Builder: 1
+Intent: Track and organize the anime you watch — status, episode progress, and totals — for anime fans.
+App-Id: com.monofile.animeorganizer
+App-Version: 1.0.1
+Schema-Version: 1
+Permissions: none
+Network: deny
+Changelog: 1.0.0 initial release
+1.0.1 fixed add form: missing episodes/status fields and submit button
+-->
+
+<!doctype html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f1117">
+<title>Anime Organizer</title>
+<script type="application/json" id="monofile-manifest">
+{"id":"com.monofile.animeorganizer","name":"Anime Organizer","version":"1.0.1","minHost":"1.0",
+ "runtime":["html"],"permissions":[],"network":{"mode":"deny","allowlist":[]},
+ "schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE anime (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'plan', episodes_watched INTEGER NOT NULL DEFAULT 0, episodes_total INTEGER);"}]}}
+</script>
+<style>
+  :root{
+    --bg:#0f1117; --card:#181b24; --card2:#1f2331; --text:#e8eaf0; --muted:#9aa3b8;
+    --accent:#7c6cf0; --danger:#ef5b6b; --line:#2a2f3f;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:16px; line-height:1.4; padding-bottom:36px;
+    -webkit-text-size-adjust:100%;
+  }
+  header{padding:18px 16px 10px}
+  h1{font-size:1.35rem; margin:0 0 4px; letter-spacing:.02em}
+  .stats{margin:0; color:var(--muted); font-size:.85rem; min-height:1.3em}
+  main{padding:0 16px}
+  form{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px}
+  label{display:block; font-size:.75rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 6px}
+  input,select{
+    width:100%; min-height:48px; padding:10px 12px; border-radius:10px;
+    border:1px solid var(--line); background:var(--card2); color:var(--text);
+    font-size:1rem; font-family:inherit; margin:0 0 12px;
+  }
+  input::placeholder{color:#6b7488}
+  input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+  button{font-family:inherit; font-size:1rem; cursor:pointer}
+  .row2{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  .row2 input,.row2 select{margin-bottom:12px}
+  .primary{
+    width:100%; min-height:48px; border:0; border-radius:10px;
+    background:var(--accent); color:#fff; font-weight:600; letter-spacing:.02em;
+  }
+  .primary:active{background:#6a5ae0}
+  .primary:disabled{opacity:.55}
+  #filters{display:flex; gap:8px; overflow-x:auto; padding:2px 0 10px; -webkit-overflow-scrolling:touch}
+  .chip{
+    flex:0 0 auto; min-height:48px; padding:0 16px; border-radius:24px;
+    border:1px solid var(--line); background:var(--card); color:var(--muted);
+    font-size:.9rem; white-space:nowrap;
+  }
+  .chip.active{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600}
+  #msg{margin:0 0 12px; font-size:.9rem; color:var(--danger)}
+  #msg:empty{display:none}
+  #list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px}
+  #list li{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 14px}
+  #list li.state{
+    background:transparent; border:1px dashed var(--line); color:var(--muted);
+    text-align:center; padding:32px 14px; font-size:.95rem;
+  }
+  .top{display:flex; align-items:flex-start; gap:10px}
+  .item-title{flex:1 1 auto; font-weight:600; font-size:1.05rem; word-break:break-word}
+  .del{
+    flex:0 0 auto; min-height:48px; min-width:48px; padding:0 12px;
+    border-radius:10px; border:1px solid var(--line); background:transparent;
+    color:var(--muted); font-size:.85rem;
+  }
+  .del.arm{background:var(--danger); border-color:var(--danger); color:#fff; font-weight:600}
+  .controls{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px}
+  .status-select{flex:1 1 150px; margin:0; min-height:48px; font-size:.95rem}
+  .ep-btn{
+    min-width:48px; min-height:48px; border-radius:10px; border:1px solid var(--line);
+    background:var(--card2); color:var(--text); font-size:1.15rem; font-weight:700; line-height:1;
+  }
+  .ep-btn:disabled{opacity:.35}
+  .ep-count{
+    min-width:88px; text-align:center; font-variant-numeric:tabular-nums;
+    color:var(--text); font-size:.95rem;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Anime Organizer</h1>
+  <p class="stats" id="stats">Loading your list…</p>
+</header>
+<main>
+  <form id="add-form" novalidate>
+    <label for="title">Anime title</label>
+    <input id="title" type="text" placeholder="e.g. Frieren" autocomplete="off" required>
+
+    <label for="eps">Episodes total (optional)</label>
+    <input id="eps" type="number" min="0" inputmode="numeric" placeholder="e.g. 12">
+    <label for="status">Status</label>
+    <select id="status">
+      <option value="plan">Plan to watch</option>
+      <option value="watching">Watching</option>
+      <option value="completed">Completed</option>
+      <option value="dropped">Dropped</option>
+    </select>
+    <button type="submit" class="primary">Add anime</button>
+  </form>
+
+  <nav id="filters" aria-label="Filter by status">
+    <button type="button" class="chip active" data-f="all" aria-pressed="true">All</button>
+    <button type="button" class="chip" data-f="watching" aria-pressed="false">Watching</button>
+    <button type="button" class="chip" data-f="completed" aria-pressed="false">Completed</button>
+    <button type="button" class="chip" data-f="plan" aria-pressed="false">Plan to watch</button>
+    <button type="button" class="chip" data-f="dropped" aria-pressed="false">Dropped</button>
+  </nav>
+
+  <p id="msg" role="status" aria-live="polite"></p>
+  <ul id="list"></ul>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var STATUS = { plan: 'Plan to watch', watching: 'Watching', completed: 'Completed', dropped: 'Dropped' };
+  var ORDER = ['plan', 'watching', 'completed', 'dropped'];
+
+  var listEl = document.getElementById('list');
+  var msgEl = document.getElementById('msg');
+  var statsEl = document.getElementById('stats');
+  var form = document.getElementById('add-form');
+  var titleEl = document.getElementById('title');
+  var epsEl = document.getElementById('eps');
+  var statusEl = document.getElementById('status');
+
+  var filter = 'all';
+  var busy = false;
+
+  function clearMsg() { msgEl.textContent = ''; }
+  function showError(text) { msgEl.textContent = text; }
+  function errText(e) {
+    if (e && e.message) return e.message;
+    if (typeof e === 'string' && e) return e;
+    return 'unknown error';
+  }
+
+  if (typeof monofile === 'undefined' || !monofile || !monofile.db) {
+    statsEl.textContent = '';
+    listEl.innerHTML = '<li class="state">Storage is not available. Please close and reopen the app.</li>';
+    return;
+  }
+
+  /* ---------- rendering ---------- */
+
+  function renderStats(byStatus, total) {
+    if (total === 0) {
+      statsEl.textContent = 'No series yet — add your first one below.';
+      return;
+    }
+    var parts = [total + (total === 1 ? ' series' : ' series')];
+    if (byStatus.watching) parts.push(byStatus.watching + ' watching');
+    if (byStatus.completed) parts.push(byStatus.completed + ' completed');
+    if (byStatus.plan) parts.push(byStatus.plan + ' planned');
+    statsEl.textContent = parts.join(' · ');
+  }
+
+  function totalOf(r) {
+    var n = Number(r.episodes_total);
+    return (r.episodes_total === null || r.episodes_total === undefined || !isFinite(n) || n <= 0) ? null : n;
+  }
+
+  function buildRow(r) {
+    var li = document.createElement('li');
+
+    var top = document.createElement('div');
+    top.className = 'top';
+
+    var title = document.createElement('div');
+    title.className = 'item-title';
+    title.textContent = r.title;
+
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'del';
+    del.textContent = 'Delete';
+    del.setAttribute('aria-label', 'Delete ' + r.title);
+
+    var armed = false;
+    var resetTimer = null;
+    function disarm() {
+      armed = false;
+      del.classList.remove('arm');
+      del.textContent = 'Delete';
+      del.setAttribute('aria-label', 'Delete ' + r.title);
+    }
+    del.addEventListener('click', function () {
+      if (!armed) {
+        armed = true;
+        del.classList.add('arm');
+        del.textContent = 'Sure?';
+        del.setAttribute('aria-label', 'Confirm delete ' + r.title);
+        resetTimer = setTimeout(disarm, 4000);
+        return;
+      }
+      clearTimeout(resetTimer);
+      del.disabled = true;
+      removeItem(r.id);
+    });
+
+    top.appendChild(title);
+    top.appendChild(del);
+    li.appendChild(top);
+
+    var controls = document.createElement('div');
+    controls.className = 'controls';
+
+    var sel = document.createElement('select');
+    sel.className = 'status-select';
+    sel.setAttribute('aria-label', 'Status for ' + r.title);
+    ORDER.forEach(function (key) {
+      var opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = STATUS[key];
+      if (key === r.status) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', function () { setStatus(r, sel.value); });
+    controls.appendChild(sel);
+
+    var minus = document.createElement('button');
+    minus.type = 'button';
+    minus.className = 'ep-btn';
+    minus.textContent = '\u2212';
+    minus.setAttribute('aria-label', 'Remove one watched episode from ' + r.title);
+    minus.disabled = Number(r.episodes_watched) <= 0;
+    minus.addEventListener('click', function () { bump(r, -1); });
+
+    var total = totalOf(r);
+    var count = document.createElement('span');
+    count.className = 'ep-count';
+    count.textContent = total !== null
+      ? (Number(r.episodes_watched) + ' / ' + total + ' eps')
+      : (Number(r.episodes_watched) + ' eps');
+
+    var plus = document.createElement('button');
+    plus.type = 'button';
+    plus.className = 'ep-btn';
+    plus.textContent = '+';
+    plus.setAttribute('aria-label', 'Add one watched episode to ' + r.title);
+    plus.disabled = total !== null && Number(r.episodes_watched) >= total;
+    plus.addEventListener('click', function () { bump(r, 1); });
+
+    controls.appendChild(minus);
+    controls.appendChild(count);
+    controls.appendChild(plus);
+
+    li.appendChild(controls);
+    return li;
+  }
+
+  function renderList(rows) {
+    listEl.innerHTML = '';
+    if (!rows || !rows.length) {
+      var empty = document.createElement('li');
+      empty.className = 'state';
+      empty.textContent = filter === 'all'
+        ? 'Nothing here yet. Add your first anime above.'
+        : 'No anime marked “' + (STATUS[filter] || filter) + '”.';
+      listEl.appendChild(empty);
+      return;
+    }
+    rows.forEach(function (r) {
+      listEl.appendChild(buildRow(r));
+    });
+  }
+
+  /* ---------- data ---------- */
+
+  async function load(showLoading) {
+    if (showLoading) {
+      listEl.innerHTML = '<li class="state">Loading your anime…</li>';
+    }
+    try {
+      var rows;
+      if (filter === 'all') {
+        rows = await monofile.db.query(
+          'SELECT id, title, status, episodes_watched, episodes_total FROM anime ORDER BY id DESC'
+        );
+      } else {
+        rows = await monofile.db.query(
+          'SELECT id, title, status, episodes_watched, episodes_total FROM anime WHERE status = ? ORDER BY id DESC',
+          [filter]
+        );
+      }
+      var counts = await monofile.db.query(
+        'SELECT status, COUNT(*) AS c FROM anime GROUP BY status'
+      );
+      var byStatus = {};
+      var total = 0;
+      for (var i = 0; i < counts.length; i++) {
+        var n = Number(counts[i].c) || 0;
+        byStatus[counts[i].status] = n;
+        total += n;
+      }
+      renderStats(byStatus, total);
+      renderList(rows);
+    } catch (e) {
+      statsEl.textContent = '';
+      listEl.innerHTML = '';
+      var li = document.createElement('li');
+      li.className = 'state';
+      li.textContent = 'Could not load your list. Please try again.';
+      listEl.appendChild(li);
+      showError('Load failed: ' + errText(e));
+    }
+  }
+
+  async function bump(r, delta) {
+    if (busy) return;
+    busy = true;
+    clearMsg();
+    try {
+      var total = totalOf(r);
+      var watched = Number(r.episodes_watched) || 0;
+      var next = watched + delta;
+      if (next < 0) next = 0;
+      if (total !== null && next > total) next = total;
+      if (next === watched) return;
+
+      await monofile.db.query('UPDATE anime SET episodes_watched = ? WHERE id = ?', [next, r.id]);
+
+      var newStatus = r.status;
+      if (total !== null && next === total && r.status !== 'completed') {
+        newStatus = 'completed';
+      } else if (total !== null && next < total && r.status === 'completed') {
+        newStatus = 'watching';
+      }
+      if (newStatus !== r.status && STATUS[newStatus]) {
+        await monofile.db.query('UPDATE anime SET status = ? WHERE id = ?', [newStatus, r.id]);
+      }
+      await load(false);
+    } catch (e) {
+      showError('Could not save episode progress: ' + errText(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function setStatus(r, value) {
+    if (!STATUS[value] || value === r.status) return;
+    clearMsg();
+    try {
+      await monofile.db.query('UPDATE anime SET status = ? WHERE id = ?', [value, r.id]);
+      await load(false);
+    } catch (e) {
+      showError('Could not update status: ' + errText(e));
+      await load(false);
+    }
+  }
+
+  async function removeItem(id) {
+    clearMsg();
+    try {
+      await monofile.db.query('DELETE FROM anime WHERE id = ?', [id]);
+      await load(false);
+    } catch (e) {
+      showError('Could not delete that anime: ' + errText(e));
+      await load(false);
+    }
+  }
+
+  /* ---------- add form ---------- */
+
+  var submitBtn = form.querySelector('button[type="submit"]');
+
+  form.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    clearMsg();
+
+    var title = titleEl.value.trim();
+    if (!title) {
+      showError('Please enter an anime title.');
+      titleEl.focus();
+      return;
+    }
+
+    var total = null;
+    var raw = epsEl.value.trim();
+    if (raw !== '') {
+      var n = Number(raw);
+      if (!isFinite(n) || n < 0 || Math.floor(n) !== n) {
+        showError('Total episodes must be a whole number.');
+        epsEl.focus();
+        return;
+      }
+      if (n > 0) total = n;
+    }
+
+    var st = STATUS[statusEl.value] ? statusEl.value : 'plan';
+
+    submitBtn.disabled = true;
+    try {
+      await monofile.db.query(
+        'INSERT INTO anime (title, status, episodes_watched, episodes_total) VALUES (?, ?, 0, ?)',
+        [title, st, total]
+      );
+      titleEl.value = '';
+      epsEl.value = '';
+      statusEl.value = 'plan';
+      filter = 'all';
+      syncChips();
+      await load(false);
+      titleEl.focus();
+    } catch (e) {
+      showError('Could not add that anime: ' + errText(e));
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  /* ---------- filters ---------- */
+
+  var chips = Array.prototype.slice.call(document.querySelectorAll('#filters .chip'));
+
+  function syncChips() {
+    chips.forEach(function (c) {
+      var on = c.getAttribute('data-f') === filter;
+      if (on) c.classList.add('active'); else c.classList.remove('active');
+      c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  chips.forEach(function (c) {
+    c.addEventListener('click', function () {
+      var f = c.getAttribute('data-f');
+      if (!f || f === filter) return;
+      filter = f;
+      clearMsg();
+      syncChips();
+      load(true);
+    });
+  });
+
+  /* ---------- start ---------- */
+
+  syncChips();
+  load(true);
+})();
+</script>
+
+</body>
+</html>
