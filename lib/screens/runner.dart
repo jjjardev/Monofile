@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -247,15 +246,20 @@ class _RunnerScreenState extends State<RunnerScreen> {
     if (!app.approvedPermissions.contains('notifications')) {
       return {'error': 'notifications permission not granted'};
     }
-    final status = await Permission.notification.request();
+    var granted = false;
+    try {
+      granted = await const MethodChannel('com.jjjardev.monofile/intake')
+              .invokeMethod<bool>('requestNotifications') ??
+          false;
+    } catch (_) {}
     final title = (args['title'] ?? 'Monofile').toString();
     final body = (args['body'] ?? '').toString();
-    _log('notify: $title${body.isEmpty ? '' : ' — $body'} (permission: $status)');
+    _log('notify: $title${body.isEmpty ? '' : ' — $body'} (permission: $granted)');
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(body.isEmpty ? title : '$title\n$body')));
     }
-    return {'ok': true, 'permission': status.isGranted};
+    return {'ok': true, 'permission': granted};
   }
 
   Future<dynamic> _pickFile() async {
