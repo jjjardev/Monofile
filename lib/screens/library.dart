@@ -57,11 +57,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
+  final List<IntakePayload> _intakeQueue = [];
+  bool _draining = false;
+
   void _onIntake() {
     final p = widget.intake.value;
     if (p == null || p.text.trim().isEmpty) return;
     widget.intake.value = null;
-    _importText(p.text, p.source);
+    _intakeQueue.add(p);
+    _drainIntake();
+  }
+
+  // Sequential queue: a second delivery while one import is open waits
+  // its turn instead of being dropped by the busy guard (F3 follow-up).
+  Future<void> _drainIntake() async {
+    if (_draining) return;
+    _draining = true;
+    while (_intakeQueue.isNotEmpty) {
+      final p = _intakeQueue.removeAt(0);
+      await _importText(p.text, p.source);
+    }
+    _draining = false;
   }
 
   List<AppMeta> get _visible {
@@ -592,6 +608,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _thumb(AppMeta a) {
+    // Real captured thumbnail from first run when available (D38).
+    final thumb = store.thumbFile(a);
+    if (thumb.existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.file(thumb,
+            width: 52, height: 52, fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => _initialTile(a)),
+      );
+    }
+    return _initialTile(a);
+  }
+
+  Widget _initialTile(AppMeta a) {
     final hue = (a.contentHash.hashCode % 360).abs();
     return Container(
       width: 52,

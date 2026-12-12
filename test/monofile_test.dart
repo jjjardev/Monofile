@@ -56,6 +56,15 @@ void main() {
       const clean = '#!/usr/bin/env python3\nprint(1)';
       expect(sanitizePythonDocument(clean), clean);
     });
+    test('extractPythonBlocks strips script blocks (hybrid)', () {
+      const html =
+          '<html><head></head><body><script type="text/python">def f():\n    return 1</script><p>x</p></body></html>';
+      final r = extractPythonBlocks(html);
+      expect(r.blocks, hasLength(1));
+      expect(r.blocks.first, contains('def f()'));
+      expect(r.html, isNot(contains('text/python')));
+      expect(r.html, contains('<p>x</p>'));
+    });
     test('missing manifest is null, not an error', () {
       expect(parseManifest('<html><body>hi</body></html>'), isNull);
     });
@@ -87,6 +96,7 @@ void main() {
       expect(statementAllowed('SELECT "a;DROP TABLE t" FROM t'), isTrue);
       expect(migrationSqlAllowed("SELECT readfile('x')"), isFalse);
       expect(migrationSqlAllowed('CREATE TABLE t (id INTEGER)'), isTrue);
+      expect(statementAllowed('INSERT INTO marks(total) VALUES(?)'), isTrue);
       expect(isValidHost('api.example.com'), isTrue);
       expect(isValidHost('bad"host'), isFalse);
       expect(isValidHost('-evil.com'), isFalse);

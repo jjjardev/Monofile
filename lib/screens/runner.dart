@@ -31,7 +31,8 @@ class RunnerScreen extends StatefulWidget {
   State<RunnerScreen> createState() => _RunnerScreenState();
 }
 
-class _RunnerScreenState extends State<RunnerScreen> {
+class _RunnerScreenState extends State<RunnerScreen>
+    with WidgetsBindingObserver {
   InAppWebViewController? _controller;
   final String _token = List<int>.generate(
           16, (_) => math.Random.secure().nextInt(256))
@@ -45,6 +46,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
   bool _loaded = false;
   bool _killDialogOpen = false;
   bool _permissionsChecked = false;
+  bool _thumbDone = false;
   bool _fullscreen = false;
   Timer? _watchdog;
   // Python relay session transaction state (D55).
@@ -61,8 +63,22 @@ class _RunnerScreenState extends State<RunnerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.store.closeDb(app.uuid); // runner opens fresh; harmless if closed
     _prepare();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // JS timers freeze while the system dialogs/background the activity;
+    // that is not an unresponsive app, so pause the watchdog (F-backlog).
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _loaded = false;
+    } else if (state == AppLifecycleState.resumed) {
+      _lastPing = DateTime.now();
+      if (_controller != null) _loaded = true;
+    }
   }
 
   Future<void> _prepare() async {
@@ -70,8 +86,16 @@ class _RunnerScreenState extends State<RunnerScreen> {
       final code = await widget.store.codeFile(app).readAsString();
       final clean = app.format == 'html' || app.format == 'hybrid' ? sanitizeHtmlDocument(stripExportBlock(code)) : stripExportBlock(code);
       _manifest = parseManifest(clean);
-      _servedHtml =
-          app.format == 'python' ? pythonHostPage(app.name) : _injectCsp(clean);
+      if (app.format == 'python') {
+        _servedHtml = pythonHostPage(app.name);
+      } else if (app.format == 'hybrid') {
+        final extracted = extractPythonBlocks(clean);
+        // Header CSP only (same delivery as the proven CLI page); a meta
+        // CSP was observed to block worker module imports (F10 follow-up).
+        _servedHtml = _injectHybrid(extracted.html, extracted.blocks);
+      } else {
+        _servedHtml = _injectCsp(clean);
+      }
     } catch (_) {
       _servedHtml = '<html><body><p>Could not load this app file.</p></body></html>';
     }
@@ -94,7 +118,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
 
   // CSP for the host-generated Python page (trusted code, worker + wasm).
   String _pyCsp() =>
-      "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
+      "default-src 'none'; script-src 'self' monofile: 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
       "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net; "
       "img-src data:; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
 
@@ -107,8 +131,16 @@ class _RunnerScreenState extends State<RunnerScreen> {
     return bytes;
   }
 
+  String _injectHybrid(String html, List<String> blocks) {
+    final script = hybridRuntimeScript(blocks);
+    final idx = html.toLowerCase().lastIndexOf('</head>');
+    if (idx >= 0) return html.replaceRange(idx, idx, script);
+    return html + script;
+  }
+
   String _injectCsp(String html) {
-    final meta = '<meta http-equiv="Content-Security-Policy" content="${_csp()}">';
+    final policy = app.format == 'html' ? _csp() : _pyCsp();
+    final meta = '<meta http-equiv="Content-Security-Policy" content="$policy">';
     final head = RegExp(r'<head[^>]*>', caseSensitive: false).firstMatch(html);
     if (head != null) {
       return html.replaceRange(head.end, head.end, meta);
@@ -334,6 +366,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
     final sets = ((args['paramsList'] as List?) ?? []).cast<dynamic>();
     if (sets.length > 1000) return {'error': 'executemany capped at 1000 rows'};
     if (!statementAllowed(sql)) {
+      _log('py executemany rejected: sql=[${sql.length > 60 ? sql.substring(0, 60) : sql}] sets=${sets.length}');
       return {'error': 'Statement type not allowed through the bridge'};
     }
     Future<int> run(dynamic exec) async {
@@ -423,11 +456,18 @@ class _RunnerScreenState extends State<RunnerScreen> {
     final title = (args['title'] ?? 'Monofile').toString();
     final body = (args['body'] ?? '').toString();
     _log('notify: $title${body.isEmpty ? '' : ' — $body'} (permission: $granted)');
-    if (mounted) {
+    var posted = false;
+    try {
+      posted = await const MethodChannel('com.jjjardev.monofile/intake')
+              .invokeMethod<bool>('notify', {'title': title, 'body': body}) ??
+          false;
+    } catch (_) {}
+    _log('notify posted=$posted permission=$granted');
+    if (!posted && mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(body.isEmpty ? title : '$title\n$body')));
     }
-    return {'ok': true, 'permission': granted};
+    return {'ok': posted, 'permission': granted};
   }
 
   Future<dynamic> _pickFile() async {
@@ -695,6 +735,7 @@ window.monofile = (() => {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_fullscreen) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -739,28 +780,7 @@ window.monofile = (() => {
           ),
         ],
       ),
-      body: app.format == 'hybrid'
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.terminal, size: 56),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Hybrid apps (HTML + Python) come after the Python runtime.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                        'This file is saved in your library. Plain HTML and Python apps run today.',
-                        textAlign: TextAlign.center),
-                  ],
-                ),
-              ),
-            )
-          : Semantics(
+      body: Semantics(
               label: '${app.name} app content',
               container: true,
               child: InAppWebView(
@@ -801,10 +821,20 @@ window.monofile = (() => {
                 _loaded = false;
                 _lastPing = DateTime.now();
               },
-              onLoadStop: (_, _) {
+              onLoadStop: (_, _) async {
                 _loaded = true;
                 _lastPing = DateTime.now();
                 _startWatchdog();
+                // First-run thumbnail capture for the library tile.
+                if (!_thumbDone && _controller != null) {
+                  _thumbDone = true;
+                  try {
+                    final shot = await _controller!.takeScreenshot();
+                    if (shot != null) {
+                      await widget.store.thumbFile(app).writeAsBytes(shot);
+                    }
+                  } catch (_) {}
+                }
               },
               onConsoleMessage: (_, msg) {
                 if (msg.message.isNotEmpty) _log('console: ${msg.message}');
@@ -868,6 +898,7 @@ window.monofile = (() => {
                   );
                 }
                 if (lastSeg == 'py-worker.mjs') {
+                  _log('py asset serve py-worker.mjs');
                   return WebResourceResponse(
                     contentType: 'text/javascript',
                     contentEncoding: 'utf-8',
@@ -893,7 +924,7 @@ window.monofile = (() => {
                         // Header CSP applies even if meta insertion missed
                         // a commented-out <head> (F10).
                         'Content-Security-Policy':
-                            app.format == 'python' ? _pyCsp() : _csp(),
+                            app.format == 'html' ? _csp() : _pyCsp(),
                       },
                       data: Uint8List.fromList(utf8.encode(_servedHtml)),
                     );

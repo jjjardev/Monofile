@@ -8,8 +8,91 @@ String _esc(String s) => s
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
+/// Hybrid runtime script injected into the served HTML shell (D24/D63).
+/// Defines monofile.py.call (JS -> Python worker) and monofile.js.register
+/// (Python -> JS), lazy-starting the shared Pyodide worker on first call.
+String hybridRuntimeScript(List<String> pythonBlocks) {
+  final encoded = _jsonList(pythonBlocks);
+  return '''
+<script>
+(function(){
+  var blocks = $encoded;
+  try{ monofile._rawCall('log',{level:'info',message:'hybrid runtime script loaded'}); }catch(e){}
+  var worker=null, pending=new Map(), seq=0, ready=null;
+  var handlers={};
+  function ensureWorker(){
+    if(worker) return ready;
+    try{ monofile._rawCall('log',{level:'info',message:'hybrid creating worker'}); }catch(e){}
+    worker=new Worker('py-worker.mjs',{type:'module'});
+    worker.onmessage=function(e){
+      var d=e.data;
+      if(d.t==='bridge.req'){
+        var method=d.method, args=d.args||{};
+        var p;
+        try{ monofile._rawCall('log',{level:'info',message:'bridge.req '+method+' args='+JSON.stringify(args).slice(0,180)}); }catch(e){}
+        if(method==='js.call'){
+          var fn=handlers[args.name];
+          p = fn ? Promise.resolve().then(function(){ return fn.apply(null, args.args||[]); })
+                 : Promise.reject(new Error('no JS handler: '+args.name));
+        } else {
+          p = monofile._rawCall('py.'+method,args);
+        }
+        p.then(function(res){ worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res}); })
+         .catch(function(err){ worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)}); });
+      } else if(d.t==='callres'){
+        var pr=pending.get(d.id);
+        if(pr){ pending.delete(d.id); if(d.ok) pr.res(d.result); else pr.rej(new Error(d.error||'python call failed')); }
+      }
+    };
+    ready=new Promise(function(res,rej){
+      var iv=setInterval(function(){
+        if(worker.__ready){ clearInterval(iv); res(); }
+      },50);
+      setTimeout(function(){ clearInterval(iv); rej(new Error('python runtime timed out')); },30000);
+    });
+    var orig=worker.onmessage;
+    worker.onmessage=function(e){ if(e.data.t==='ready'){ worker.__ready=true; } orig(e); };
+    worker.onerror=function(ev){ try{ monofile._rawCall('log',{level:'error',message:'hybrid worker error: '+(ev.message||ev.type)}); }catch(e){} };
+    worker.postMessage({t:'init',mode:'hybrid',code:blocks.join('\\n'),argv:[],stdin:''});
+    return ready;
+  }
+  window.monofile.py = {
+    call: async function(name, args){
+      await ensureWorker();
+      var id=++seq;
+      return new Promise(function(res,rej){
+        pending.set(id,{res:res,rej:rej});
+        worker.postMessage({t:'call',id:id,name:name,args:args||[]});
+      });
+    }
+  };
+  window.monofile.js = {
+    register: function(name, fn){ handlers[name]=fn; },
+    call: async function(name, args){
+      var fn=handlers[name];
+      if(!fn) throw new Error('no JS handler: '+name);
+      return fn.apply(null, args||[]);
+    }
+  };
+})();
+</script>''';
+}
+
+String _jsonList(List<String> items) {
+  final parts = items.map((s) {
+    final esc = s
+        .replaceAll('\\', '\\\\')
+        .replaceAll('"', '\\"')
+        .replaceAll('\n', '\\n')
+        .replaceAll('\r', '\\r')
+        .replaceAll('<', '\\u003c');
+    return '"$esc"';
+  });
+  return '[${parts.join(',')}]';
+}
+
 const String pyWorkerSource = r'''
-import { loadPyodide } from "https://appassets.androidplatform.net/assets/pyodide/pyodide.mjs";
+import { loadPyodide } from "./pyodide/pyodide.mjs";
 // instantiateStreaming rejects intercepted responses on this WebView
 // (MIME essence check); route it through ArrayBuffer instantiation.
 try {
@@ -28,13 +111,17 @@ const pending = new Map();
 let seq = 0;
 function relay(method, args) {
   const id = ++seq;
-  // Python dicts/lists arrive as JsProxy objects, which postMessage
-  // cannot clone; deep-convert to plain JS first.
+  // Python sends args as a JSON string (see _call in the bootstrap):
+  // JsProxy/Map conversions drop nested structures, JSON does not.
   let plain = args;
-  try {
-    plain = py.toJs(args, { dict_converter: Object.fromEntries });
-  } catch (e) {
-    try { plain = JSON.parse(JSON.stringify(args)); } catch (e2) { plain = {}; }
+  if (typeof args === "string") {
+    try { plain = JSON.parse(args); } catch (e) { plain = {}; }
+  } else {
+    try {
+      plain = py.toJs(args, { dict_converter: Object.fromEntries });
+    } catch (e) {
+      try { plain = JSON.parse(JSON.stringify(args)); } catch (e2) { plain = {}; }
+    }
   }
   return new Promise(function (res, rej) {
     pending.set(id, { res: res, rej: rej });
@@ -42,10 +129,10 @@ function relay(method, args) {
   });
 }
 const BOOTSTRAP = [
-  "import sys, traceback",
+  "import sys, traceback, json as _json",
   "from pyodide.ffi import run_sync",
   "def _call(m, a):",
-  "    r = run_sync(_relay(m, a))",
+  "    r = run_sync(_relay(m, _json.dumps(a)))",
   "    try:",
   "        r = r.to_py()",
   "    except Exception:",
@@ -72,9 +159,27 @@ const BOOTSTRAP = [
   "        if exc_type is None: _call('db.commit', {})",
   "        else: _call('db.rollback', {})",
   "        return False",
+  "class _UI:",
+  "    def text_input(self, label='', initial=''):",
+  "        return _call('ui.text_input', {'label': label, 'initial': initial})",
+  "    def button(self, label='OK'):",
+  "        return _call('ui.button', {'label': label})",
+  "    def confirm(self, label=''):",
+  "        return _call('ui.button', {'label': label})",
+  "    def slider(self, label='', min=0, max=100, value=50):",
+  "        return _call('ui.slider', {'label': label, 'min': min, 'max': max, 'value': value})",
+  "    def table(self, rows, columns=None):",
+  "        return _call('ui.table', {'rows': rows, 'columns': columns})",
+  "    def chart(self, points):",
+  "        return _call('ui.chart', {'points': points})",
+  "class _JS:",
+  "    def call(self, name, args=None):",
+  "        return _call('js.call', {'name': name, 'args': list(args or [])})",
   "class _Monofile:",
   "    db = _DB()",
   "    kv = _KV()",
+  "    ui = _UI()",
+  "    js = _JS()",
   "    def notify(self, title, body=''):",
   "        return _call('notify', {'title': title, 'body': body})",
   "    def transaction(self): return _Tx()",
@@ -90,6 +195,7 @@ const BOOTSTRAP = [
   "    _exit = 1",
   "_exit",
 ].join("\n");
+const HELPERS = BOOTSTRAP.split("\n").slice(0, BOOTSTRAP.split("\n").findIndex(function (l) { return l.indexOf("sys.argv") === 0; })).join("\n") + "\ndef _call_py(name, args):\n    fn = globals().get(name)\n    if fn is None: raise KeyError('no python function: ' + name)\n    return fn(*args)\n";
 self.onmessage = async function (e) {
   const d = e.data;
   if (d.t === "bridge.res") {
@@ -97,6 +203,26 @@ self.onmessage = async function (e) {
     if (p) {
       pending.delete(d.id);
       if (d.ok) p.res(d.result); else p.rej(new Error(d.error || "bridge error"));
+    }
+    return;
+  }
+  if (d.t === "call") {
+    try {
+      py.globals.set("_call_name", d.name);
+      py.globals.set("_call_args", py.toPy(d.args || []));
+      const out = await py.runPythonAsync("try:\n    _r = _call_py(_call_name, list(_call_args))\n    _err = None\nexcept BaseException as _e:\n    traceback.print_exc()\n    _r = None\n    _err = str(_e)\n_r");
+      const err = py.globals.get("_err");
+      if (err) {
+        self.postMessage({ t: "callres", id: d.id, ok: false, error: String(err) });
+      } else {
+        let plain = out;
+        if (out !== null && typeof out === "object") {
+          try { plain = py.toJs(out, { dict_converter: Object.fromEntries }); } catch (e) { plain = null; }
+        }
+        self.postMessage({ t: "callres", id: d.id, ok: true, result: plain === undefined ? null : plain });
+      }
+    } catch (err) {
+      self.postMessage({ t: "callres", id: d.id, ok: false, error: String(err && err.message || err) });
     }
     return;
   }
@@ -111,7 +237,6 @@ self.onmessage = async function (e) {
       py = await loadPromise;
     }
     clearInterval(hb);
-    self.postMessage({ t: "ready", ms: Date.now() - t0 });
     // Per-run scratch isolation on the reused worker (D74): wipe /scratch.
     try {
       try { py.FS.mkdir("/scratch"); } catch (e) {}
@@ -147,6 +272,17 @@ self.onmessage = async function (e) {
     py.globals.set("_argv", py.toPy(d.argv || []));
     py.globals.set("_code_src", d.code || "");
     py.globals.set("_relay", relay);
+    if (d.mode === "hybrid") {
+      await py.runPythonAsync(HELPERS);
+      try {
+        await py.runPythonAsync("globals()['__name__'] = '__main__'\nexec(compile(_code_src, 'hybrid.py', 'exec'), globals())");
+      } catch (e) {
+        self.postMessage({ t: "err", s: "python block error: " + String(e && e.message || e) });
+      }
+      self.postMessage({ t: "ready", ms: Date.now() - t0 });
+      return;
+    }
+    self.postMessage({ t: "ready", ms: Date.now() - t0 });
     const r = await py.runPythonAsync(BOOTSTRAP);
     self.postMessage({ t: "done", exit: Number(r) || 0 });
   } catch (err) {
@@ -182,6 +318,7 @@ button:disabled{opacity:.5}
 <textarea id="stdin" placeholder="Text fed to the tool's stdin…"></textarea>
 <button id="run" class="primary">Run</button>
 <p id="status">Loading tool…</p>
+<div id="ui"></div>
 <label>Output</label>
 <pre id="out"></pre>
 <button id="save">Save output as file</button>
@@ -194,6 +331,8 @@ button:disabled{opacity:.5}
  function armWatchdog(){
    if(timer) clearTimeout(timer);
    timer=setTimeout(function(){
+     var uiBox=document.getElementById('ui');
+     if(uiBox && uiBox.children.length>0){ armWatchdog(); return; }
      if(worker){ worker.terminate(); worker=null; }
      status.textContent='Stopped: no progress for 10 seconds.';
      log('error','python run stopped: 10s no-progress watchdog');
@@ -209,6 +348,64 @@ button:disabled{opacity:.5}
    log('info','python tool loaded');
  }).catch(function(e){ status.textContent='Could not load tool code: '+e.message; });
  var pending=new Map();
+ function handleUi(method,args){
+   var box=document.getElementById('ui'); box.innerHTML='';
+   function mkLabel(txt){ var l=document.createElement('label'); l.textContent=txt; box.appendChild(l); }
+   if(method==='ui.text_input'){
+     return new Promise(function(res){
+       mkLabel(args.label||'Input');
+       var inp=document.createElement('input'); inp.type='text'; inp.value=args.initial||'';
+       var b=document.createElement('button'); b.className='primary'; b.textContent='OK';
+       b.onclick=function(){ var v=inp.value; box.innerHTML=''; res(v); };
+       box.appendChild(inp); box.appendChild(b); inp.focus();
+     });
+   }
+   if(method==='ui.button'){
+     return new Promise(function(res){
+       var b=document.createElement('button'); b.className='primary'; b.textContent=args.label||'OK';
+       b.onclick=function(){ box.innerHTML=''; res(true); };
+       box.appendChild(b);
+     });
+   }
+   if(method==='ui.slider'){
+     return new Promise(function(res){
+       mkLabel(args.label||'Value');
+       var inp=document.createElement('input'); inp.type='range';
+       inp.min=args.min||0; inp.max=args.max||100; inp.value=args.value||50;
+       var b=document.createElement('button'); b.className='primary'; b.textContent='OK';
+       b.onclick=function(){ var v=Number(inp.value); box.innerHTML=''; res(v); };
+       box.appendChild(inp); box.appendChild(b);
+     });
+   }
+   if(method==='ui.table'){
+     var rows=args.rows||[], cols=args.columns||null;
+     var table=document.createElement('table'); table.style.width='100%';
+     var addRow=function(cells){ var tr=document.createElement('tr');
+       cells.forEach(function(c){ var td=document.createElement('td'); td.textContent=String(c==null?'':c); tr.appendChild(td); });
+       table.appendChild(tr); };
+     if(cols) addRow(cols);
+     rows.forEach(function(r){
+       if(Array.isArray(r)) addRow(r);
+       else if(r&&typeof r==='object') addRow(cols?cols.map(function(c){return r[c];}):Object.values(r));
+       // object rows without columns: values in key order of first row
+     });
+     box.appendChild(table);
+     return Promise.resolve({ok:true});
+   }
+   if(method==='ui.chart'){
+     var pts=args.points||[]; var max=0;
+     pts.forEach(function(p){ var v=Array.isArray(p)?p[1]:p.value; if(v>max)max=v; });
+     pts.forEach(function(p){
+       var lab=Array.isArray(p)?p[0]:p.label, val=Array.isArray(p)?p[1]:p.value;
+       var row=document.createElement('div');
+       var bar=document.createElement('div');
+       bar.style.cssText='height:18px;background:#7c6cf0;margin:4px 0;width:'+(max?(val/max*100):0)+'%';
+       row.textContent=String(lab)+' '; row.appendChild(bar); box.appendChild(row);
+     });
+     return Promise.resolve({ok:true});
+   }
+   return null;
+ }
  function ensureWorker(){
    if(worker) return;
    worker=new Worker('py-worker.mjs',{type:'module'});
@@ -221,7 +418,8 @@ button:disabled{opacity:.5}
        if(d.t==='err') span.className='err';
        span.textContent=d.s+'\\n'; out.appendChild(span);
      } else if(d.t==='bridge.req'){
-       monofile._rawCall('py.'+d.method,d.args).then(function(res){
+       var handled = d.method.indexOf('ui.')===0 ? handleUi(d.method,d.args||{}) : null;
+       (handled || monofile._rawCall('py.'+d.method,d.args)).then(function(res){
          worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res});
        }).catch(function(err){
          worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)});

@@ -67,6 +67,7 @@ class MonofileStore {
   Directory appDir(String uuid) => Directory('${root.path}/$uuid');
   File codeFile(AppMeta a) => File('${appDir(a.uuid).path}/app.html');
   File dbFile(AppMeta a) => File('${appDir(a.uuid).path}/app.db');
+  File thumbFile(AppMeta a) => File('${appDir(a.uuid).path}/thumb.png');
   Directory snapshotsDir(AppMeta a) =>
       Directory('${appDir(a.uuid).path}/snapshots');
 

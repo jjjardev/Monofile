@@ -2,6 +2,9 @@ package com.jjjardev.monofile
 
 import android.content.Intent
 import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.app.ActivityCompat
@@ -21,7 +24,26 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method == "requestNotifications") {
+                if (call.method == "notify") {
+                    val title = call.argument<String>("title") ?: "Monofile"
+                    val body = call.argument<String>("body") ?: ""
+                    try {
+                        val nm = getSystemService(NotificationManager::class.java)
+                        nm.createNotificationChannel(
+                            NotificationChannel("monofile_alerts", "App alerts", NotificationManager.IMPORTANCE_HIGH)
+                        )
+                        val n = Notification.Builder(this, "monofile_alerts")
+                            .setContentTitle(title)
+                            .setContentText(body)
+                            .setSmallIcon(android.R.drawable.ic_dialog_info)
+                            .setAutoCancel(true)
+                            .build()
+                        nm.notify(1001, n)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                } else if (call.method == "requestNotifications") {
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
                         result.success(true)
                     } else {

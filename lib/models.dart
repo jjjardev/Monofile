@@ -73,6 +73,22 @@ String sanitizePythonDocument(String content) {
   return body.join('\n');
 }
 
+final _pythonBlockRe = RegExp(
+    r'''<script[^>]*type=["']text/python["'][^>]*>(.*?)</script>''',
+    caseSensitive: false,
+    dotAll: true);
+
+/// Extracts Python blocks from a hybrid document and returns the HTML
+/// with those script elements removed (D24).
+({String html, List<String> blocks}) extractPythonBlocks(String html) {
+  final blocks = <String>[];
+  final stripped = html.replaceAllMapped(_pythonBlockRe, (m) {
+    blocks.add(m.group(1) ?? '');
+    return '';
+  });
+  return (html: stripped, blocks: blocks);
+}
+
 class Migration {
   final int to;
   final String sql;
