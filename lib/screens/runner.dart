@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../export_block.dart';
 import '../models.dart';
+import '../prompt_kit.dart';
 import '../storage.dart';
 
 const String hostVersion = '1.0';
@@ -37,6 +38,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
   bool _loaded = false;
   bool _killDialogOpen = false;
   bool _permissionsChecked = false;
+  bool _fullscreen = false;
   Timer? _watchdog;
   Future<void> _lock = Future.value();
   Manifest? _manifest;
@@ -312,6 +314,69 @@ class _RunnerScreenState extends State<RunnerScreen> {
     });
   }
 
+  Future<void> _setFullscreen(bool value) async {
+    setState(() => _fullscreen = value);
+    if (value) {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.edgeToEdge);
+    }
+  }
+
+  Future<void> _copyForAi({required bool full}) async {
+    final log = _console.join('\n');
+    final String text;
+    if (full) {
+      final code = await widget.store.codeFile(app).readAsString();
+      final m = _manifest;
+      final manifestJson = m == null
+          ? jsonEncode({
+              'name': app.name,
+              'version': app.version,
+              'schemaVersion': app.schemaVersion,
+              'manifestId': app.manifestId,
+            })
+          : jsonEncode({
+              'id': m.id,
+              'name': m.name,
+              'version': m.version,
+              'minHost': m.minHost,
+              'runtime': m.runtime,
+              'permissions': m.permissions,
+              'network': {'allowlist': m.networkAllowlist},
+              'schema': {
+                'version': m.schemaVersion,
+                'migrations': m.migrations
+                    .map((x) => {'to': x.to, 'sql': x.sql})
+                    .toList(),
+              },
+            });
+      text = buildConsolePromptFull(
+        improvePrompt: buildImprovePrompt(
+          code: code,
+          manifestJson: manifestJson,
+          schemaVersion: app.schemaVersion,
+        ),
+        consoleLog: log,
+      );
+    } else {
+      text = buildConsolePromptLight(
+        appName: app.name,
+        version: app.version,
+        schemaVersion: app.schemaVersion,
+        consoleLog: log,
+      );
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(full
+              ? 'Copied: file + prompt + log. Paste it into a fresh AI chat.'
+              : 'Copied: prompt + log. Paste it into the AI chat that has this app\'s context.')));
+    }
+  }
+
   Future<void> _showConsole() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -325,6 +390,18 @@ class _RunnerScreenState extends State<RunnerScreen> {
               title: const Text('Console'),
               actions: [
                 IconButton(
+                  icon: const Icon(Icons.copy),
+                  tooltip: 'Copy all console text',
+                  onPressed: () async {
+                    await Clipboard.setData(
+                        ClipboardData(text: _console.join('\n')));
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                          content: Text('Console copied.')));
+                    }
+                  },
+                ),
+                IconButton(
                   icon: const Icon(Icons.share),
                   tooltip: 'Export log (row values are never logged)',
                   onPressed: () async {
@@ -337,16 +414,41 @@ class _RunnerScreenState extends State<RunnerScreen> {
                 ),
               ],
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.copy_all),
+                      label: const Text('Copy: file + prompt + log'),
+                      onPressed: () => _copyForAi(full: true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy: prompt + log'),
+                      onPressed: () => _copyForAi(full: false),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Expanded(
               child: _console.isEmpty
                   ? const Center(child: Text('No console output yet.'))
-                  : ListView.builder(
-                      itemCount: _console.length,
-                      itemBuilder: (_, i) => ListTile(
-                          dense: true,
-                          title: Text(_console[i],
-                              style: const TextStyle(
-                                  fontFamily: 'monospace', fontSize: 12)))),
+                  : SelectionArea(
+                      child: ListView.builder(
+                        itemCount: _console.length,
+                        itemBuilder: (_, i) => ListTile(
+                            dense: true,
+                            title: SelectableText(_console[i],
+                                style: const TextStyle(
+                                    fontFamily: 'monospace', fontSize: 12))),
+                      ),
+                    ),
             ),
           ],
         ),
@@ -388,6 +490,9 @@ window.monofile = (() => {
 
   @override
   void dispose() {
+    if (_fullscreen) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
     _watchdog?.cancel();
     widget.store.closeDb(app.uuid);
     super.dispose();
@@ -395,14 +500,22 @@ window.monofile = (() => {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
+    final scaffold = Scaffold(
+      appBar: _fullscreen
+          ? null
+          : AppBar(
         title: Text(app.name),
         actions: [
           IconButton(
               icon: const Icon(Icons.terminal),
               tooltip: 'Console',
               onPressed: _showConsole),
+          IconButton(
+            icon: Icon(
+                _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+            tooltip: _fullscreen ? 'Exit full screen' : 'Full screen',
+            onPressed: () => _setFullscreen(!_fullscreen),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Reload',
@@ -534,6 +647,46 @@ window.monofile = (() => {
                     data: Uint8List(0));
               },
             ),
+    );
+    return PopScope(
+      canPop: !_fullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _fullscreen) _setFullscreen(false);
+      },
+      child: _fullscreen
+          ? Stack(
+              children: [
+                scaffold,
+                Positioned(
+                  right: 12,
+                  bottom: 12,
+                  child: SafeArea(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _floatBtn(Icons.terminal, 'Console', _showConsole),
+                        const SizedBox(width: 8),
+                        _floatBtn(Icons.fullscreen_exit, 'Exit full screen',
+                            () => _setFullscreen(false)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : scaffold,
+    );
+  }
+
+  Widget _floatBtn(IconData icon, String tip, VoidCallback onPressed) {
+    return Material(
+      color: Colors.black54,
+      shape: const CircleBorder(),
+      child: IconButton(
+        icon: Icon(icon, color: Colors.white),
+        tooltip: tip,
+        onPressed: onPressed,
+      ),
     );
   }
 }

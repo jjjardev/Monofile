@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | FROZEN (revision 3) |
-| Decisions | 77 (D1 to D77), 1 OPEN |
+| Status | FROZEN (revision 4) |
+| Decisions | 80 (D1 to D80), 1 OPEN |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -144,6 +144,7 @@ Hybrid detection follows the canonical form: an HTML file embedding a Python scr
 3.39. Releases MUST go through Play closed testing before production, and production submission MUST include a documented Play dynamic-code policy review against the interpreter exception; the host MUST NOT charge for running apps, keeping data, snapshots, rollback, or export. (D19) (D41) (D10) (D61)
 3.40. The runner core MUST be licensed Apache-2.0 with the Pro/Play flavour kept separate from the open core. (D20)
 3.41. The host MUST NOT launch publicly under the name Monofile until trademark and collision clearance completes (see section 10). (D13)
+3.42. The console MUST offer two explicit copy-for-AI actions: full-context (Improve prompt with current file, header, manifest and real schema, plus the full console log) and context-light (short diagnose-and-fix prompt plus the full console log, for an AI that already has the file in context). Both MUST copy only on explicit user tap, MUST NOT include sample row data, and MUST NOT be sent anywhere automatically. (D78) (D79) (D80)
 
 ## 4. Error-Handling Matrix
 
@@ -265,6 +266,9 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D75 [DELEGATED] CLI argv comes from a run-options sheet (shell-split text field) plus stdin source; environment is fixed minimal with no host env leakage
 - D76 [DELEGATED] CLI exit mapping: SystemExit code drives finished banner (0 success+duration, non-zero error); uncaught exceptions show traceback; partial stdout always preserved
 - D77 [DELEGATED] CLI support joins the Python phase-2 spike gate with a CLI smoke test (argparse tool, stdin-to-stdout transform, one bridge DB row) on the named device
+- D78 [DECIDED] Console offers copy-for-AI actions pairing the log with a prompt, in two forms: full-context and context-light
+- D79 [DELEGATED] Full-context copy = Improve prompt (current file + header + manifest + real schema, no sample rows) plus the full console log, copied on explicit user tap only
+- D80 [DELEGATED] Context-light copy = short diagnose-and-fix prompt (app name/version/schema line only, assumes the AI already has the file in context) plus the full console log, copied on explicit user tap only
 
 ## 7. Acceptance Criteria
 
@@ -282,6 +286,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - AC-12. Given the Python spike with device model, Android, and WebView versions recorded, when Pyodide cold-starts steady-state, the recorded time is under 5 seconds and first-use preparation time is separately reported; otherwise Python is deferred by decision record. (D16) (D39) (D61) (D65)
 - AC-13. Given an app update adding the notifications permission, when the nutrition label is shown, then the app does not gain the permission until the user approves. (D8)
 - AC-14. Given a stdlib Python CLI tool (argparse, reads stdin, writes a transformed line to stdout and one row via the bridge) run from the run-options sheet with supplied stdin, when it exits 0, then the pane shows the transformed output, the banner shows success, the row is in the app database, and the output can be saved as a file. (D71) (D72) (D77) (D73)
+- AC-15. Given an app with console output, when the user taps Copy for AI (full), the clipboard contains the current file, schema, and every console line; when the user taps Copy for AI (light), the clipboard contains the short prompt and every console line but not the file body; neither action includes sample row data. (D78) (D79) (D80)
 
 ## 8. Performance Targets
 

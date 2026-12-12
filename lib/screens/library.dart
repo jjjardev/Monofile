@@ -97,17 +97,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final text = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Paste app code'),
+        title: const Text('Paste AI output'),
         content: SizedBox(
           width: 520,
-          height: 320,
-          child: TextField(
-            controller: controller,
-            maxLines: null,
-            expands: true,
-            decoration: const InputDecoration(
-                hintText: 'Paste a complete .html or .py file…',
-                border: OutlineInputBorder()),
+          height: 360,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                  'Paste the AI\'s whole reply here. Monofile cleans it '
+                  'automatically — CHECK lines, markdown fences, and extra '
+                  'words before or after the file are removed. Only the '
+                  'app file is installed.'),
+              const SizedBox(height: 12),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  maxLines: null,
+                  expands: true,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                      hintText: 'Paste the complete app file from your AI…',
+                      border: OutlineInputBorder()),
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
@@ -115,7 +129,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
               onPressed: () => Navigator.pop(ctx, controller.text),
-              child: const Text('Install')),
+              child: const Text('Install app')),
         ],
       ),
     );
@@ -491,6 +505,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onChanged: (v) => setState(() => _query = v),
             ),
           ),
+          if (store.apps.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    'New app? Tap + → Paste AI output, or share a file to Monofile.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey)),
+              ),
+            ),
           if (_busy) const LinearProgressIndicator(),
           Expanded(
             child: store.apps.isEmpty
@@ -506,8 +530,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               style: TextStyle(fontSize: 20)),
                           const SizedBox(height: 8),
                           const Text(
-                              'Copy a Monofile Builder prompt into any AI, '
-                              'then share the file it makes back to Monofile.',
+                              '1. Copy a Monofile Builder prompt and replace '
+                              'the idea placeholder at its end.\n'
+                              '2. Paste it into any AI and send.\n'
+                              '3. Paste the AI\'s reply back here — Monofile '
+                              'cleans it and installs only the app file.',
                               textAlign: TextAlign.center),
                           const SizedBox(height: 16),
                           FilledButton.icon(
@@ -523,7 +550,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           const SizedBox(height: 8),
                           TextButton.icon(
                             icon: const Icon(Icons.paste),
-                            label: const Text('Paste an app file'),
+                            label: const Text('Paste AI output'),
                             onPressed: _importFromPaste,
                           ),
                         ],
@@ -598,7 +625,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         },
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'file', child: Text('Open .html/.py file')),
-          PopupMenuItem(value: 'paste', child: Text('Paste code')),
+          PopupMenuItem(value: 'paste', child: Text('Paste AI output')),
         ],
         child: const SizedBox(
           width: 56,

@@ -3,9 +3,9 @@
 Project: Monofile
 Started: 2026-12-12
 Skill version: 0.6.14
-Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area)
+Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options)
 Status: FROZEN
-Decisions: 77 total, 1 OPEN (D52 waived at freeze gate)
+Decisions: 80 total, 1 OPEN (D52 waived at freeze gate)
 
 ## Setup (round 0)
 
@@ -95,3 +95,9 @@ Decisions: 77 total, 1 OPEN (D52 waived at freeze gate)
 - D75 [DELEGATED] CLI argv comes from a run-options sheet (shell-split text field) plus stdin source; environment is fixed minimal with no host env leakage — source: A5, round 7
 - D76 [DELEGATED] CLI exit mapping: SystemExit code drives finished banner (0 success+duration, non-zero error); uncaught exceptions show traceback; partial stdout always preserved — source: A6, round 7
 - D77 [DELEGATED] CLI support joins the Python phase-2 spike gate with a CLI smoke test (argparse tool, stdin-to-stdout transform, one bridge DB row) on the named device — source: A7, round 7
+
+## Amendment revision 4 (console copy-for-AI)
+
+- D78 [DECIDED] Console offers copy-for-AI actions pairing the log with a prompt, in two forms: full-context and context-light — source: round 8 direction
+- D79 [DELEGATED] Full-context copy = Improve prompt (current file + header + manifest + real schema, no sample rows) plus the full console log, copied on explicit user tap only — source: round 8
+- D80 [DELEGATED] Context-light copy = short diagnose-and-fix prompt (app name/version/schema line only, assumes the AI already has the file in context) plus the full console log, copied on explicit user tap only — source: round 8

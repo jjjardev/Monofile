@@ -156,6 +156,24 @@ void main() {
         expect(p, contains('<describe your app here>'));
       }
     });
+    test(
+        'console copy prompts: full includes file+log, light excludes file body (D79/D80)',
+        () {
+      final full = buildConsolePromptFull(
+          improvePrompt: 'IMPROVE\nCURRENT FILE:\nCODEBODY',
+          consoleLog: '[12:00:00] db.query SELECT -> 0 row(s)');
+      expect(full, contains('CODEBODY'));
+      expect(full, contains('CONSOLE LOG FROM THE PHONE:'));
+      expect(full, contains('db.query SELECT'));
+      final light = buildConsolePromptLight(
+          appName: 'Todo',
+          version: '1.0',
+          schemaVersion: 1,
+          consoleLog: '[12:00:01] console: boom');
+      expect(light, contains('previous messages'));
+      expect(light, contains('console: boom'));
+      expect(light, isNot(contains('CURRENT FILE')));
+    });
     test('prompt names bridge contract', () {
       final p = variantNewHtml();
       expect(p, contains('monofile.db.query'));

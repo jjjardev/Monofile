@@ -224,5 +224,39 @@ String buildImprovePrompt({
   return buf.toString();
 }
 
+/// Full-context console copy (D79): Improve prompt + file + schema,
+/// then the console log. No sample rows.
+String buildConsolePromptFull({
+  required String improvePrompt,
+  required String consoleLog,
+}) {
+  final log =
+      consoleLog.trim().isEmpty ? '(console empty)' : consoleLog.trim();
+  return '$improvePrompt\n\nCONSOLE LOG FROM THE PHONE:\n$log';
+}
+
+/// Context-light console copy (D80): short diagnose prompt + log,
+/// for an AI that already has the file in context.
+String buildConsolePromptLight({
+  required String appName,
+  required String version,
+  required int schemaVersion,
+  required String consoleLog,
+}) {
+  final log =
+      consoleLog.trim().isEmpty ? '(console empty)' : consoleLog.trim();
+  return 'You already have the file for the Monofile app "$appName" '
+      '(version $version, schema $schemaVersion) in context from our '
+      'previous messages. Below is its on-device console log.\n\n'
+      'Diagnose the failure from the log: explain the likely cause in '
+      'at most 2 lines, then give ONLY the changed lines or file section '
+      'needed to fix it (or the complete corrected file if the fix is '
+      'structural). Do not change the schema unless the log proves it '
+      'necessary; if you must, append a migration per our contract and '
+      'bump the version. Keep everything else unchanged. After the '
+      'file, print your CHECK lines.\n\n'
+      'CONSOLE LOG:\n$log';
+}
+
 int wordCount(String text) =>
     text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
