@@ -545,7 +545,50 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
   }
 
-  Future<void> _copyForAi({required bool full}) async {
+  Future<void> _copyForAi({required bool full, BuildContext? dialogContext}) async {
+    _log('copy-for-AI tapped full=$full');
+    // Optional user message collected first, so every copied prompt ends
+    // with the user's own description slot filled in (standard format).
+    final msgController = TextEditingController();
+    final userMessage = await showDialog<String>(
+      context: dialogContext ?? context,
+      builder: (ctx) => AlertDialog(
+        title: Text(full ? 'Copy: file + prompt + log' : 'Copy: prompt + log'),
+        content: SizedBox(
+          width: 460,
+          height: 170,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                  'Optional: describe what you were doing when this happened, and what you want fixed. It goes at the end of the copied prompt.'),
+              const SizedBox(height: 12),
+              Expanded(
+                child: TextField(
+                  controller: msgController,
+                  maxLines: null,
+                  expands: true,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                      hintText: 'e.g. It crashes when I tap Add…',
+                      border: OutlineInputBorder()),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, msgController.text),
+              child: const Text('Copy for AI')),
+        ],
+      ),
+    );
+    _log('copy-for-AI dialog result: ${userMessage == null ? 'cancelled' : 'message=${userMessage.length} chars'}');
+    if (userMessage == null || !mounted) return;
     final log = _console.join('\n');
     final String text;
     if (full) {
@@ -580,6 +623,7 @@ class _RunnerScreenState extends State<RunnerScreen>
           schemaVersion: app.schemaVersion,
         ),
         consoleLog: log,
+        userMessage: userMessage,
       );
     } else {
       text = buildConsolePromptLight(
@@ -587,6 +631,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         version: app.version,
         schemaVersion: app.schemaVersion,
         consoleLog: log,
+        userMessage: userMessage,
       );
     }
     await Clipboard.setData(ClipboardData(text: text));
@@ -662,7 +707,12 @@ class _RunnerScreenState extends State<RunnerScreen>
                     child: FilledButton.icon(
                       icon: const Icon(Icons.copy_all),
                       label: const Text('Copy: file + prompt + log'),
-                      onPressed: () => _copyForAi(full: true),
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await Future<void>.delayed(
+                            const Duration(milliseconds: 300));
+                        if (mounted) _copyForAi(full: true);
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -670,7 +720,12 @@ class _RunnerScreenState extends State<RunnerScreen>
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.copy),
                       label: const Text('Copy: prompt + log'),
-                      onPressed: () => _copyForAi(full: false),
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await Future<void>.delayed(
+                            const Duration(milliseconds: 300));
+                        if (mounted) _copyForAi(full: false);
+                      },
                     ),
                   ),
                 ],

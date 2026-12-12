@@ -210,6 +210,38 @@ void main() {
       expect(light, contains('console: boom'));
       expect(light, isNot(contains('CURRENT FILE')));
     });
+    test('every prompt ends with the user description slot', () {
+      for (final p in [
+        variantNewHtml(),
+        variantNewPython(),
+        variantHybrid(),
+      ]) {
+        expect(p.trim().endsWith('<describe your app here>'), isTrue);
+      }
+      final improveDefault = buildImprovePrompt(
+          code: 'C', manifestJson: '{}', schemaVersion: 1);
+      expect(improveDefault.trim().endsWith('<describe the change you want here>'),
+          isTrue);
+      final improveFilled = buildImprovePrompt(
+          code: 'C',
+          manifestJson: '{}',
+          schemaVersion: 1,
+          changeRequest: 'Add a search box');
+      expect(improveFilled.trim().endsWith('Add a search box'), isTrue);
+      final fullDefault = buildConsolePromptFull(
+          improvePrompt: 'P', consoleLog: 'L');
+      expect(
+          fullDefault.trim().endsWith(
+              '<describe what you were doing when this happened, and what you want fixed>'),
+          isTrue);
+      final lightFilled = buildConsolePromptLight(
+          appName: 'A',
+          version: '1',
+          schemaVersion: 1,
+          consoleLog: 'L',
+          userMessage: 'It crashes on save');
+      expect(lightFilled.trim().endsWith('It crashes on save'), isTrue);
+    });
     test('prompt names bridge contract', () {
       final p = variantNewHtml();
       expect(p, contains('monofile.db.query'));

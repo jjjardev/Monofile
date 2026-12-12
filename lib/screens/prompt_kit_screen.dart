@@ -70,6 +70,47 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       ),
     );
     if (app == null || !mounted) return;
+    // Ask what should change BEFORE generating, so the prompt ends with
+    // the user's own description (standard format for every prompt).
+    final changeController = TextEditingController();
+    final changeRequest = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Improve ${app.name}'),
+        content: SizedBox(
+          width: 460,
+          height: 180,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                  'Describe the change you want (it goes at the end of the prompt for the AI):'),
+              const SizedBox(height: 12),
+              Expanded(
+                child: TextField(
+                  controller: changeController,
+                  maxLines: null,
+                  expands: true,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                      hintText: 'e.g. Add a search box and a dark mode toggle…',
+                      border: OutlineInputBorder()),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, changeController.text),
+              child: const Text('Create prompt')),
+        ],
+      ),
+    );
+    if (changeRequest == null || !mounted) return;
     final code = await widget.store.codeFile(app).readAsString();
     final schemaText = await widget.store
         .sampleSchemaAndRows(app, includeRows: _includeRows);
@@ -85,6 +126,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       schemaVersion: app.schemaVersion,
       includeSampleRows: _includeRows,
       sampleRowsText: schemaText,
+      changeRequest: changeRequest,
     );
     if (!mounted) return;
     await _showPrompt('Improve ${app.name}', prompt);

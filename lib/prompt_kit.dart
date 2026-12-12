@@ -191,11 +191,14 @@ what it must save or show):
 <describe your app here>
 ''';
 
-String variantNewHtml() => '$builderCore\n$htmlTail$ideaSlot\n[$promptVersionStamp]';
+String variantNewHtml() =>
+    '$builderCore\n$htmlTail\n[$promptVersionStamp]$ideaSlot';
 
-String variantNewPython() => '$builderCore\n$pythonTail$ideaSlot\n[$promptVersionStamp]';
+String variantNewPython() =>
+    '$builderCore\n$pythonTail\n[$promptVersionStamp]$ideaSlot';
 
-String variantHybrid() => '$builderCore\n$htmlTail\n$hybridTail$ideaSlot\n[$promptVersionStamp]';
+String variantHybrid() =>
+    '$builderCore\n$htmlTail\n$hybridTail\n[$promptVersionStamp]$ideaSlot';
 
 String buildImprovePrompt({
   required String code,
@@ -203,6 +206,7 @@ String buildImprovePrompt({
   required int schemaVersion,
   bool includeSampleRows = false,
   String sampleRowsText = '',
+  String changeRequest = '',
 }) {
   final buf = StringBuffer()
     ..writeln(improveTail)
@@ -220,7 +224,15 @@ String buildImprovePrompt({
   buf
     ..writeln('CURRENT FILE:')
     ..writeln(code)
-    ..writeln('[$promptVersionStamp]');
+    ..writeln('[$promptVersionStamp]')
+    ..writeln()
+    ..writeln('---')
+    ..writeln(
+        'WHAT TO CHANGE — instructions and context end above. Below, the '
+        'user describes the change they want:')
+    ..writeln(changeRequest.trim().isEmpty
+        ? '<describe the change you want here>'
+        : changeRequest.trim());
   return buf.toString();
 }
 
@@ -229,10 +241,16 @@ String buildImprovePrompt({
 String buildConsolePromptFull({
   required String improvePrompt,
   required String consoleLog,
+  String userMessage = '',
 }) {
   final log =
       consoleLog.trim().isEmpty ? '(console empty)' : consoleLog.trim();
-  return '$improvePrompt\n\nCONSOLE LOG FROM THE PHONE:\n$log';
+  final msg = userMessage.trim().isEmpty
+      ? '<describe what you were doing when this happened, and what you want fixed>'
+      : userMessage.trim();
+  return '$improvePrompt\n\nCONSOLE LOG FROM THE PHONE:\n$log\n\n---\n'
+      'YOUR MESSAGE TO THE AI — the log ends above. Below, the user adds '
+      'what happened and what they want:\n$msg';
 }
 
 /// Context-light console copy (D80): short diagnose prompt + log,
@@ -242,6 +260,7 @@ String buildConsolePromptLight({
   required String version,
   required int schemaVersion,
   required String consoleLog,
+  String userMessage = '',
 }) {
   final log =
       consoleLog.trim().isEmpty ? '(console empty)' : consoleLog.trim();
@@ -255,7 +274,10 @@ String buildConsolePromptLight({
       'necessary; if you must, append a migration per our contract and '
       'bump the version. Keep everything else unchanged. After the '
       'file, print your CHECK lines.\n\n'
-      'CONSOLE LOG:\n$log';
+      'CONSOLE LOG:\n$log\n\n---\n'
+      'YOUR MESSAGE TO THE AI — the log ends above. Below, the user adds '
+      'what happened and what they want:\n'
+      '${userMessage.trim().isEmpty ? '<describe what you were doing when this happened, and what you want fixed>' : userMessage.trim()}';
 }
 
 int wordCount(String text) =>
