@@ -149,7 +149,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               'Replace the <describe your app here> placeholder at the end with your app idea.'),
           _step(3, 'Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.'),
           _step(4,
-              'Copy the AI\'s file back into Monofile (paste or share) — it runs offline with its own private database.'),
+              'Copy the AI\'s file back into Monofile (paste or share): it runs offline with its own private database.'),
           const SizedBox(height: 8),
           Text('Prompt stamp: $promptVersionStamp',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -189,20 +189,19 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           _tile(
             icon: Icons.upgrade,
             title: 'Improve this app',
-            subtitle: 'Sends current code + real schema; '
-                'sample rows only if you opted in above',
+            subtitle: 'Fix, extend or redesign an installed app. Sends its real code and database schema, with your requested change at the end. Sample rows are included only if you opted in above.',
             onTap: _improve,
           ),
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
-            subtitle: 'Ready — stdlib CLI tools run offline on this phone',
+            subtitle: 'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in',
             onTap: () => _showPrompt('New Python app', variantNewPython()),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
-            subtitle: 'Ready — HTML interface + Python logic in one file',
+            subtitle: 'Create one file with an HTML interface and Python logic: the page and the Python code can call each other',
             onTap: () => _showPrompt('New hybrid app', variantHybrid()),
           ),
         ],

@@ -297,7 +297,7 @@ String pythonHostPage(String appName) {
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>$title — Python</title>
+<title>$title: Python</title>
 <style>
 body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:560px;margin-inline:auto;background:#0f1117;color:#e8eaf0}
 h1{font-size:1.2rem} label{display:block;margin:14px 0 6px;font-size:.8rem;color:#9aa3b8}

@@ -123,7 +123,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             children: [
               const Text(
                   'Paste the AI\'s whole reply here. Monofile cleans it '
-                  'automatically — its self-check notes, markdown fences, '
+                  'automatically: its self-check notes, markdown fences, '
                   'and any words before or after the file are removed. '
                   'Only the app file is installed.'),
               const SizedBox(height: 12),
@@ -210,7 +210,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return;
       }
       final name = manifest?.name ??
-          header['Intent']?.split('—').first.trim() ??
+          header['Intent']?.split('\u2014').first.trim() ??
           titleOf(code) ??
           'Untitled app';
       final hash = sha256.convert(utf8.encode(code)).toString();
@@ -276,7 +276,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               'Type: ${format.name} · Version ${manifest?.version ?? '1.0'}\n'
               'Hash: ${hash.substring(0, 16)}…\n'
               '${embedded != null ? 'Includes saved data from the sender.\n' : ''}'
-              '${perms.isEmpty && hosts.isEmpty ? 'Permissions: none · Network: denied' : 'Asks for — permissions: ${perms.isEmpty ? 'none' : perms.join(', ')}; network hosts: ${hosts.isEmpty ? 'none' : hosts.join(', ')}'}\n\n'
+              '${perms.isEmpty && hosts.isEmpty ? 'Permissions: none · Network: denied' : 'Asks for: permissions: ${perms.isEmpty ? 'none' : perms.join(', ')}; network hosts: ${hosts.isEmpty ? 'none' : hosts.join(', ')}'}\n\n'
               'It runs fully offline in its own sandbox with a private database. You can change permissions later in the app\'s ⋮ menu.'),
           actions: [
             TextButton(
@@ -393,7 +393,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       if (problems.isNotEmpty) {
         if (!mounted) return;
-        await _errorDialog('Upgrade refused — nothing changed',
+        await _errorDialog('Upgrade refused: nothing changed',
             'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.');
         return;
       }
@@ -441,7 +441,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (await sidecar.exists()) await sidecar.delete();
       }
       if (mounted) {
-        await _errorDialog('Upgrade failed — restored',
+        await _errorDialog('Upgrade failed: restored',
             'The upgrade hit a problem and was rolled back. Your app and data are as they were.\n\nDetails: $e');
       }
       return;
@@ -860,7 +860,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final visible = _visible;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Monofile'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset('assets/icon.png', width: 30, height: 30),
+            ),
+            const SizedBox(width: 10),
+            const Text('Monofile'),
+          ],
+        ),
         actions: [
           TextButton.icon(
             icon: const Icon(Icons.auto_fix_high),
@@ -929,7 +939,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               '1. Copy a Monofile Builder prompt and replace '
                               'the idea placeholder at its end.\n'
                               '2. Paste it into any AI and send.\n'
-                              '3. Paste the AI\'s reply back here — Monofile '
+                              '3. Paste the AI\'s reply back here: Monofile '
                               'cleans it and installs only the app file.',
                               textAlign: TextAlign.center),
                           const SizedBox(height: 16),

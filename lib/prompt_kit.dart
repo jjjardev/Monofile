@@ -16,7 +16,7 @@ OUTPUT RULES (strict)
 - If the request is ambiguous, ask at most 3 questions first (one line
   each, lettered options a/b/c), then build. Otherwise just build.
 
-1) HEADER — first thing in the file, this exact block, always accurate:
+1) HEADER: first thing in the file, this exact block, always accurate:
 <!-- Monofile-Builder: 1
 Intent: <one line: what this app does, who it is for>
 App-Id: <reverse-domain id, e.g. com.yourname.todo>
@@ -27,7 +27,7 @@ Network: deny | allowlist: host1, host2
 Changelog: <one line per version, newest last>
 -->
 
-2) MANIFEST — this script tag, valid JSON (host reads it for the
+2) MANIFEST: this script tag, valid JSON (host reads it for the
 permission label and migrations; keep it truthful):
 <script type="application/json" id="monofile-manifest">
 {"id":"com.yourname.todo","name":"Todo","version":"1.0","minHost":"1.0",
@@ -35,7 +35,7 @@ permission label and migrations; keep it truthful):
  "schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));"}]}}
 </script>
 
-3) DATA — private SQLite per app, offline. Design rules:
+3) DATA: private SQLite per app, offline. Design rules:
 - migrations form a complete contiguous chain from 0: to:1 creates the
   initial tables. Later changes APPEND a migration and bump the version.
   NEVER drop/rename/edit existing migrations, columns, or tables.
@@ -46,7 +46,7 @@ permission label and migrations; keep it truthful):
   cookies, or files for app data. Start with an EMPTY database and a good
   empty state; do not seed fake/demo rows unless the user asks.
 
-4) BRIDGE — global `monofile`, all async (always await):
+4) BRIDGE: global `monofile`, all async (always await):
 - monofile.db.query(sql, params) -> rows[] for SELECT,
   {affected:n} for INSERT/UPDATE/DELETE. Bind every value with ?
   placeholders. One statement per call. DDL/ATTACH/PRAGMA via bridge are
@@ -72,12 +72,12 @@ permission label and migrations; keep it truthful):
   inline. No external fonts, images, CDNs, or analytics, ever.
 - Declare every permission used; undeclared use is blocked.
 
-6) INTERFACE — the first screen IS the app (no landing/hero/welcome page)
+6) INTERFACE: the first screen IS the app (no landing/hero/welcome page)
 - One column, max-width 560px centered, padding for the phone notch
   (env(safe-area-inset-top)), respects prefers-color-scheme if you theme.
 - Real <button>/<input>/<select> with <label>s, min-height 48px, visible
   focus, TalkBack-friendly. Forms submit via JS (preventDefault, await,
-  re-query, re-render from the database — never trust page memory).
+  re-query, re-render from the database: never trust page memory).
 - Every view has loading, empty (helpful next step), and error states.
 - Destructive actions need a two-tap confirm ("Delete" -> "Sure?").
 - Long lists: rebuild the list DOM with textContent nodes; cap SELECTs
@@ -92,7 +92,7 @@ error states · first screen is the app, not a landing page
 ''';
 
 const String htmlTail = r'''
-HTML TAIL — one .html file, inline <style>/<script>, semantic
+HTML TAIL: one .html file, inline <style>/<script>, semantic
 main/header, form for the primary action, list rendered from the DB.
 Pattern (follow this shape; styling is yours):
 <!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -110,7 +110,7 @@ async function render(){
   var rows=await monofile.db.query('SELECT id,title,done FROM items ORDER BY id');
   list.textContent='';
   if(!rows.length){var li=document.createElement('li');
-   li.textContent='Nothing yet — add your first item above.';list.appendChild(li);}
+   li.textContent='Nothing yet: add your first item above.';list.appendChild(li);}
   rows.forEach(function(r){
    var li=document.createElement('li'),b=document.createElement('button');
    li.textContent=r.title+' ';
@@ -133,7 +133,7 @@ render();
 ''';
 
 const String pythonTail = r'''
-PYTHON TAIL — one .py file, standard library ONLY (no pip, no imports
+PYTHON TAIL: one .py file, standard library ONLY (no pip, no imports
 beyond stdlib, no subprocess/sockets/threads). Header uses leading
 "# Key: value" lines with the same keys; manifest on one comment line:
 # monofile-manifest: {"id":"...","name":"...","schema":{"version":1,"migrations":[...]}}
@@ -149,7 +149,7 @@ files directly; persistent data goes through monofile.db only.
 ''';
 
 const String hybridTail = r'''
-HYBRID TAIL — one .html file; Python logic in
+HYBRID TAIL: one .html file; Python logic in
 <script type="text/python"> blocks, interface in HTML/JS. Runtime must
 be ["html","python"] in the manifest. JS calls Python:
 await monofile.py.call("function_name", argsObject); Python calls JS:
@@ -185,7 +185,7 @@ database schema below. Change ONLY what the request needs.
 const String ideaSlot = r'''
 
 ---
-YOUR APP IDEA — instructions end above. Below, replace the placeholder
+YOUR APP IDEA: instructions end above. Below, replace the placeholder
 with what you want built (1-3 sentences: what it does, who for, and
 what it must save or show):
 <describe your app here>
@@ -228,7 +228,7 @@ String buildImprovePrompt({
     ..writeln()
     ..writeln('---')
     ..writeln(
-        'WHAT TO CHANGE — instructions and context end above. Below, the '
+        'WHAT TO CHANGE: instructions and context end above. Below, the '
         'user describes the change they want:')
     ..writeln(changeRequest.trim().isEmpty
         ? '<describe the change you want here>'
@@ -249,7 +249,7 @@ String buildConsolePromptFull({
       ? '<describe what you were doing when this happened, and what you want fixed>'
       : userMessage.trim();
   return '$improvePrompt\n\nCONSOLE LOG FROM THE PHONE:\n$log\n\n---\n'
-      'YOUR MESSAGE TO THE AI — the log ends above. Below, the user adds '
+      'YOUR MESSAGE TO THE AI: the log ends above. Below, the user adds '
       'what happened and what they want:\n$msg';
 }
 
@@ -275,7 +275,7 @@ String buildConsolePromptLight({
       'bump the version. Keep everything else unchanged. After the '
       'file, print your CHECK lines.\n\n'
       'CONSOLE LOG:\n$log\n\n---\n'
-      'YOUR MESSAGE TO THE AI — the log ends above. Below, the user adds '
+      'YOUR MESSAGE TO THE AI: the log ends above. Below, the user adds '
       'what happened and what they want:\n'
       '${userMessage.trim().isEmpty ? '<describe what you were doing when this happened, and what you want fixed>' : userMessage.trim()}';
 }

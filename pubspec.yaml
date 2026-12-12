@@ -52,6 +52,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -68,6 +69,7 @@ flutter:
     # Pinned Pyodide 314.0.8 minimal core (MPL-2.0), D17/D18.
     # SHA-256 per file in assets/pyodide/SHA256SUMS.txt.
     - assets/pyodide/
+    - assets/icon.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:
@@ -99,3 +101,11 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon.png"
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/icon_foreground.png"
+  min_sdk_android: 26

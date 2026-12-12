@@ -479,7 +479,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     } catch (_) {}
     final title = (args['title'] ?? 'Monofile').toString();
     final body = (args['body'] ?? '').toString();
-    _log('notify: $title${body.isEmpty ? '' : ' — $body'} (permission: $granted)');
+    _log('notify: $title${body.isEmpty ? '' : ': $body'} (permission: $granted)');
     var posted = false;
     try {
       posted = await const MethodChannel('com.jjjardev.monofile/intake')
