@@ -23,24 +23,45 @@ class MonofileStore {
     _root = Directory('${docs.path}/monofile');
     await root.create(recursive: true);
     if (await _libraryFile.exists()) {
-      try {
-        final j = jsonDecode(await _libraryFile.readAsString());
-        if (j is List) {
-          apps
-            ..clear()
-            ..addAll(j
+      Future<List<AppMeta>?> tryLoad(File f) async {
+        try {
+          final j = jsonDecode(await f.readAsString());
+          if (j is List) {
+            return j
                 .map((e) => AppMeta.fromJson((e as Map).cast<String, dynamic>()))
-                .toList());
-        }
-      } catch (_) {
-        apps.clear();
+                .toList();
+          }
+        } catch (_) {}
+        return null;
       }
+
+      var loaded = await tryLoad(_libraryFile);
+      if (loaded == null) {
+        // Never silently orphan app data (F7): preserve the corrupt file
+        // and fall back to the last good backup.
+        final bak = File('${_libraryFile.path}.bak');
+        loaded = await tryLoad(bak);
+        if (loaded == null) {
+          try {
+            await _libraryFile.copy(
+                '${_libraryFile.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}');
+          } catch (_) {}
+        }
+      }
+      if (loaded != null) apps.addAll(loaded);
     }
   }
 
   Future<void> save() async {
-    await _libraryFile
-        .writeAsString(jsonEncode(apps.map((a) => a.toJson()).toList()));
+    // Atomic replace via temp file + rename; keep last good as .bak (F7).
+    final tmp = File('${_libraryFile.path}.tmp');
+    await tmp.writeAsString(jsonEncode(apps.map((a) => a.toJson()).toList()));
+    if (await _libraryFile.exists()) {
+      try {
+        await _libraryFile.copy('${_libraryFile.path}.bak');
+      } catch (_) {}
+    }
+    await tmp.rename(_libraryFile.path);
   }
 
   Directory appDir(String uuid) => Directory('${root.path}/$uuid');
@@ -52,7 +73,7 @@ class MonofileStore {
   Future<Database> dbFor(AppMeta a) async {
     final existing = _openDbs[a.uuid];
     if (existing != null && existing.isOpen) return existing;
-    final db = await openDatabase(dbFile(a).path, singleInstance: false);
+    final db = await openDatabase(dbFile(a).path); // singleInstance: one writer (F6)
     _openDbs[a.uuid] = db;
     return db;
   }
@@ -68,6 +89,12 @@ class MonofileStore {
   }
 
   Future<void> runChain(Database db, List<Migration> migrations) async {
+    for (final m in migrations) {
+      if (!migrationSqlAllowed(m.sql)) {
+        throw FormatException(
+            'Migration to version ${m.to} uses a denied SQL operation');
+      }
+    }
     await db.transaction((txn) async {
       for (final m in migrations) {
         await txn.execute(m.sql);
@@ -100,7 +127,7 @@ class MonofileStore {
     await dest.parent.create(recursive: true);
     if (await dest.exists()) await dest.delete();
     var copied = false;
-    final db = await openDatabase(source.path, singleInstance: false);
+    final db = await openDatabase(source.path);
     try {
       final esc = dest.path.replaceAll("'", "''");
       await db.execute("VACUUM INTO '$esc'");
@@ -126,7 +153,7 @@ class MonofileStore {
     final tmp = File(
         '${snapshot.parent.path}/dry-${DateTime.now().millisecondsSinceEpoch}.db');
     await snapshot.copy(tmp.path);
-    final db = await openDatabase(tmp.path, singleInstance: false);
+    final db = await openDatabase(tmp.path);
     List<String> problems;
     try {
       // Enable FK enforcement on the dry-run connection.
@@ -142,18 +169,32 @@ class MonofileStore {
     return problems;
   }
 
+  /// Labeled snapshot: `<label>-<ts>-v<schema>.db` plus a code companion
+  /// `<label>-<ts>-v<schema>.html` so rollback restores code AND data (F5/F11).
   Future<File> takeSnapshot(AppMeta a, String label) async {
     await closeDb(a.uuid);
     final dir = snapshotsDir(a);
     await dir.create(recursive: true);
-    final dest = File(
-        '${dir.path}/snap-${DateTime.now().millisecondsSinceEpoch}-v${a.schemaVersion}-$label.db');
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final dest = File('${dir.path}/$label-$ts-v${a.schemaVersion}.db');
     await snapshotDb(dbFile(a), dest);
+    try {
+      await codeFile(a).copy('${dir.path}/$label-$ts-v${a.schemaVersion}.html');
+    } catch (_) {}
     await pruneSnapshots(a);
     return dest;
   }
 
-  /// Keep newest (index <5 AND age <=90d); always keep the newest (D64).
+  String snapshotPrefix(File f) =>
+      f.path.split('/').last.split('-').first;
+
+  int snapshotSchema(File f) {
+    final m = RegExp(r'-v(\d+)\.db$').firstMatch(f.path);
+    return m == null ? 0 : int.parse(m.group(1)!);
+  }
+
+  /// Pre-upgrade snapshots: keep newest (index <5 AND age <=90d), always
+  /// keep the newest (D64). Export snapshots are pruned separately (F11).
   Future<void> pruneSnapshots(AppMeta a) async {
     final dir = snapshotsDir(a);
     if (!await dir.exists()) return;
@@ -162,25 +203,43 @@ class MonofileStore {
         .where((e) => e is File && e.path.endsWith('.db'))
         .cast<File>()
         .toList();
-    files.sort((x, y) => y.path.compareTo(x.path)); // timestamp-prefixed, desc
+    final byLabel = <String, List<File>>{};
+    for (final f in files) {
+      byLabel.putIfAbsent(snapshotPrefix(f), () => []).add(f);
+    }
     final now = DateTime.now();
-    for (var i = 0; i < files.length; i++) {
-      if (i == 0) continue;
-      final age = now.difference(await files[i].lastModified());
-      if (i >= 5 || age.inDays > 90) {
-        try {
-          await files[i].delete();
-        } catch (_) {}
+    for (final entry in byLabel.entries) {
+      final list = entry.value
+        ..sort((x, y) => y.path.compareTo(x.path)); // ts-prefixed desc
+      final keep = entry.key == 'preupgrade' ? 5 : 3;
+      for (var i = 0; i < list.length; i++) {
+        if (i == 0) continue; // always keep newest of each kind
+        final age = now.difference(await list[i].lastModified());
+        final prune = entry.key == 'preupgrade'
+            ? (i >= keep || age.inDays > 90)
+            : i >= keep;
+        if (prune) {
+          try {
+            await list[i].delete();
+            final code =
+                File(list[i].path.replaceAll(RegExp(r'\.db$'), '.html'));
+            if (await code.exists()) await code.delete();
+          } catch (_) {}
+        }
       }
     }
   }
 
-  Future<File?> latestSnapshot(AppMeta a) async {
+  /// Latest pre-upgrade snapshot only (export snapshots never shadow it, F11).
+  Future<File?> latestPreUpgradeSnapshot(AppMeta a) async {
     final dir = snapshotsDir(a);
     if (!await dir.exists()) return null;
     final files = await dir
         .list()
-        .where((e) => e is File && e.path.endsWith('.db'))
+        .where((e) =>
+            e is File &&
+            e.path.endsWith('.db') &&
+            snapshotPrefix(e) == 'preupgrade')
         .cast<File>()
         .toList();
     if (files.isEmpty) return null;
@@ -194,8 +253,21 @@ class MonofileStore {
     await dir.create(recursive: true);
     final f = dbFile(a);
     if (embeddedDb != null) {
+      if (manifest != null && embeddedSchema > manifest.schemaVersion) {
+        throw FormatException(
+            'Embedded data (schema $embeddedSchema) is newer than this app (schema ${manifest.schemaVersion})');
+      }
       await f.writeAsBytes(embeddedDb);
       if (manifest != null && manifest.schemaVersion > embeddedSchema) {
+        if (!chainComplete(
+            manifest.migrations, embeddedSchema, manifest.schemaVersion)) {
+          // Never stamp a target schema the chain does not reach (F9).
+          try {
+            await f.delete();
+          } catch (_) {}
+          throw FormatException(
+              'Migration chain must be complete from version $embeddedSchema to ${manifest.schemaVersion}');
+        }
         final plan = planMigrations(
             manifest.migrations, embeddedSchema, manifest.schemaVersion);
         final db = await dbFor(a);

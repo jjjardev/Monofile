@@ -32,6 +32,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ),
         actions: [
           TextButton(
+            onPressed: () => SharePlus.instance.share(ShareParams(text: text, subject: title)),
+            child: const Text('Share'),
+          ),
+          FilledButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: text));
               if (ctx.mounted) Navigator.pop(ctx);
@@ -40,11 +44,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     const SnackBar(content: Text('Prompt copied.')));
               }
             },
-            child: const Text('Copy'),
-          ),
-          FilledButton(
-            onPressed: () => SharePlus.instance.share(ShareParams(text: text, subject: title)),
-            child: const Text('Share'),
+            child: const Text('Copy prompt'),
           ),
         ],
       ),
@@ -134,14 +134,14 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
-            subtitle: 'Phase 2 — runtime gated by device spike',
-            onTap: () => _showPrompt('New Python app (phase 2)', variantNewPython()),
+            subtitle: 'Ready — stdlib CLI tools run offline on this phone',
+            onTap: () => _showPrompt('New Python app', variantNewPython()),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
-            subtitle: 'Phase 2 — HTML interface + Python logic',
-            onTap: () => _showPrompt('New hybrid app (phase 2)', variantHybrid()),
+            subtitle: 'Coming after Python apps — HTML interface + Python logic',
+            onTap: () => _showPrompt('New hybrid app', variantHybrid()),
           ),
         ],
       ),
@@ -159,7 +159,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         leading: Icon(icon),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: const Icon(Icons.copy),
+        trailing: const Icon(Icons.open_in_new),
         onTap: onTap,
       ),
     );

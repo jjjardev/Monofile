@@ -3,9 +3,9 @@
 Project: Monofile
 Started: 2026-12-12
 Skill version: 0.6.14
-Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options)
+Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options), 93% (round 8: revision 5 records Python spike outcome, no normative change)
 Status: FROZEN
-Decisions: 80 total, 1 OPEN (D52 waived at freeze gate)
+Decisions: 81 total, 1 OPEN (D52 waived at freeze gate)
 
 ## Setup (round 0)
 
@@ -101,3 +101,4 @@ Decisions: 80 total, 1 OPEN (D52 waived at freeze gate)
 - D78 [DECIDED] Console offers copy-for-AI actions pairing the log with a prompt, in two forms: full-context and context-light — source: round 8 direction
 - D79 [DELEGATED] Full-context copy = Improve prompt (current file + header + manifest + real schema, no sample rows) plus the full console log, copied on explicit user tap only — source: round 8
 - D80 [DELEGATED] Context-light copy = short diagnose-and-fix prompt (app name/version/schema line only, assumes the AI already has the file in context) plus the full console log, copied on explicit user tap only — source: round 8
+- D81 [DECIDED] Python spike outcome recorded: TECNO KL6 / Android 14 / WebView 159; first-load 9.4s (reported separately per PT-2), warm steady-state run 0.2s; AC-14 CLI smoke passes end-to-end including one bridge DB row per run (3 rows verified in app.db). Pyodide 314.0.8 pinned (assets/pyodide/SHA256SUMS.txt) with run_sync relay; hybrid runtime remains phase-later — source: spike, round 8

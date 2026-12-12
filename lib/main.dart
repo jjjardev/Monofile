@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -22,19 +24,33 @@ class MonofileApp extends StatefulWidget {
 class _MonofileAppState extends State<MonofileApp>
     with WidgetsBindingObserver {
   static const _intake = MethodChannel('com.jjjardev.monofile/intake');
+  static const _intakeEvents =
+      EventChannel('com.jjjardev.monofile/intake/events');
   final ValueNotifier<IntakePayload?> _intakePayload =
       ValueNotifier<IntakePayload?>(null);
+  StreamSubscription<dynamic>? _intakeSub;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _pollIntake());
+    // Live share/view intents while the app is running (no resume poll).
+    _intakeSub = _intakeEvents.receiveBroadcastStream().listen((event) {
+      if (event is Map) {
+        final text = event['text']?.toString();
+        final source = event['source']?.toString() ?? 'shared';
+        if (text != null && text.trim().isNotEmpty) {
+          _intakePayload.value = IntakePayload(text, source);
+        }
+      }
+    }, onError: (_) {});
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _intakeSub?.cancel();
     _intakePayload.dispose();
     super.dispose();
   }

@@ -8,12 +8,14 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var pendingText: String? = null
     private var pendingSource: String = "shared"
+    private var eventSink: EventChannel.EventSink? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,6 +37,16 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENTS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    eventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    eventSink = null
+                }
+            })
         handleIntent(intent)
     }
 
@@ -42,6 +54,12 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+        // Deliver live intents to Dart immediately (not only on resume poll).
+        val text = pendingText
+        if (text != null) {
+            eventSink?.success(mapOf("text" to text, "source" to pendingSource))
+            pendingText = null
+        }
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -76,8 +94,9 @@ class MainActivity : FlutterActivity() {
     private fun readUri(uri: Uri, source: String) {
         val scheme = uri.scheme
         val text: String? = when (scheme) {
-            "content", "file" -> contentResolver.openInputStream(uri)?.use { input ->
-                input.readBytes().toString(Charsets.UTF_8)
+            "content" -> contentResolver.openInputStream(uri)?.use { input ->
+                // Bounded intake (F3): never read unbounded payloads.
+                input.readBytes().take(MAX_INTAKE_BYTES).toByteArray().toString(Charsets.UTF_8)
             }
             else -> null
         }
@@ -93,8 +112,9 @@ class MainActivity : FlutterActivity() {
                 tmp.outputStream().use { out -> input.copyTo(out) }
             }
             if (tmp.exists()) {
-                pendingText = tmp.readText(Charsets.UTF_8)
+                pendingText = tmp.readBytes().take(MAX_INTAKE_BYTES).toByteArray().toString(Charsets.UTF_8)
                 pendingSource = source
+                tmp.delete() // no leftover staging copies (F3)
             }
         } catch (_: Exception) {
         }
@@ -102,5 +122,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "com.jjjardev.monofile/intake"
+        private const val EVENTS_CHANNEL = "com.jjjardev.monofile/intake/events"
+        private const val MAX_INTAKE_BYTES = 2_000_000
     }
 }

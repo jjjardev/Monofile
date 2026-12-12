@@ -43,6 +43,19 @@ void main() {
       expect(m.schemaVersion, 2);
       expect(m.migrations, hasLength(2));
     });
+    test('python comment manifest parses', () {
+      const py = '# monofile-manifest: {"id":"com.example.cli","name":"CLI Tool","version":"0.1","minHost":"1.0","schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE log (id INTEGER PRIMARY KEY, msg TEXT);"}]}}\nprint("hi")';
+      final m = parseManifest(py)!;
+      expect(m.name, 'CLI Tool');
+      expect(m.schemaVersion, 1);
+      expect(m.migrations, hasLength(1));
+    });
+    test('python preamble stripped', () {
+      const dirty = 'CHECK parses: PASS\nSome prose here\nimport sys\nprint(1)';
+      expect(sanitizePythonDocument(dirty).startsWith('import sys'), isTrue);
+      const clean = '#!/usr/bin/env python3\nprint(1)';
+      expect(sanitizePythonDocument(clean), clean);
+    });
     test('missing manifest is null, not an error', () {
       expect(parseManifest('<html><body>hi</body></html>'), isNull);
     });
@@ -64,6 +77,19 @@ void main() {
       expect(statementAllowed("INSERT INTO t VALUES ('a;b')"), isTrue);
       expect(statementAllowed('UPDATE t SET x=1;'), isTrue);
       expect(statementAllowed('DELETE FROM t WHERE id=1'), isTrue);
+    });
+    test('denies filesystem functions and WITH-writes (F2/F4)', () {
+      expect(statementAllowed("SELECT readfile('/data/db')"), isFalse);
+      expect(statementAllowed("SELECT writefile('/tmp/x','a')"), isFalse);
+      expect(statementAllowed('WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c'),
+          isFalse);
+      expect(statementAllowed('WITH c AS (SELECT 1) SELECT * FROM c'), isTrue);
+      expect(statementAllowed('SELECT "a;DROP TABLE t" FROM t'), isTrue);
+      expect(migrationSqlAllowed("SELECT readfile('x')"), isFalse);
+      expect(migrationSqlAllowed('CREATE TABLE t (id INTEGER)'), isTrue);
+      expect(isValidHost('api.example.com'), isTrue);
+      expect(isValidHost('bad"host'), isFalse);
+      expect(isValidHost('-evil.com'), isFalse);
     });
     test('denies DDL and control', () {
       expect(statementAllowed('DROP TABLE t'), isFalse);

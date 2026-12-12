@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:sqflite/sqflite.dart';
 import '../export_block.dart';
 import '../models.dart';
 import '../prompt_kit.dart';
+import '../python_host.dart';
 import '../storage.dart';
 
 const String hostVersion = '1.0';
@@ -31,15 +33,25 @@ class RunnerScreen extends StatefulWidget {
 
 class _RunnerScreenState extends State<RunnerScreen> {
   InAppWebViewController? _controller;
-  final String _token =
-      '${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(Object())}';
+  final String _token = List<int>.generate(
+          16, (_) => math.Random.secure().nextInt(256))
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join(); // CSPRNG bearer token, regenerated per run (F8)
   final List<String> _console = [];
+  int _unreadErrors = 0;
+  bool _consoleOpen = false;
+  final ScrollController _consoleScroll = ScrollController();
   DateTime _lastPing = DateTime.now();
   bool _loaded = false;
   bool _killDialogOpen = false;
   bool _permissionsChecked = false;
   bool _fullscreen = false;
   Timer? _watchdog;
+  // Python relay session transaction state (D55).
+  Transaction? _pyTxn;
+  Completer<void>? _pyTxnCompleter;
+  Future<void>? _pyTxnFuture;
+  final Map<String, Uint8List> _pyAssets = {};
   Future<void> _lock = Future.value();
   Manifest? _manifest;
   String _servedHtml = '';
@@ -58,7 +70,8 @@ class _RunnerScreenState extends State<RunnerScreen> {
       final code = await widget.store.codeFile(app).readAsString();
       final clean = app.format == 'html' || app.format == 'hybrid' ? sanitizeHtmlDocument(stripExportBlock(code)) : stripExportBlock(code);
       _manifest = parseManifest(clean);
-      _servedHtml = _injectCsp(clean);
+      _servedHtml =
+          app.format == 'python' ? pythonHostPage(app.name) : _injectCsp(clean);
     } catch (_) {
       _servedHtml = '<html><body><p>Could not load this app file.</p></body></html>';
     }
@@ -69,13 +82,29 @@ class _RunnerScreenState extends State<RunnerScreen> {
   }
 
   String _csp() {
-    final hosts = app.approvedHosts;
+    // Only syntactically valid hosts ever reach the policy (F10).
+    final hosts = app.approvedHosts.where(isValidHost).toList();
     final connect = hosts.isEmpty
         ? "'none'"
         : hosts.map((h) => 'https://$h wss://$h').join(' ');
     return "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
         "img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; "
         "connect-src $connect; object-src 'none'; base-uri 'none'; form-action 'self'";
+  }
+
+  // CSP for the host-generated Python page (trusted code, worker + wasm).
+  String _pyCsp() =>
+      "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
+      "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net; "
+      "img-src data:; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+  Future<Uint8List> _pyAsset(String name) async {
+    final cached = _pyAssets[name];
+    if (cached != null) return cached;
+    final data = await rootBundle.load('assets/pyodide/$name');
+    final bytes = data.buffer.asUint8List();
+    _pyAssets[name] = bytes;
+    return bytes;
   }
 
   String _injectCsp(String html) {
@@ -88,10 +117,14 @@ class _RunnerScreenState extends State<RunnerScreen> {
   }
 
   Future<void> _checkPermissions() async {
-    if (_permissionsChecked || app.format != 'html') return;
+    if (_permissionsChecked) return;
     _permissionsChecked = true;
-    final perms = _manifest?.permissions ?? [];
-    final hosts = _manifest?.networkAllowlist ?? [];
+    // v1 permission vocabulary is notifications only (D37/F12); anything
+    // else a manifest claims is ignored, never persisted as approved.
+    final perms = (_manifest?.permissions ?? [])
+        .where((p) => p == 'notifications')
+        .toList();
+    final hosts = (_manifest?.networkAllowlist ?? []).where(isValidHost).toList();
     final missingPerms =
         perms.where((p) => !app.approvedPermissions.contains(p)).toList();
     final missingHosts =
@@ -138,6 +171,9 @@ class _RunnerScreenState extends State<RunnerScreen> {
     final ss = stamp.second.toString().padLeft(2, '0');
     if (!mounted) return;
     setState(() {
+      if (!_consoleOpen && line.toLowerCase().contains('error')) {
+        _unreadErrors++;
+      }
       _console.add('[$hh:$mm:$ss] $line');
       if (_console.length > 500) _console.removeAt(0);
     });
@@ -206,6 +242,29 @@ class _RunnerScreenState extends State<RunnerScreen> {
               where: 'k = ?', whereArgs: [args['key']?.toString()]);
           return {'ok': true};
         });
+      case 'py.getSource':
+        final codeText = await widget.store.codeFile(app).readAsString();
+        return {'code': stripExportBlock(codeText)};
+      case 'py.db.query':
+        return _pyQuery(args);
+      case 'py.db.executemany':
+        return _pyExecutemany(args);
+      case 'py.db.begin':
+        return _pyBegin();
+      case 'py.db.commit':
+        return _pyCommit();
+      case 'py.db.rollback':
+        return _pyRollback();
+      case 'py.kv.get':
+      case 'py.kv.set':
+      case 'py.kv.delete':
+        return _handleBridge({
+          'token': _token,
+          'method': method.substring(3),
+          'args': args,
+        });
+      case 'py.notify':
+        return _notify(args);
       case 'notify':
         return _notify(args);
       case 'pickFile':
@@ -244,6 +303,113 @@ class _RunnerScreenState extends State<RunnerScreen> {
     }
   }
 
+  // --- Python relay session (D55): worker -> page shim -> here. ---
+  Future<dynamic> _pyQuery(Map<String, dynamic> args) async {
+    final txn = _pyTxn;
+    if (txn == null) return _dbQuery(args);
+    final sql = (args['sql'] ?? '').toString();
+    final params = ((args['params'] as List?) ?? []).cast<dynamic>();
+    if (!statementAllowed(sql)) {
+      _log('py db.query rejected (statement not allowed)');
+      return {'error': 'Statement type not allowed through the bridge'};
+    }
+    final first = sql.trim().split(RegExp(r'\s+')).first.toUpperCase();
+    try {
+      if (first == 'SELECT' || first == 'WITH') {
+        final rows = await txn.rawQuery(sql, params);
+        _log('py db.query SELECT -> ${rows.length} row(s)');
+        return rows.map((r) => r.map((k, v) => MapEntry(k, _jsonSafe(v)))).toList();
+      }
+      final affected = await txn.rawUpdate(sql, params);
+      _log('py db.query $first -> $affected row(s) affected');
+      return {'affected': affected};
+    } catch (e) {
+      _log('py db.query error: $e');
+      return {'error': e.toString()};
+    }
+  }
+
+  Future<dynamic> _pyExecutemany(Map<String, dynamic> args) async {
+    final sql = (args['sql'] ?? '').toString();
+    final sets = ((args['paramsList'] as List?) ?? []).cast<dynamic>();
+    if (sets.length > 1000) return {'error': 'executemany capped at 1000 rows'};
+    if (!statementAllowed(sql)) {
+      return {'error': 'Statement type not allowed through the bridge'};
+    }
+    Future<int> run(dynamic exec) async {
+      var total = 0;
+      for (final p in sets) {
+        final list = (p as List).cast<dynamic>();
+        total += await exec.rawUpdate(sql, list) as int;
+      }
+      return total;
+    }
+
+    try {
+      final txn = _pyTxn;
+      final int total;
+      if (txn != null) {
+        total = await run(txn);
+      } else {
+        final db = await widget.store.dbFor(app);
+        total = await db.transaction((t) async => run(t));
+      }
+      _log('py db.executemany -> $total row(s) affected');
+      return {'affected': total};
+    } catch (e) {
+      _log('py db.executemany error: $e');
+      return {'error': e.toString()};
+    }
+  }
+
+  Future<dynamic> _pyBegin() async {
+    if (_pyTxnCompleter != null) return {'error': 'transaction already active'};
+    final db = await widget.store.dbFor(app);
+    await widget.store.ensureKvTable(db);
+    final completer = Completer<void>();
+    _pyTxnCompleter = completer;
+    _pyTxnFuture = db.transaction((txn) async {
+      _pyTxn = txn;
+      try {
+        await completer.future;
+      } catch (_) {
+        throw StateError('rollback');
+      }
+    });
+    // Swallow the transaction future here; commit/rollback await it.
+    _pyTxnFuture = _pyTxnFuture!.then((_) {}, onError: (_) {});
+    for (var i = 0; i < 200 && _pyTxn == null; i++) {
+      await Future.delayed(const Duration(milliseconds: 1));
+    }
+    if (_pyTxn == null) return {'error': 'could not begin transaction'};
+    _log('py db.begin');
+    return {'ok': true};
+  }
+
+  Future<dynamic> _pyCommit() async {
+    final completer = _pyTxnCompleter;
+    if (completer == null) return {'error': 'no active transaction'};
+    completer.complete();
+    await _pyTxnFuture;
+    _pyTxn = null;
+    _pyTxnCompleter = null;
+    _pyTxnFuture = null;
+    _log('py db.commit');
+    return {'ok': true};
+  }
+
+  Future<dynamic> _pyRollback() async {
+    final completer = _pyTxnCompleter;
+    if (completer == null) return {'error': 'no active transaction'};
+    completer.completeError(StateError('rollback'));
+    await _pyTxnFuture;
+    _pyTxn = null;
+    _pyTxnCompleter = null;
+    _pyTxnFuture = null;
+    _log('py db.rollback');
+    return {'ok': true};
+  }
+
   Future<dynamic> _notify(Map<String, dynamic> args) async {
     if (!app.approvedPermissions.contains('notifications')) {
       return {'error': 'notifications permission not granted'};
@@ -274,7 +440,17 @@ class _RunnerScreenState extends State<RunnerScreen> {
   }
 
   Future<dynamic> _exportText(Map<String, dynamic> args) async {
-    final filename = (args['filename'] ?? 'export.txt').toString();
+    // App-supplied filename is untrusted: reduce to a flat basename (F1).
+    var filename = (args['filename'] ?? 'export.txt').toString();
+    filename = filename
+        .split('/')
+        .last
+        .split('\\')
+        .last
+        .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+        .replaceAll(RegExp(r'^\.+'), '');
+    if (filename.isEmpty) filename = 'export.txt';
+    if (filename.length > 80) filename = filename.substring(0, 80);
     final text = (args['text'] ?? '').toString();
     final dir = Directory('${widget.store.root.path}/exports');
     await dir.create(recursive: true);
@@ -318,6 +494,11 @@ class _RunnerScreenState extends State<RunnerScreen> {
     setState(() => _fullscreen = value);
     if (value) {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Full screen. Tap Exit (bottom-right) or press Back to leave.')));
+      }
     } else {
       await SystemChrome.setEnabledSystemUIMode(
           SystemUiMode.edgeToEdge);
@@ -378,10 +559,18 @@ class _RunnerScreenState extends State<RunnerScreen> {
   }
 
   Future<void> _showConsole() async {
+    _consoleOpen = true;
+    if (mounted) setState(() => _unreadErrors = 0);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => SizedBox(
+      builder: (ctx) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_consoleScroll.hasClients) {
+            _consoleScroll.jumpTo(_consoleScroll.position.maxScrollExtent);
+          }
+        });
+        return SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.7,
         child: Column(
           children: [
@@ -407,12 +596,23 @@ class _RunnerScreenState extends State<RunnerScreen> {
                   onPressed: () async {
                     final dir = Directory('${widget.store.root.path}/exports');
                     await dir.create(recursive: true);
-                    final f = File('${dir.path}/${app.name}-console.log');
+                    final safeName = app.name
+                        .replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+                    final f = File('${dir.path}/$safeName-console.log');
                     await f.writeAsString(_console.join('\n'));
                     await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], text: 'Console log from ${app.name}'));
                   },
                 ),
               ],
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    'New AI chat → file + prompt + log. Same AI chat that already built this → prompt + log.',
+                    style: TextStyle(fontSize: 12)),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -441,22 +641,26 @@ class _RunnerScreenState extends State<RunnerScreen> {
                   ? const Center(child: Text('No console output yet.'))
                   : SelectionArea(
                       child: ListView.builder(
+                        controller: _consoleScroll,
                         itemCount: _console.length,
                         itemBuilder: (_, i) => ListTile(
                             dense: true,
                             title: SelectableText(_console[i],
                                 style: const TextStyle(
-                                    fontFamily: 'monospace', fontSize: 12))),
+                                    fontFamily: 'monospace', fontSize: 13))),
                       ),
                     ),
             ),
           ],
         ),
-      ),
+      );
+      },
     );
+    _consoleOpen = false;
   }
 
-  String get _origin => 'monofile://app/${app.uuid}';
+  // Per-app unique origin: host IS the app uuid, not a shared constant (F8).
+  String get _origin => 'monofile://${app.uuid}';
 
   String get _shim => '''
 window.monofile = (() => {
@@ -474,6 +678,7 @@ window.monofile = (() => {
   }, 1000);
   return {
     version: '$hostVersion',
+    _rawCall: call,
     db: { query: function(sql, params) { return call('db.query', {sql: String(sql), params: params || []}); } },
     kv: {
       get: function(k) { return call('kv.get', {key: String(k)}); },
@@ -494,6 +699,10 @@ window.monofile = (() => {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     _watchdog?.cancel();
+    _consoleScroll.dispose();
+    if (_pyTxnCompleter != null && !_pyTxnCompleter!.isCompleted) {
+      _pyTxnCompleter!.completeError(StateError('rollback on close'));
+    }
     widget.store.closeDb(app.uuid);
     super.dispose();
   }
@@ -506,10 +715,14 @@ window.monofile = (() => {
           : AppBar(
         title: Text(app.name),
         actions: [
-          IconButton(
-              icon: const Icon(Icons.terminal),
-              tooltip: 'Console',
-              onPressed: _showConsole),
+          Badge(
+            isLabelVisible: _unreadErrors > 0,
+            label: Text('$_unreadErrors'),
+            child: IconButton(
+                icon: const Icon(Icons.terminal),
+                tooltip: 'Console',
+                onPressed: _showConsole),
+          ),
           IconButton(
             icon: Icon(
                 _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
@@ -526,7 +739,7 @@ window.monofile = (() => {
           ),
         ],
       ),
-      body: app.format != 'html'
+      body: app.format == 'hybrid'
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -535,21 +748,22 @@ window.monofile = (() => {
                   children: [
                     const Icon(Icons.terminal, size: 56),
                     const SizedBox(height: 16),
-                    Text(
-                      app.format == 'hybrid'
-                          ? 'Hybrid (Python) apps arrive with the phase-2 Python runtime.'
-                          : 'Python apps arrive with the phase-2 Python runtime (gated by the device spike).',
+                    const Text(
+                      'Hybrid apps (HTML + Python) come after the Python runtime.',
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                        'This file is saved in your library and will run once Python ships. HTML apps run today.',
+                        'This file is saved in your library. Plain HTML and Python apps run today.',
                         textAlign: TextAlign.center),
                   ],
                 ),
               ),
             )
-          : InAppWebView(
+          : Semantics(
+              label: '${app.name} app content',
+              container: true,
+              child: InAppWebView(
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 allowFileAccess: false,
@@ -614,6 +828,58 @@ window.monofile = (() => {
               shouldInterceptRequest: (controller, request) async {
                 final url = request.url.toString();
                 final uri = Uri.parse(url);
+                // Host-owned Pyodide payload + worker, served same-origin
+                // from bundled assets with CORS so module workers load (D17).
+                final lastSeg =
+                    uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
+                const pyFiles = {
+                  'pyodide.mjs',
+                  'pyodide.asm.mjs',
+                  'pyodide.asm.wasm',
+                  'python_stdlib.zip',
+                  'pyodide-lock.json',
+                };
+                if (pyFiles.contains(lastSeg) &&
+                    uri.pathSegments.contains('pyodide')) {
+                  final bytes = await _pyAsset(lastSeg);
+                  final mime = lastSeg.endsWith('.wasm')
+                      ? 'application/wasm'
+                      : lastSeg.endsWith('.mjs')
+                          ? 'text/javascript'
+                          : lastSeg.endsWith('.zip')
+                              ? 'application/zip'
+                              : 'application/json';
+                  _log('py asset serve $lastSeg ($mime, ${bytes.length} bytes)');
+                  return WebResourceResponse(
+                    contentType: mime,
+                    contentEncoding:
+                        (mime == 'application/wasm' || mime == 'application/zip')
+                            ? null
+                            : 'utf-8',
+                    statusCode: 200,
+                    reasonPhrase: 'OK',
+                    headers: {
+                      'Content-Type': mime,
+                      'Access-Control-Allow-Origin': '*',
+                      'Cross-Origin-Resource-Policy': 'cross-origin',
+                      'Cache-Control': 'private, immutable',
+                    },
+                    data: bytes,
+                  );
+                }
+                if (lastSeg == 'py-worker.mjs') {
+                  return WebResourceResponse(
+                    contentType: 'text/javascript',
+                    contentEncoding: 'utf-8',
+                    statusCode: 200,
+                    reasonPhrase: 'OK',
+                    headers: const {
+                      'Content-Type': 'text/javascript',
+                      'Access-Control-Allow-Origin': '*',
+                    },
+                    data: Uint8List.fromList(utf8.encode(pyWorkerSource)),
+                  );
+                }
                 if (url.startsWith(_origin)) {
                   if (uri.pathSegments.isNotEmpty &&
                       uri.pathSegments.last == 'index.html') {
@@ -622,8 +888,12 @@ window.monofile = (() => {
                       contentEncoding: 'utf-8',
                       statusCode: 200,
                       reasonPhrase: 'OK',
-                      headers: const {
-                        'Content-Type': 'text/html; charset=utf-8'
+                      headers: {
+                        'Content-Type': 'text/html; charset=utf-8',
+                        // Header CSP applies even if meta insertion missed
+                        // a commented-out <head> (F10).
+                        'Content-Security-Policy':
+                            app.format == 'python' ? _pyCsp() : _csp(),
                       },
                       data: Uint8List.fromList(utf8.encode(_servedHtml)),
                     );
@@ -647,6 +917,7 @@ window.monofile = (() => {
                     data: Uint8List(0));
               },
             ),
+          ),
     );
     return PopScope(
       canPop: !_fullscreen,
@@ -679,12 +950,14 @@ window.monofile = (() => {
   }
 
   Widget _floatBtn(IconData icon, String tip, VoidCallback onPressed) {
+    // Labeled pill (G3): discoverable without relying on icon-only hints.
     return Material(
       color: Colors.black54,
-      shape: const CircleBorder(),
-      child: IconButton(
-        icon: Icon(icon, color: Colors.white),
-        tooltip: tip,
+      borderRadius: BorderRadius.circular(24),
+      child: TextButton.icon(
+        icon: Icon(icon, color: Colors.white, size: 18),
+        label:
+            Text(tip, style: const TextStyle(color: Colors.white, fontSize: 12)),
         onPressed: onPressed,
       ),
     );

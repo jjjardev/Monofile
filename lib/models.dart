@@ -42,6 +42,37 @@ String sanitizeHtmlDocument(String content) {
   return out;
 }
 
+/// Strips non-Python preamble lines (e.g. an AI's CHECK prose pasted
+/// before the file) up to the first plausible Python line.
+String sanitizePythonDocument(String content) {
+  final lines = content.split('\n');
+  var start = 0;
+  while (start < lines.length) {
+    final t = lines[start].trimLeft();
+    if (t.startsWith('#') ||
+        t.startsWith('import ') ||
+        t.startsWith('from ') ||
+        t.startsWith('def ') ||
+        t.startsWith('class ') ||
+        t.startsWith('"""') ||
+        t.startsWith("'''") ||
+        t.startsWith('@') ||
+        t.isEmpty) {
+      if (t.isEmpty && start == 0) {
+        start++;
+        continue;
+      }
+      break;
+    }
+    start++;
+  }
+  var body = lines.sublist(start);
+  // Cut a trailing markdown fence (```) and anything after it.
+  final fenceIdx = body.indexWhere((l) => l.trimLeft().startsWith('```'));
+  if (fenceIdx >= 0) body = body.sublist(0, fenceIdx);
+  return body.join('\n');
+}
+
 class Migration {
   final int to;
   final String sql;
@@ -73,6 +104,29 @@ class Manifest {
   });
 }
 
+Manifest manifestFromMap(Map<String, dynamic> j) {
+  final network = j['network'];
+  final schema = (j['schema'] as Map?)?.cast<String, dynamic>();
+  return Manifest(
+    id: j['id'] as String?,
+    name: (j['name'] ?? 'Untitled app') as String,
+    version: (j['version'] ?? '1.0').toString(),
+    minHost: (j['minHost'] ?? '1.0').toString(),
+    runtime: ((j['runtime'] as List?) ?? []).map((e) => e.toString()).toList(),
+    permissions:
+        ((j['permissions'] as List?) ?? []).map((e) => e.toString()).toList(),
+    networkAllowlist: network is Map
+        ? (((network['allowlist'] as List?) ?? [])
+            .map((e) => e.toString())
+            .toList())
+        : <String>[],
+    schemaVersion: ((schema?['version'] as num?)?.toInt() ?? 0),
+    migrations: (((schema?['migrations'] as List?) ?? [])
+        .map((e) => Migration.fromJson((e as Map).cast<String, dynamic>()))
+        .toList()),
+  );
+}
+
 Manifest? parseManifest(String content) {
   final patterns = [
     RegExp(
@@ -87,24 +141,18 @@ Manifest? parseManifest(String content) {
     if (m == null) continue;
     try {
       final j = jsonDecode(m.group(1)!.trim()) as Map<String, dynamic>;
-      final network = j['network'];
-      final schema = (j['schema'] as Map?)?.cast<String, dynamic>();
-      return Manifest(
-        id: j['id'] as String?,
-        name: (j['name'] ?? 'Untitled app') as String,
-        version: (j['version'] ?? '1.0').toString(),
-        minHost: (j['minHost'] ?? '1.0').toString(),
-        runtime: ((j['runtime'] as List?) ?? []).map((e) => e.toString()).toList(),
-        permissions:
-            ((j['permissions'] as List?) ?? []).map((e) => e.toString()).toList(),
-        networkAllowlist: network is Map
-            ? (((network['allowlist'] as List?) ?? []).map((e) => e.toString()).toList())
-            : <String>[],
-        schemaVersion: ((schema?['version'] as num?)?.toInt() ?? 0),
-        migrations: (((schema?['migrations'] as List?) ?? [])
-            .map((e) => Migration.fromJson((e as Map).cast<String, dynamic>()))
-            .toList()),
-      );
+      return manifestFromMap(j);
+    } catch (_) {
+      return null;
+    }
+  }
+  // Python form: leading comment "# monofile-manifest: {one-line JSON}".
+  final py = RegExp(r'^\s*#\s*monofile-manifest:\s*(\{.*\})\s*$', multiLine: true)
+      .firstMatch(content);
+  if (py != null) {
+    try {
+      final j = jsonDecode(py.group(1)!) as Map<String, dynamic>;
+      return manifestFromMap(j);
     } catch (_) {
       return null;
     }
@@ -147,8 +195,29 @@ bool minHostAllowed(String required, String host) {
 }
 
 final _deniedSqlWords = RegExp(
-    r'\b(ATTACH|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE)\b',
+    r'\b(ATTACH|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE|READFILE|WRITEFILE|LOAD_EXTENSION)\b',
     caseSensitive: false);
+
+/// Strips single- AND double-quoted spans so delimiters/keywords inside
+/// literals or quoted identifiers cannot hide statement boundaries (F4).
+String stripSqlLiterals(String sql) {
+  var s = sql.replaceAll(RegExp(r"'([^']|'')*'"), "''");
+  s = s.replaceAll(RegExp(r'"([^"]|"")*"'), '""');
+  return s;
+}
+
+/// Host-run migration SQL safety (F2): no filesystem-capable functions.
+bool migrationSqlAllowed(String sql) {
+  final stripped = stripSqlLiterals(sql);
+  return !RegExp(r'\b(READFILE|WRITEFILE|LOAD_EXTENSION|ATTACH)\b',
+          caseSensitive: false)
+      .hasMatch(stripped);
+}
+
+/// Validates a network host from a manifest before it reaches CSP/DNS (F10).
+bool isValidHost(String host) =>
+    RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
+        .hasMatch(host.toLowerCase());
 final _firstWord = RegExp(r'^\s*([A-Za-z]+)');
 
 /// Bridge statement allowlist (D54): single statement, first keyword in
@@ -157,13 +226,24 @@ bool statementAllowed(String sql) {
   var s = sql.trim();
   if (s.isEmpty) return false;
   if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
-  // Ignore content inside string literals for shape checks.
-  final stripped = s.replaceAll(RegExp(r"'([^']|'')*'") , "''");
+  // Ignore content inside quoted spans for shape checks (F4).
+  final stripped = stripSqlLiterals(s);
   if (stripped.contains(';')) return false;
   final m = _firstWord.firstMatch(s);
   if (m == null) return false;
-  const allowed = {'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'WITH'};
-  if (!allowed.contains(m.group(1)!.toUpperCase())) return false;
+  final kw = m.group(1)!.toUpperCase();
+  if (kw == 'WITH') {
+    // WITH ... SELECT only; WITH-prefixed writes are denied (F4).
+    if (!RegExp(r'\bSELECT\b', caseSensitive: false).hasMatch(stripped)) {
+      return false;
+    }
+    if (RegExp(r'\b(INSERT|UPDATE|DELETE)\s+(INTO|FROM)\b',
+        caseSensitive: false).hasMatch(stripped)) {
+      return false;
+    }
+  } else if (!{'SELECT', 'INSERT', 'UPDATE', 'DELETE'}.contains(kw)) {
+    return false;
+  }
   if (_deniedSqlWords.hasMatch(stripped)) return false;
   return true;
 }
