@@ -146,7 +146,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
         return;
       }
-      final format = detectFormat(code);
+      final detected = detectFormat(code);
+      if (detected == AppFormat.html || detected == AppFormat.hybrid) {
+        code = sanitizeHtmlDocument(code);
+      }
+      final format = detected;
       final manifest = parseManifest(code);
       final header = parseHeader(code);
       if (manifest != null && !minHostAllowed(manifest.minHost, hostVersion)) {

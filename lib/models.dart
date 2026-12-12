@@ -18,6 +18,30 @@ AppFormat detectFormat(String content) {
   return AppFormat.python;
 }
 
+/// Strips non-markup preamble (e.g. an AI's CHECK lines pasted before the
+/// file) and trailing prose after the closing html tag, both of which would otherwise
+/// be rendered as page text. A leading valid construct (comment header,
+/// doctype, or html element) is preserved.
+String sanitizeHtmlDocument(String content) {
+  var out = content;
+  final lower = out.toLowerCase();
+  var firstMarkup = -1;
+  for (final marker in ['<!--', '<!doctype', '<html']) {
+    final i = lower.indexOf(marker);
+    if (i >= 0 && (firstMarkup < 0 || i < firstMarkup)) firstMarkup = i;
+  }
+  if (firstMarkup > 0) {
+    final before = out.substring(0, firstMarkup);
+    if (!before.contains('<')) out = out.substring(firstMarkup);
+  }
+  final close = out.toLowerCase().lastIndexOf('</html>');
+  if (close >= 0) {
+    final end = close + '</html>'.length;
+    if (end < out.length) out = '${out.substring(0, end)}\n';
+  }
+  return out;
+}
+
 class Migration {
   final int to;
   final String sql;

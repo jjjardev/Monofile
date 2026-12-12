@@ -98,9 +98,13 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           const Text(
-            'Copy a prompt into any AI (ChatGPT, Claude, Gemini, …). '
-            'The AI writes one file that runs in Monofile, offline, '
-            'with its own private database.',
+            'How to use:\n'
+            '1. Tap a prompt below and copy it.\n'
+            '2. Replace the <describe your app here> placeholder at the '
+            'end with your app idea.\n'
+            '3. Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.\n'
+            '4. Copy the AI\'s file back into Monofile (paste or share) — '
+            'it runs offline with its own private database.',
           ),
           const SizedBox(height: 8),
           Text('Prompt stamp: $promptVersionStamp',

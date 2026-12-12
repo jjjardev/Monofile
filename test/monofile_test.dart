@@ -150,11 +150,31 @@ void main() {
           sampleRowsText: 'TABLE t (id)');
       expect(withRows, contains('TABLE t (id)'));
     });
+    test('new-app prompt ends with idea slot replaceable by user', () {
+      for (final p in [variantNewHtml(), variantNewPython(), variantHybrid()]) {
+        expect(p, contains('YOUR APP IDEA'));
+        expect(p, contains('<describe your app here>'));
+      }
+    });
     test('prompt names bridge contract', () {
       final p = variantNewHtml();
       expect(p, contains('monofile.db.query'));
       expect(p, contains('CHECK '));
-      expect(p, contains('Migration rules'));
+      expect(p, contains('complete contiguous chain'));
+      expect(p, contains('textContent'));
+      expect(p, contains('first screen IS the app'));
+    });
+  });
+  group('sanitizeHtmlDocument (Stage 3 fix)', () {
+    test('strips CHECK preamble before header', () {
+      const dirty = 'CHECK parses: PASS\n<!-- Monofile-Builder: 1 -->\n<!doctype html><html><body>x</body></html>\nthanks!';
+      final clean = sanitizeHtmlDocument(dirty);
+      expect(clean.startsWith('<!--'), isTrue);
+      expect(clean, isNot(contains('thanks')));
+    });
+    test('clean document unchanged', () {
+      const clean = '<!doctype html><html><body>x</body></html>\n';
+      expect(sanitizeHtmlDocument(clean), clean);
     });
   });
 }

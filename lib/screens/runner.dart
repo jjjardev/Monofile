@@ -54,7 +54,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
   Future<void> _prepare() async {
     try {
       final code = await widget.store.codeFile(app).readAsString();
-      final clean = stripExportBlock(code);
+      final clean = app.format == 'html' || app.format == 'hybrid' ? sanitizeHtmlDocument(stripExportBlock(code)) : stripExportBlock(code);
       _manifest = parseManifest(clean);
       _servedHtml = _injectCsp(clean);
     } catch (_) {
@@ -73,7 +73,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
         : hosts.map((h) => 'https://$h wss://$h').join(' ');
     return "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
         "img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; "
-        "connect-src $connect; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+        "connect-src $connect; object-src 'none'; base-uri 'none'; form-action 'self'";
   }
 
   String _injectCsp(String html) {
@@ -505,15 +505,21 @@ window.monofile = (() => {
                   if (uri.pathSegments.isNotEmpty &&
                       uri.pathSegments.last == 'index.html') {
                     return WebResourceResponse(
-                      contentType: 'text/html; charset=utf-8',
+                      contentType: 'text/html',
+                      contentEncoding: 'utf-8',
                       statusCode: 200,
-                      data: Uint8List.fromList(
-                          utf8.encode(_servedHtml)),
+                      reasonPhrase: 'OK',
+                      headers: const {
+                        'Content-Type': 'text/html; charset=utf-8'
+                      },
+                      data: Uint8List.fromList(utf8.encode(_servedHtml)),
                     );
                   }
                   return WebResourceResponse(
                       contentType: 'text/plain',
                       statusCode: 404,
+                      reasonPhrase: 'Not Found',
+                      headers: const {'Content-Type': 'text/plain'},
                       data: Uint8List(0));
                 }
                 if (uri.scheme == 'data' || uri.scheme == 'blob') return null;
@@ -523,6 +529,8 @@ window.monofile = (() => {
                 return WebResourceResponse(
                     contentType: 'text/plain',
                     statusCode: 403,
+                    reasonPhrase: 'Forbidden',
+                    headers: const {'Content-Type': 'text/plain'},
                     data: Uint8List(0));
               },
             ),
