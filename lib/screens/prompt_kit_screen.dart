@@ -38,7 +38,6 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           FilledButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: text));
-              if (ctx.mounted) Navigator.pop(ctx);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Prompt copied.')));
@@ -139,39 +138,60 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            'How to use:\n'
-            '1. Tap a prompt below and copy it.\n'
-            '2. Replace the <describe your app here> placeholder at the '
-            'end with your app idea.\n'
-            '3. Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.\n'
-            '4. Copy the AI\'s file back into Monofile (paste or share) — '
-            'it runs offline with its own private database.',
-          ),
+          Text('How to use',
+              style: Theme.of(context)
+                  .textTheme
+                  .headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 12),
+          _step(1, 'Tap a prompt below and copy it.'),
+          _step(2,
+              'Replace the <describe your app here> placeholder at the end with your app idea.'),
+          _step(3, 'Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.'),
+          _step(4,
+              'Copy the AI\'s file back into Monofile (paste or share) — it runs offline with its own private database.'),
           const SizedBox(height: 8),
           Text('Prompt stamp: $promptVersionStamp',
-              style: Theme.of(context).textTheme.bodySmall),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
           const SizedBox(height: 16),
-          _tile(
-            icon: Icons.web,
-            title: 'New HTML app',
-            subtitle:
-                '${wordCount(variantNewHtml())} words · ready now',
-            onTap: () => _showPrompt('New HTML app', variantNewHtml()),
+          Card(
+            child: SwitchListTile(
+              title: const Text('Include sample rows in Improve prompt'),
+              subtitle: const Text(
+                  'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt.'),
+              value: _includeRows,
+              onChanged: (v) async {
+                if (!v) {
+                  setState(() => _includeRows = false);
+                  return;
+                }
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Include sample rows?'),
+                    content: const Text(
+                        'Rows from the app you pick will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Keep off')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Include rows')),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) setState(() => _includeRows = true);
+              },
+            ),
           ),
           _tile(
             icon: Icons.upgrade,
             title: 'Improve this app',
             subtitle: 'Sends current code + real schema; '
-                'sample rows only if you opt in below',
+                'sample rows only if you opted in above',
             onTap: _improve,
-          ),
-          SwitchListTile(
-            title: const Text('Include sample rows in Improve prompt'),
-            subtitle: const Text(
-                'Off by default (D32). Rows may contain personal data sent to an external AI.'),
-            value: _includeRows,
-            onChanged: (v) => setState(() => _includeRows = v),
           ),
           _tile(
             icon: Icons.terminal,
@@ -182,9 +202,29 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
-            subtitle: 'Coming after Python apps — HTML interface + Python logic',
+            subtitle: 'Ready — HTML interface + Python logic in one file',
             onTap: () => _showPrompt('New hybrid app', variantHybrid()),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _step(int n, String text) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(
+            radius: 12,
+            backgroundColor: scheme.primaryContainer,
+            foregroundColor: scheme.onPrimaryContainer,
+            child: Text('$n', style: const TextStyle(fontSize: 12)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text)),
         ],
       ),
     );
@@ -201,7 +241,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         leading: Icon(icon),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: const Icon(Icons.open_in_new),
+        trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
     );

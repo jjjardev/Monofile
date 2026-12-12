@@ -309,6 +309,7 @@ button:disabled{opacity:.5}
 #status{margin:12px 2px;color:#9aa3b8;font-size:.9rem}
 #out{background:#181b24;border:1px solid #2a2f3f;border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px;font-family:monospace;font-size:13px}
 .err{color:#ef5b6b}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style></head><body>
 <h1>$title</h1>
 <p>Run this Python tool. Arguments and input below; output appears here. Your data stays in this app's private database.</p>
@@ -316,12 +317,13 @@ button:disabled{opacity:.5}
 <input id="argv" type="text" placeholder="--flag value">
 <label for="stdin">Input text</label>
 <textarea id="stdin" placeholder="Text fed to the tool's stdin…"></textarea>
-<button id="run" class="primary">Run</button>
-<p id="status">Loading tool…</p>
+<button id="pick" type="button">Choose input file instead</button>
+<button id="run" class="primary" disabled>Run</button>
+<p id="status" aria-live="polite">Loading tool…</p>
 <div id="ui"></div>
 <label>Output</label>
-<pre id="out"></pre>
-<button id="save">Save output as file</button>
+<pre id="out" aria-live="polite"></pre>
+<button id="save" disabled>Save output as file</button>
 <script>
 (function(){
  var status=document.getElementById('status'), out=document.getElementById('out'),
@@ -344,17 +346,30 @@ button:disabled{opacity:.5}
    return m.map(function(x){ return x.replace(/^["']|["']\$/g,''); });
  }
  monofile._rawCall('py.getSource',{}).then(function(r){
-   code=r.code; status.textContent='Ready. First run loads the Python runtime bundled with Monofile (a few seconds).';
+   code=r.code; runBtn.disabled=false;
+   status.textContent='Ready. First run loads the Python runtime bundled with Monofile (a few seconds).';
    log('info','python tool loaded');
  }).catch(function(e){ status.textContent='Could not load tool code: '+e.message; });
+ document.getElementById('pick').onclick=function(){
+   monofile.pickFile().then(function(r){
+     if(!r) return;
+     try{
+       var bin=atob(r.bytesB64||'');
+       var arr=new Uint8Array(bin.length);
+       for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+       document.getElementById('stdin').value=new TextDecoder().decode(arr);
+       status.textContent='Loaded input file: '+r.name;
+     }catch(e){ status.textContent='Could not read that file.'; }
+   }).catch(function(e){ status.textContent='Could not open picker: '+e.message; });
+ };
  var pending=new Map();
  function handleUi(method,args){
    var box=document.getElementById('ui'); box.innerHTML='';
-   function mkLabel(txt){ var l=document.createElement('label'); l.textContent=txt; box.appendChild(l); }
+   function mkLabel(txt,forId){ var l=document.createElement('label'); l.textContent=txt; if(forId) l.htmlFor=forId; box.appendChild(l); }
    if(method==='ui.text_input'){
      return new Promise(function(res){
-       mkLabel(args.label||'Input');
-       var inp=document.createElement('input'); inp.type='text'; inp.value=args.initial||'';
+       mkLabel(args.label||'Input','ui-field');
+       var inp=document.createElement('input'); inp.type='text'; inp.id='ui-field'; inp.value=args.initial||'';
        var b=document.createElement('button'); b.className='primary'; b.textContent='OK';
        b.onclick=function(){ var v=inp.value; box.innerHTML=''; res(v); };
        box.appendChild(inp); box.appendChild(b); inp.focus();
@@ -369,12 +384,14 @@ button:disabled{opacity:.5}
    }
    if(method==='ui.slider'){
      return new Promise(function(res){
-       mkLabel(args.label||'Value');
-       var inp=document.createElement('input'); inp.type='range';
+       mkLabel(args.label||'Value','ui-field');
+       var inp=document.createElement('input'); inp.type='range'; inp.id='ui-field';
        inp.min=args.min||0; inp.max=args.max||100; inp.value=args.value||50;
+       var valOut=document.createElement('span'); valOut.textContent=String(inp.value);
+       inp.oninput=function(){ valOut.textContent=String(inp.value); };
        var b=document.createElement('button'); b.className='primary'; b.textContent='OK';
        b.onclick=function(){ var v=Number(inp.value); box.innerHTML=''; res(v); };
-       box.appendChild(inp); box.appendChild(b);
+       box.appendChild(inp); box.appendChild(valOut); box.appendChild(b);
      });
    }
    if(method==='ui.table'){
@@ -383,7 +400,9 @@ button:disabled{opacity:.5}
      var addRow=function(cells){ var tr=document.createElement('tr');
        cells.forEach(function(c){ var td=document.createElement('td'); td.textContent=String(c==null?'':c); tr.appendChild(td); });
        table.appendChild(tr); };
-     if(cols) addRow(cols);
+     if(cols){ var hr=document.createElement('tr');
+       cols.forEach(function(c){ var th=document.createElement('th'); th.scope='col'; th.textContent=String(c==null?'':c); hr.appendChild(th); });
+       table.appendChild(hr); }
      rows.forEach(function(r){
        if(Array.isArray(r)) addRow(r);
        else if(r&&typeof r==='object') addRow(cols?cols.map(function(c){return r[c];}):Object.values(r));
@@ -395,6 +414,9 @@ button:disabled{opacity:.5}
    if(method==='ui.chart'){
      var pts=args.points||[]; var max=0;
      pts.forEach(function(p){ var v=Array.isArray(p)?p[1]:p.value; if(v>max)max=v; });
+     var sr=document.createElement('p'); sr.className='sr-only';
+     sr.textContent='Chart: '+pts.map(function(p){ return (Array.isArray(p)?p[0]:p.label)+': '+(Array.isArray(p)?p[1]:p.value); }).join(', ');
+     box.appendChild(sr);
      pts.forEach(function(p){
        var lab=Array.isArray(p)?p[0]:p.label, val=Array.isArray(p)?p[1]:p.value;
        var row=document.createElement('div');
@@ -417,6 +439,7 @@ button:disabled{opacity:.5}
        var span=document.createElement('span');
        if(d.t==='err') span.className='err';
        span.textContent=d.s+'\\n'; out.appendChild(span);
+       saveBtn.disabled=false;
      } else if(d.t==='bridge.req'){
        var handled = d.method.indexOf('ui.')===0 ? handleUi(d.method,d.args||{}) : null;
        (handled || monofile._rawCall('py.'+d.method,d.args)).then(function(res){
@@ -447,7 +470,10 @@ button:disabled{opacity:.5}
      stdin:document.getElementById('stdin').value});
  };
  saveBtn.onclick=function(){
-   monofile.exportText('output.txt', out.textContent||'').catch(function(e){
+   var fname='output-'+Date.now()+'.txt';
+   monofile.exportText(fname, out.textContent||'').then(function(){
+     status.textContent='Saved via share sheet.';
+   }).catch(function(e){
      status.textContent='Save failed: '+e.message; });
  };
 })();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -260,9 +261,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // Confirm-and-run sheet before first install (F3/G2, D36/D8):
       // nothing runs or persists until the user confirms what arrived.
       if (!mounted) return;
-      final perms = manifest?.permissions ?? const <String>[];
-      final hosts = manifest?.networkAllowlist ?? const <String>[];
-      final confirmed = await showDialog<bool>(
+      final perms = (manifest?.permissions ?? const <String>[])
+          .where((p) => p == 'notifications')
+          .toList();
+      final hosts = (manifest?.networkAllowlist ?? const <String>[])
+          .where(isValidHost)
+          .toList();
+      final choice = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('Install $name?'),
@@ -272,19 +277,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
               'Hash: ${hash.substring(0, 16)}…\n'
               '${embedded != null ? 'Includes saved data from the sender.\n' : ''}'
               '${perms.isEmpty && hosts.isEmpty ? 'Permissions: none · Network: denied' : 'Asks for — permissions: ${perms.isEmpty ? 'none' : perms.join(', ')}; network hosts: ${hosts.isEmpty ? 'none' : hosts.join(', ')}'}\n\n'
-              'It runs fully offline in its own sandbox with a private database.'),
+              'It runs fully offline in its own sandbox with a private database. You can change permissions later in the app\'s ⋮ menu.'),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
+                onPressed: () => Navigator.pop(ctx),
                 child: const Text('Cancel')),
+            if (perms.isNotEmpty || hosts.isNotEmpty)
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'deny'),
+                  child: const Text('Install without permissions')),
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
+                onPressed: () => Navigator.pop(ctx, 'approve'),
                 child: const Text('Install')),
           ],
         ),
       );
-      if (confirmed != true) return;
-      await _installFresh(code, format, manifest, embedded, name, hash, source);
+      if (choice == null) return;
+      await _installFresh(code, format, manifest, embedded, name, hash, source,
+          approvePermissions: choice == 'approve');
     } catch (e) {
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
       if (mounted) {
@@ -297,7 +307,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _installFresh(String code, AppFormat format, Manifest? manifest,
-      ExportData? embedded, String name, String hash, String source) async {
+      ExportData? embedded, String name, String hash, String source,
+      {bool approvePermissions = true}) async {
+    final declaredPerms = (manifest?.permissions ?? const <String>[])
+        .where((p) => p == 'notifications')
+        .toList();
+    final declaredHosts = (manifest?.networkAllowlist ?? const <String>[])
+        .where(isValidHost)
+        .toList();
     final meta = AppMeta(
       uuid: newUuid(),
       manifestId: manifest?.id,
@@ -308,6 +325,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       contentHash: hash,
       createdAt: DateTime.now(),
       lastOpenedAt: DateTime.now(),
+      approvedPermissions: approvePermissions ? declaredPerms : const [],
+      approvedHosts: approvePermissions ? declaredHosts : const [],
+      deniedPermissions: approvePermissions ? const [] : declaredPerms,
+      deniedHosts: approvePermissions ? const [] : declaredHosts,
     );
     await store.appDir(meta.uuid).create(recursive: true);
     await store.codeFile(meta).writeAsString(code);
@@ -340,16 +361,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
           'The new file\'s migration chain is incomplete (must go from version ${meta.schemaVersion} to $newSchema without gaps). Your current app is unchanged.');
       return;
     }
+    final stage = ValueNotifier<String>('Taking snapshot…');
+    BuildContext? busyCtx;
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dctx) {
+        busyCtx = dctx;
+        return AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              ValueListenableBuilder<String>(
+                valueListenable: stage,
+                builder: (_, v, _) => Text(v),
+              ),
+            ],
+          ),
+        );
+      },
+    ));
     final snapshot = await store.takeSnapshot(meta, 'preupgrade');
     final summary = migrationSummary(plan);
     if (plan.isNotEmpty) {
+      stage.value = 'Trial migration on a copy…';
       final problems = await store.dryRun(snapshot, plan);
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+      }
       if (problems.isNotEmpty) {
         if (!mounted) return;
         await _errorDialog('Upgrade refused — nothing changed',
             'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.');
         return;
       }
+    }
+    if (busyCtx != null && busyCtx!.mounted) {
+      Navigator.of(busyCtx!).pop();
     }
     if (!mounted) return;
     final ok = await showDialog<bool>(
@@ -425,6 +475,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _export(AppMeta meta, {required bool withData}) async {
+    try {
+      await _exportInner(meta, withData: withData);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                'Exported ${meta.name}${withData ? ' with data' : ''}. Pick where to save it in the share sheet.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Export failed: $e')));
+      }
+    }
+  }
+
+  Future<void> _exportInner(AppMeta meta, {required bool withData}) async {
     final code = await store.codeFile(meta).readAsString();
     String out;
     var mime = 'text/html';
@@ -479,7 +545,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         .where((t) => t.isNotEmpty)
         .toList();
     await store.save();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Tags saved.')));
+    }
   }
 
   Future<void> _rollback(AppMeta meta) async {
@@ -495,8 +565,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Roll back ${meta.name}?'),
-        content: const Text(
-            'This restores the most recent database snapshot (taken before the last upgrade or export). Changes since then will be lost.'),
+        content: Text(
+            'This restores the snapshot from ${snap.lastModifiedSync().toIso8601String().substring(0, 16).replaceAll('T', ' ')} (database schema v${store.snapshotSchema(snap)}), taken before the last upgrade. Both app code and data return to that point; changes since then will be lost.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -532,8 +602,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// network hosts with switches; revoking takes effect immediately.
   Future<void> _permissions(AppMeta meta) async {
     if (!mounted) return;
-    final perms = {...meta.approvedPermissions};
-    final hosts = {...meta.approvedHosts};
+    Manifest? manifest;
+    try {
+      manifest = parseManifest(await store.codeFile(meta).readAsString());
+    } catch (_) {}
+    final declaredPerms = (manifest?.permissions ?? const <String>[])
+        .where((p) => p == 'notifications')
+        .toList();
+    final declaredHosts = (manifest?.networkAllowlist ?? const <String>[])
+        .where(isValidHost)
+        .toList();
+    final allPerms = <String>{
+      ...declaredPerms,
+      ...meta.approvedPermissions,
+      ...meta.deniedPermissions,
+    }.toList();
+    final allHosts = <String>{
+      ...declaredHosts,
+      ...meta.approvedHosts,
+      ...meta.deniedHosts,
+    }.toList();
+
+    Future<void> apply() async {
+      await store.save();
+      if (mounted) setState(() {});
+    }
+
+    if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -545,31 +640,68 @@ class _LibraryScreenState extends State<LibraryScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (perms.isEmpty && hosts.isEmpty)
-                  const Text('No permissions granted. This app runs fully offline.'),
-                ...perms.map((p) => SwitchListTile(
+                if (allPerms.isEmpty && allHosts.isEmpty)
+                  const Text(
+                      'This app asks for no permissions and runs fully offline.'),
+                ...allPerms.map((p) => SwitchListTile(
                       title: Text(p),
-                      value: true,
-                      onChanged: (_) async {
-                        perms.remove(p);
-                        meta.approvedPermissions = perms.toList();
-                        await store.save();
+                      subtitle: Text(meta.approvedPermissions.contains(p)
+                          ? 'Allowed'
+                          : 'Denied'),
+                      value: meta.approvedPermissions.contains(p),
+                      onChanged: (v) async {
+                        if (v) {
+                          meta.approvedPermissions = {
+                            ...meta.approvedPermissions,
+                            p
+                          }.toList();
+                          meta.deniedPermissions =
+                              meta.deniedPermissions.where((x) => x != p).toList();
+                        } else {
+                          meta.approvedPermissions =
+                              meta.approvedPermissions.where((x) => x != p).toList();
+                          meta.deniedPermissions = {
+                            ...meta.deniedPermissions,
+                            p
+                          }.toList();
+                        }
+                        await apply();
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                              content: Text(
+                                  v ? '$p allowed.' : '$p revoked.')));
+                        }
                         setLocal(() {});
                       },
                     )),
-                ...hosts.map((h) => SwitchListTile(
+                ...allHosts.map((h) => SwitchListTile(
                       title: Text('Network: $h'),
-                      value: true,
-                      onChanged: (_) async {
-                        hosts.remove(h);
-                        meta.approvedHosts = hosts.toList();
-                        await store.save();
+                      subtitle: Text(meta.approvedHosts.contains(h)
+                          ? 'Allowed'
+                          : 'Denied'),
+                      value: meta.approvedHosts.contains(h),
+                      onChanged: (v) async {
+                        if (v) {
+                          meta.approvedHosts = {...meta.approvedHosts, h}.toList();
+                          meta.deniedHosts =
+                              meta.deniedHosts.where((x) => x != h).toList();
+                        } else {
+                          meta.approvedHosts =
+                              meta.approvedHosts.where((x) => x != h).toList();
+                          meta.deniedHosts = {...meta.deniedHosts, h}.toList();
+                        }
+                        await apply();
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                              content: Text(
+                                  v ? '$h allowed.' : '$h revoked.')));
+                        }
                         setLocal(() {});
                       },
                     )),
                 const SizedBox(height: 8),
                 const Text(
-                    'Turn off to revoke. The app keeps running; denied features simply stop working.',
+                    'Changes apply immediately. Denied features simply stop working; the app keeps running.',
                     style: TextStyle(fontSize: 12)),
               ],
             ),
@@ -586,62 +718,139 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _delete(AppMeta meta) async {
-    final ok = await showDialog<bool>(
+    final scheme = Theme.of(context).colorScheme;
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Delete ${meta.name}?'),
         content: const Text(
-            'This deletes the app, its database, and all snapshots. This cannot be undone.'),
+            'This permanently deletes the app, its database, and all snapshots. Export with data first if you might want it back.'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
+              onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, 'export'),
+              child: const Text('Export with data first')),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Delete')),
+              style: FilledButton.styleFrom(
+                  backgroundColor: scheme.error,
+                  foregroundColor: scheme.onError),
+              onPressed: () => Navigator.pop(ctx, 'delete'),
+              child: const Text('Delete app and its data')),
         ],
       ),
     );
-    if (ok != true) return;
+    if (action == 'export') {
+      await _export(meta, withData: true);
+      return;
+    }
+    if (action != 'delete') return;
     await store.deleteApp(meta);
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Deleted ${meta.name}.')));
+    }
+  }
+
+  List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
+    final scheme = Theme.of(context).colorScheme;
+    final dir = store.snapshotsDir(a);
+    final hasSnapshot = dir.existsSync() &&
+        dir
+            .listSync()
+            .any((f) => f.path.contains('preupgrade-') && f.path.endsWith('.db'));
+    Row item(IconData icon, String label, [Color? color]) => Row(children: [
+          Icon(icon, color: color),
+          const SizedBox(width: 12),
+          Text(label, style: TextStyle(color: color)),
+        ]);
+    return [
+      PopupMenuItem(value: 'export_data', child: item(Icons.upload_file, 'Export with data')),
+      PopupMenuItem(value: 'export_code', child: item(Icons.code, 'Export code only')),
+      PopupMenuItem(value: 'permissions', child: item(Icons.shield_outlined, 'Permissions')),
+      PopupMenuItem(value: 'tags', child: item(Icons.sell_outlined, 'Edit tags')),
+      PopupMenuItem(
+          value: 'rollback',
+          enabled: hasSnapshot,
+          child: item(Icons.history, hasSnapshot ? 'Roll back database' : 'Roll back (no snapshot yet)')),
+      PopupMenuItem(value: 'delete', child: item(Icons.delete_outline, 'Delete app', scheme.error)),
+    ];
+  }
+
+  Future<void> _onAppAction(AppMeta a, String v) async {
+    switch (v) {
+      case 'export_data':
+        await _export(a, withData: true);
+      case 'export_code':
+        await _export(a, withData: false);
+      case 'permissions':
+        await _permissions(a);
+      case 'tags':
+        await _editTags(a);
+      case 'rollback':
+        await _rollback(a);
+      case 'delete':
+        await _delete(a);
+    }
+  }
+
+  String _relativeDay(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(day).inDays;
+    if (diff <= 0) return 'opened today';
+    if (diff == 1) return 'opened yesterday';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    return 'opened ${d.day} ${months[d.month - 1]}';
   }
 
   Widget _thumb(AppMeta a) {
     // Real captured thumbnail from first run when available (D38).
     final thumb = store.thumbFile(a);
     if (thumb.existsSync()) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Image.file(thumb,
-            width: 52, height: 52, fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => _initialTile(a)),
+      final scheme = Theme.of(context).colorScheme;
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(13),
+          child: Image.file(thumb,
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              errorBuilder: (_, _, _) => _initialTile(a)),
+        ),
       );
     }
     return _initialTile(a);
   }
 
   Widget _initialTile(AppMeta a) {
-    final hue = (a.contentHash.hashCode % 360).abs();
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        gradient: LinearGradient(
-          colors: [
-            HSLColor.fromAHSL(1, hue.toDouble(), 0.55, 0.45).toColor(),
-            HSLColor.fromAHSL(1, (hue + 60) % 360, 0.55, 0.35).toColor(),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        borderRadius: BorderRadius.circular(14),
+        color: scheme.secondaryContainer,
+        border: Border.all(color: scheme.outlineVariant),
       ),
       alignment: Alignment.center,
       child: Text(
         a.name.isEmpty ? '?' : a.name.characters.first.toUpperCase(),
-        style: const TextStyle(
-            color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+        style: TextStyle(
+            color: scheme.onSecondaryContainer,
+            fontSize: 22,
+            fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -653,9 +862,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       appBar: AppBar(
         title: const Text('Monofile'),
         actions: [
-          IconButton(
+          TextButton.icon(
             icon: const Icon(Icons.auto_fix_high),
-            tooltip: 'Monofile Builder prompts',
+            label: const Text('Builder'),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(
@@ -676,13 +885,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
           if (store.apps.isNotEmpty)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                    'New app? Tap + → Paste AI output, or share a file to Monofile.',
-                    style: TextStyle(fontSize: 12, color: Colors.grey)),
+                child: Text('Monofile 1.0.0 · works fully offline',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ),
             ),
           if (_busy) const LinearProgressIndicator(),
@@ -694,10 +904,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.folder_open, size: 64),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .primaryContainer,
+                              shape: BoxShape.circle,
+                            ),
+                            padding: const EdgeInsets.all(20),
+                            child: Icon(Icons.folder_open,
+                                size: 40,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onPrimaryContainer),
+                          ),
                           const SizedBox(height: 16),
-                          const Text('No apps yet',
-                              style: TextStyle(fontSize: 20)),
+                          Text('No apps yet',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600)),
                           const SizedBox(height: 8),
                           const Text(
                               '1. Copy a Monofile Builder prompt and replace '
@@ -728,82 +954,54 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   )
                 : visible.isEmpty
-                    ? const Center(child: Text('Nothing matches your search.'))
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.search_off,
+                                size: 40,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant),
+                            const SizedBox(height: 12),
+                            const Text('Nothing matches your search.'),
+                            TextButton(
+                              onPressed: () {
+                                _search.clear();
+                                setState(() => _query = '');
+                              },
+                              child: const Text('Clear search'),
+                            ),
+                          ],
+                        ),
+                      )
                     : ListView.builder(
                         itemCount: visible.length,
                         itemBuilder: (ctx, i) {
                           final a = visible[i];
-                          return ListTile(
+                          return GestureDetector(
+                            onLongPressStart: (details) async {
+                              final v = await showMenu<String>(
+                                context: context,
+                                position: RelativeRect.fromRect(
+                                  details.globalPosition & const Size(48, 48),
+                                  Offset.zero & MediaQuery.sizeOf(context),
+                                ),
+                                items: _appMenuItems(a),
+                              );
+                              if (v != null && mounted) _onAppAction(a, v);
+                            },
+                            child: ListTile(
                             leading: ExcludeSemantics(child: _thumb(a)),
                             title: Text(a.name),
                             subtitle: Text(
-                                'v${a.version} · ${a.format == 'python' ? 'Python app' : a.format == 'hybrid' ? 'Hybrid app' : 'Web app'} · opened ${a.lastOpenedAt.toIso8601String().substring(0, 10)}'
-                                '${a.tags.isEmpty ? '' : '\n${a.tags.join(', ')}'}'),
+                                'v${a.version} · ${a.format == 'python' ? 'Python app' : a.format == 'hybrid' ? 'Hybrid app' : 'Web app'} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis),
                             trailing: PopupMenuButton<String>(
                               tooltip: 'App options',
-                              onSelected: (v) async {
-                                switch (v) {
-                                  case 'export_data':
-                                    await _export(a, withData: true);
-                                  case 'export_code':
-                                    await _export(a, withData: false);
-                                  case 'permissions':
-                                    await _permissions(a);
-                                  case 'tags':
-                                    await _editTags(a);
-                                  case 'rollback':
-                                    await _rollback(a);
-                                  case 'delete':
-                                    await _delete(a);
-                                }
-                              },
-                              itemBuilder: (_) => [
-                                const PopupMenuItem(
-                                    value: 'export_data',
-                                    child: Row(children: [
-                                      Icon(Icons.upload_file),
-                                      SizedBox(width: 12),
-                                      Text('Export with data')
-                                    ])),
-                                const PopupMenuItem(
-                                    value: 'export_code',
-                                    child: Row(children: [
-                                      Icon(Icons.code),
-                                      SizedBox(width: 12),
-                                      Text('Export code only')
-                                    ])),
-                                const PopupMenuItem(
-                                    value: 'permissions',
-                                    child: Row(children: [
-                                      Icon(Icons.shield_outlined),
-                                      SizedBox(width: 12),
-                                      Text('Permissions')
-                                    ])),
-                                const PopupMenuItem(
-                                    value: 'tags',
-                                    child: Row(children: [
-                                      Icon(Icons.sell_outlined),
-                                      SizedBox(width: 12),
-                                      Text('Edit tags')
-                                    ])),
-                                const PopupMenuItem(
-                                    value: 'rollback',
-                                    child: Row(children: [
-                                      Icon(Icons.history),
-                                      SizedBox(width: 12),
-                                      Text('Roll back database')
-                                    ])),
-                                PopupMenuItem(
-                                    value: 'delete',
-                                    child: Row(children: [
-                                      Icon(Icons.delete_outline,
-                                          color: Colors.red.shade700),
-                                      const SizedBox(width: 12),
-                                      Text('Delete app',
-                                          style: TextStyle(
-                                              color: Colors.red.shade700))
-                                    ])),
-                              ],
+                              onSelected: (v) => _onAppAction(a, v),
+                              itemBuilder: (_) => _appMenuItems(a),
                             ),
                             onTap: () async {
                               await Navigator.push(
@@ -814,6 +1012,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               );
                               if (mounted) setState(() {});
                             },
+                          ),
                           );
                         },
                       ),
@@ -830,12 +1029,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           PopupMenuItem(value: 'file', child: Text('Open .html/.py file')),
           PopupMenuItem(value: 'paste', child: Text('Paste AI output')),
         ],
-        child: const SizedBox(
+        child: SizedBox(
           width: 56,
           height: 56,
           child: Card(
-            shape: CircleBorder(),
-            color: Colors.teal,
+            shape: const CircleBorder(),
+            color: Theme.of(context).colorScheme.primary,
             child: Icon(Icons.add, color: Colors.white, size: 28),
           ),
         ),

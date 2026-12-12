@@ -325,6 +325,8 @@ class AppMeta {
   bool exportedWithData;
   List<String> approvedPermissions; // persistently approved capability names
   List<String> approvedHosts; // persistently approved network hosts
+  List<String> deniedPermissions; // explicitly denied at install/first run (U1)
+  List<String> deniedHosts;
 
   AppMeta({
     required this.uuid,
@@ -341,6 +343,8 @@ class AppMeta {
     this.exportedWithData = false,
     this.approvedPermissions = const [],
     this.approvedHosts = const [],
+    this.deniedPermissions = const [],
+    this.deniedHosts = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -357,6 +361,8 @@ class AppMeta {
         'lastOpenedAt': lastOpenedAt.toIso8601String(),
         'approvedPermissions': approvedPermissions,
         'approvedHosts': approvedHosts,
+        'deniedPermissions': deniedPermissions,
+        'deniedHosts': deniedHosts,
       };
 
   factory AppMeta.fromJson(Map<String, dynamic> j) => AppMeta(
@@ -375,5 +381,9 @@ class AppMeta {
             (((j['approvedPermissions'] as List?) ?? []).map((e) => e.toString()).toList()),
         approvedHosts:
             (((j['approvedHosts'] as List?) ?? []).map((e) => e.toString()).toList()),
+        deniedPermissions:
+            (((j['deniedPermissions'] as List?) ?? []).map((e) => e.toString()).toList()),
+        deniedHosts:
+            (((j['deniedHosts'] as List?) ?? []).map((e) => e.toString()).toList()),
       );
 }

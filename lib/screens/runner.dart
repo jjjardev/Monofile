@@ -86,16 +86,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       final code = await widget.store.codeFile(app).readAsString();
       final clean = app.format == 'html' || app.format == 'hybrid' ? sanitizeHtmlDocument(stripExportBlock(code)) : stripExportBlock(code);
       _manifest = parseManifest(clean);
-      if (app.format == 'python') {
-        _servedHtml = pythonHostPage(app.name);
-      } else if (app.format == 'hybrid') {
-        final extracted = extractPythonBlocks(clean);
-        // Header CSP only (same delivery as the proven CLI page); a meta
-        // CSP was observed to block worker module imports (F10 follow-up).
-        _servedHtml = _injectHybrid(extracted.html, extracted.blocks);
-      } else {
-        _servedHtml = _injectCsp(clean);
-      }
+      _servedHtml = _buildServed(clean);
     } catch (_) {
       _servedHtml = '<html><body><p>Could not load this app file.</p></body></html>';
     }
@@ -131,6 +122,17 @@ class _RunnerScreenState extends State<RunnerScreen>
     return bytes;
   }
 
+  String _buildServed(String clean) {
+    if (app.format == 'python') return pythonHostPage(app.name);
+    if (app.format == 'hybrid') {
+      final extracted = extractPythonBlocks(clean);
+      // Header CSP only (same delivery as the proven CLI page); a meta
+      // CSP was observed to block worker module imports (F10 follow-up).
+      return _injectHybrid(extracted.html, extracted.blocks);
+    }
+    return _injectCsp(clean);
+  }
+
   String _injectHybrid(String html, List<String> blocks) {
     final script = hybridRuntimeScript(blocks);
     final idx = html.toLowerCase().lastIndexOf('</head>');
@@ -157,10 +159,15 @@ class _RunnerScreenState extends State<RunnerScreen>
         .where((p) => p == 'notifications')
         .toList();
     final hosts = (_manifest?.networkAllowlist ?? []).where(isValidHost).toList();
-    final missingPerms =
-        perms.where((p) => !app.approvedPermissions.contains(p)).toList();
-    final missingHosts =
-        hosts.where((h) => !app.approvedHosts.contains(h)).toList();
+    final missingPerms = perms
+        .where((p) =>
+            !app.approvedPermissions.contains(p) &&
+            !app.deniedPermissions.contains(p))
+        .toList();
+    final missingHosts = hosts
+        .where((h) =>
+            !app.approvedHosts.contains(h) && !app.deniedHosts.contains(h))
+        .toList();
     if (missingPerms.isEmpty && missingHosts.isEmpty) return;
     if (!mounted) return;
     final ok = await showDialog<bool>(
@@ -173,7 +180,7 @@ class _RunnerScreenState extends State<RunnerScreen>
           if (missingHosts.isNotEmpty)
             'Network hosts: ${missingHosts.join(', ')}',
           '',
-          'You can change this later in the app menu. Denying is safe: the app still runs offline.',
+          'You can change this anytime from the ⋮ menu beside the app in your library. Denying is safe: the app still runs offline.',
         ].join('\n')),
         actions: [
           TextButton(
@@ -188,11 +195,24 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (ok == true) {
       app.approvedPermissions = {...app.approvedPermissions, ...missingPerms}.toList();
       app.approvedHosts = {...app.approvedHosts, ...missingHosts}.toList();
+      app.deniedPermissions =
+          app.deniedPermissions.where((p) => !missingPerms.contains(p)).toList();
+      app.deniedHosts =
+          app.deniedHosts.where((h) => !missingHosts.contains(h)).toList();
       await widget.store.save();
       // Rebuild served HTML so CSP connect-src reflects approvals.
       final code = await widget.store.codeFile(app).readAsString();
-      _servedHtml = _injectCsp(stripExportBlock(code));
+      _servedHtml = _buildServed(stripExportBlock(code));
       if (mounted) setState(() {});
+    } else if (ok == false) {
+      app.deniedPermissions = {...app.deniedPermissions, ...missingPerms}.toList();
+      app.deniedHosts = {...app.deniedHosts, ...missingHosts}.toList();
+      await widget.store.save();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Denied. You can allow these later in the library ⋮ menu.')));
+      }
     }
   }
 
@@ -203,7 +223,11 @@ class _RunnerScreenState extends State<RunnerScreen>
     final ss = stamp.second.toString().padLeft(2, '0');
     if (!mounted) return;
     setState(() {
-      if (!_consoleOpen && line.toLowerCase().contains('error')) {
+      final l = line.toLowerCase();
+      if (!_consoleOpen &&
+          (l.startsWith('error:') ||
+              l.contains('uncaught') ||
+              l.contains('rejected'))) {
         _unreadErrors++;
       }
       _console.add('[$hh:$mm:$ss] $line');
@@ -650,19 +674,37 @@ class _RunnerScreenState extends State<RunnerScreen>
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
+        var errorsOnly = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_consoleScroll.hasClients) {
             _consoleScroll.jumpTo(_consoleScroll.position.maxScrollExtent);
           }
         });
-        return SizedBox(
+        return StatefulBuilder(
+          builder: (ctx, setSheet) => SizedBox(
         height: MediaQuery.of(ctx).size.height * 0.7,
         child: Column(
           children: [
-            AppBar(
-              automaticallyImplyLeading: false,
-              title: const Text('Console'),
-              actions: [
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 2),
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                const SizedBox(width: 16),
+                Text('Console',
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w600)),
+                const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.copy),
                   tooltip: 'Copy all console text',
@@ -689,6 +731,37 @@ class _RunnerScreenState extends State<RunnerScreen>
                   },
                 ),
               ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+              child: Row(
+                children: [
+                  FilterChip(
+                    label: const Text('Errors only'),
+                    selected: errorsOnly,
+                    onSelected: (v) => setSheet(() => errorsOnly = v),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    icon: const Icon(Icons.arrow_downward),
+                    label: const Text('Latest'),
+                    onPressed: () {
+                      if (_consoleScroll.hasClients) {
+                        _consoleScroll.jumpTo(
+                            _consoleScroll.position.maxScrollExtent);
+                      }
+                    },
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.clear_all),
+                    label: const Text('Clear'),
+                    onPressed: () {
+                      setState(() => _console.clear());
+                      setSheet(() {});
+                    },
+                  ),
+                ],
+              ),
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
@@ -732,23 +805,36 @@ class _RunnerScreenState extends State<RunnerScreen>
               ),
             ),
             Expanded(
-              child: _console.isEmpty
-                  ? const Center(child: Text('No console output yet.'))
-                  : SelectionArea(
-                      child: ListView.builder(
-                        controller: _consoleScroll,
-                        itemCount: _console.length,
-                        itemBuilder: (_, i) => ListTile(
-                            dense: true,
-                            title: SelectableText(_console[i],
-                                style: const TextStyle(
-                                    fontFamily: 'monospace', fontSize: 13))),
-                      ),
+              child: Builder(builder: (_) {
+                final lines = errorsOnly
+                    ? _console
+                        .where((l) => l.toLowerCase().contains('error'))
+                        .toList()
+                    : _console;
+                if (lines.isEmpty) {
+                  return Center(
+                      child: Text(
+                          errorsOnly ? 'No errors.' : 'No console output yet.'));
+                }
+                return SelectionArea(
+                  child: ListView.builder(
+                    controller: _consoleScroll,
+                    itemCount: lines.length,
+                    itemBuilder: (_, i) => Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 2),
+                      child: SelectableText(lines[i],
+                          style: const TextStyle(
+                              fontFamily: 'monospace', fontSize: 13)),
                     ),
+                  ),
+                );
+              }),
             ),
           ],
         ),
-      );
+        ),
+        );
       },
     );
     _consoleOpen = false;
@@ -811,13 +897,19 @@ window.monofile = (() => {
           : AppBar(
         title: Text(app.name),
         actions: [
-          Badge(
-            isLabelVisible: _unreadErrors > 0,
-            label: Text('$_unreadErrors'),
-            child: IconButton(
-                icon: const Icon(Icons.terminal),
-                tooltip: 'Console',
-                onPressed: _showConsole),
+          Semantics(
+            liveRegion: _unreadErrors > 0,
+            label: _unreadErrors > 0
+                ? 'Console, $_unreadErrors new errors'
+                : 'Console',
+            child: Badge(
+              isLabelVisible: _unreadErrors > 0,
+              label: Text('$_unreadErrors'),
+              child: IconButton(
+                  icon: const Icon(Icons.terminal),
+                  tooltip: 'Console',
+                  onPressed: _showConsole),
+            ),
           ),
           IconButton(
             icon: Icon(
@@ -837,7 +929,6 @@ window.monofile = (() => {
       ),
       body: Semantics(
               label: '${app.name} app content',
-              container: true,
               child: InAppWebView(
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
@@ -1036,14 +1127,20 @@ window.monofile = (() => {
   }
 
   Widget _floatBtn(IconData icon, String tip, VoidCallback onPressed) {
-    // Labeled pill (G3): discoverable without relying on icon-only hints.
+    // Labeled pill (G3/U8): discoverable, >=48dp, themed inverse colors.
+    final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: Colors.black54,
+      color: scheme.inverseSurface,
       borderRadius: BorderRadius.circular(24),
       child: TextButton.icon(
-        icon: Icon(icon, color: Colors.white, size: 18),
-        label:
-            Text(tip, style: const TextStyle(color: Colors.white, fontSize: 12)),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          foregroundColor: scheme.onInverseSurface,
+        ),
+        icon: Icon(icon, color: scheme.onInverseSurface, size: 18),
+        label: Text(tip,
+            style: TextStyle(color: scheme.onInverseSurface, fontSize: 12)),
         onPressed: onPressed,
       ),
     );
