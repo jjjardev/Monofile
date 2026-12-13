@@ -362,8 +362,10 @@ button:disabled{opacity:.5}
 (function(){
  var status=document.getElementById('status'), out=document.getElementById('out'),
      runBtn=document.getElementById('run'), saveBtn=document.getElementById('save'),
-     code=null, worker=null, timer=null, started=0;
+     code=null, worker=null, timer=null, started=0, readySeen=false;
  function log(level,msg){ try{ monofile._rawCall('log',{level:level,message:msg}); }catch(e){} }
+  // First load can block the worker ~10s with no messages (heartbeat
+ // timers queue behind WASM compile), so pre-ready grace is 30s.
  function armWatchdog(){
    if(timer) clearTimeout(timer);
    timer=setTimeout(function(){
@@ -373,7 +375,7 @@ button:disabled{opacity:.5}
      status.textContent='Stopped: no progress for 10 seconds.';
      log('error','python run stopped: 10s no-progress watchdog');
      runBtn.disabled=false;
-   },10000);
+   }, readySeen?10000:30000);
  }
  function splitArgs(s){
    var m=s.match(/"([^"]*)"|'([^']*)'|(\\S+)/g)||[];
@@ -471,7 +473,7 @@ button:disabled{opacity:.5}
       // in a runaway loop emits out/err forever and must still trip
       // the 10s no-progress watchdog (R-15).
       if(d.t==='ready'||d.t==='loading'||d.t==='bridge.req') armWatchdog();
-     if(d.t==='ready'){ log('info','python runtime ready in '+d.ms+' ms'); }
+     if(d.t==='ready'){ readySeen=true; armWatchdog(); log('info','python runtime ready in '+d.ms+' ms'); }
      else if(d.t==='loading'){ status.textContent='Loading Python runtime...'; }
      else if(d.t==='out'||d.t==='err'){
        var span=document.createElement('span');
