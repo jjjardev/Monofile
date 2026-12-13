@@ -108,7 +108,9 @@ String _jsonList(List<String> items) {
 const String pyWorkerSource = r'''
 import { loadPyodide } from "./pyodide/pyodide.mjs";
 // instantiateStreaming rejects intercepted responses on this WebView
-// (MIME essence check); route it through ArrayBuffer instantiation.
+// (MIME essence check fails even though the response is served with
+// the application/wasm mime type — verified on-device in the Stage-1
+// A/B, shot 93); route it through ArrayBuffer instantiation.
 try {
   const _inst = WebAssembly.instantiate.bind(WebAssembly);
   WebAssembly.instantiateStreaming = async function (source, imports) {
@@ -206,14 +208,18 @@ const BOOTSTRAP = [
   "    def transaction(self): return _Tx()",
   "sys.modules['monofile'] = _Monofile()",
   "sys.argv = ['tool.py'] + list(_argv)",
+  "_mods_before = set(sys.modules)",
   "try:",
   "    exec(compile(_code_src, 'tool.py', 'exec'), {'__name__': '__main__'})",
   "    _exit = 0",
   "except SystemExit as e:",
+  "    if isinstance(e.code, str): print(e.code)",
   "    _exit = 0 if e.code is None else (e.code if isinstance(e.code, int) else 1)",
   "except BaseException:",
   "    traceback.print_exc()",
   "    _exit = 1",
+  "for _m in [m for m in list(sys.modules) if m not in _mods_before and m != 'monofile']:",
+  "    del sys.modules[_m]",
   "_exit",
 ].join("\n");
 const HELPERS = BOOTSTRAP.split("\n").slice(0, BOOTSTRAP.split("\n").findIndex(function (l) { return l.indexOf("sys.argv") === 0; })).join("\n") + "\ndef _call_py(name, args):\n    fn = globals().get(name)\n    if fn is None: raise KeyError('no python function: ' + name)\n    return fn(*args)\n";
@@ -258,6 +264,18 @@ self.onmessage = async function (e) {
     });
     return;
   }
+  if (d.t === "readfile" && py) {
+    try {
+      const bytes = py.FS.readFile("/scratch/" + d.name);
+      const u8 = new Uint8Array(bytes);
+      let bin = "";
+      for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      self.postMessage({ t: "filedata", name: d.name, b64: btoa(bin) });
+    } catch (e) {
+      self.postMessage({ t: "filedata", name: d.name, error: String(e && e.message || e) });
+    }
+    return;
+  }
   if (d.t !== "init") return;
   const t0 = Date.now();
   const hb = setInterval(function () { self.postMessage({ t: "loading" }); }, 2000);
@@ -269,26 +287,52 @@ self.onmessage = async function (e) {
       py = await loadPromise;
     }
     clearInterval(hb);
-    // Per-run scratch isolation on the reused worker (D74): wipe /scratch.
-    try {
-      try { py.FS.mkdir("/scratch"); } catch (e) {}
-      const entries = py.FS.readdir("/scratch");
-      for (const n of entries) {
+    // Per-run scratch isolation on the reused worker (D74): wipe
+    // /scratch recursively (Stage-1 F13; the old two-level wipe leaked
+    // nested dirs between one-shot runs).
+    function wipeDir(path) {
+      let names = [];
+      try { names = py.FS.readdir(path); } catch (e) { return; }
+      for (const n of names) {
         if (n === "." || n === "..") continue;
-        try { py.FS.unlink("/scratch/" + n); }
-        catch (e) {
-          try {
-            for (const m of py.FS.readdir("/scratch/" + n)) {
-              if (m !== "." && m !== "..") py.FS.unlink("/scratch/" + n + "/" + m);
-            }
-            py.FS.rmdir("/scratch/" + n);
-          } catch (e2) {}
+        const p = path + "/" + n;
+        let st = null;
+        try { st = py.FS.stat(p); } catch (e) {}
+        if (st && py.FS.isDir(st.mode)) {
+          wipeDir(p);
+          try { py.FS.rmdir(p); } catch (e) {}
+        } else {
+          try { py.FS.unlink(p); } catch (e) {}
         }
       }
+    }
+    try {
+      try { py.FS.mkdir("/scratch"); } catch (e) {}
+      wipeDir("/scratch");
       py.FS.chdir("/scratch");
-    } catch (e) {}
-    // Strip ANSI colour sequences so CLI output renders cleanly (D73).
-    const stripAnsi = function (s) { return s.replace(/\x1b\[[0-9;]*m/g, ""); };
+    } catch (e) {
+      self.postMessage({ t: "err", s: "warning: could not fully clear the scratch workspace\n" });
+    }
+    // Strip ANSI escape sequences so CLI output renders cleanly (D73):
+    // full CSI/OSC forms, with a partial escape at a chunk boundary
+    // carried into the next chunk instead of leaking as garbage.
+    let ansiTail = "";
+    const stripAnsi = function (s) {
+      let t = ansiTail + s;
+      ansiTail = "";
+      t = t.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+           .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+           .replace(/\x1b\([0-9A-B]/g, "");
+      const cut = t.lastIndexOf("\x1b");
+      if (cut >= 0) {
+        const tail = t.slice(cut);
+        if (/^\x1b(\[[0-9;?]*[ -/]*)?$/.test(tail) || /^\x1b\][^\x07\x1b]*$/.test(tail) || tail === "\x1b(") {
+          ansiTail = tail;
+          t = t.slice(0, cut);
+        }
+      }
+      return t;
+    };
     py.setStdout({ batched: function (s) { self.postMessage({ t: "out", s: stripAnsi(s) }); } });
     py.setStderr({ batched: function (s) { self.postMessage({ t: "err", s: stripAnsi(s) }); } });
     const bytes = new TextEncoder().encode(d.stdin || "");
@@ -303,6 +347,18 @@ self.onmessage = async function (e) {
         return chunk;
       }
     });
+    // Seed /scratch with picker files (Stage-1 F13, D74): tools that
+    // take file arguments can now open them by name.
+    if (d.seedFiles) {
+      for (const sf of d.seedFiles) {
+        try {
+          const bin = atob(sf.b64 || "");
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          py.FS.writeFile("/scratch/" + sf.name, arr);
+        } catch (e) {}
+      }
+    }
     py.globals.set("_argv", py.toPy(d.argv || []));
     py.globals.set("_code_src", d.code || "");
     py.globals.set("_relay", relay);
@@ -318,6 +374,23 @@ self.onmessage = async function (e) {
     }
     self.postMessage({ t: "ready", ms: Date.now() - t0 });
     const r = await py.runPythonAsync(BOOTSTRAP);
+    // Harvest: list scratch outputs so the page can offer explicit
+    // per-file saves (Stage-1 F13, D74 — nothing leaves implicitly).
+    try {
+      const names = [];
+      (function walk(dir, rel) {
+        for (const n of py.FS.readdir(dir)) {
+          if (n === "." || n === "..") continue;
+          const p = dir + "/" + n;
+          const r2 = rel ? rel + "/" + n : n;
+          let st = null;
+          try { st = py.FS.stat(p); } catch (e) {}
+          if (st && py.FS.isDir(st.mode)) walk(p, r2);
+          else names.push(r2);
+        }
+      })("/scratch", "");
+      self.postMessage({ t: "files", names: names });
+    } catch (e) {}
     self.postMessage({ t: "done", exit: Number(r) || 0 });
   } catch (err) {
     self.postMessage({ t: "done", exit: 1, error: String(err && err.message || err) });
@@ -358,6 +431,7 @@ button:disabled{opacity:.5}
 <label>Output</label>
 <pre id="out" aria-live="polite"></pre>
 <button id="save" disabled>Save output as file</button>
+<div id="files"></div>
 <script>
 (function(){
  var status=document.getElementById('status'), out=document.getElementById('out'),
@@ -377,11 +451,32 @@ button:disabled{opacity:.5}
      runBtn.disabled=false;
    }, readySeen?10000:30000);
  }
- function splitArgs(s){
-   var m=s.match(/"([^"]*)"|'([^']*)'|(\\S+)/g)||[];
-   return m.map(function(x){ return x.replace(/^["']|["']\$/g,''); });
- }
- monofile._rawCall('py.getSource',{}).then(function(r){
+ var BS=String.fromCharCode(92);
+  function splitArgs(s){
+    var out=[], cur='', has=false, q=null;
+    for(var i=0;i<s.length;i++){
+      var c=s[i];
+      if(q){
+        if(c===q){ q=null; }
+        else if(c===BS && i+1<s.length && (s[i+1]===q || s[i+1]===BS)){ cur+=s[++i]; }
+        else { cur+=c; }
+        has=true; continue;
+      }
+      if(c==='"' || c==="'"){ q=c; has=true; continue; }
+      if(c===BS && i+1<s.length){ cur+=s[++i]; has=true; continue; }
+      if(c===' ' || c==='\t'){ if(has){ out.push(cur); cur=''; has=false; } continue; }
+      cur+=c; has=true;
+    }
+    if(has) out.push(cur);
+    return out;
+  }
+  function safeName(n){
+    var s2=String(n||'input.txt').split('/').pop().split(BS).pop();
+    s2=s2.replace(/[^A-Za-z0-9._-]/g,'_');
+    return s2||'input.txt';
+  }
+  var seedFile=null;
+  monofile._rawCall('py.getSource',{}).then(function(r){
    code=r.code; runBtn.disabled=false;
    status.textContent='Ready. First run loads the Python runtime bundled with Monofile (a few seconds).';
    log('info','python tool loaded');
@@ -394,7 +489,8 @@ button:disabled{opacity:.5}
        var arr=new Uint8Array(bin.length);
        for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
        document.getElementById('stdin').value=new TextDecoder().decode(arr);
-       status.textContent='Loaded input file: '+r.name;
+       seedFile={name:safeName(r.name), b64:r.bytesB64||''};
+        status.textContent='Loaded input file: '+r.name+' (also available to the tool as scratch/'+seedFile.name+' on run)';
      }catch(e){ status.textContent='Could not read that file.'; }
    }).catch(function(e){ status.textContent='Could not open picker: '+e.message; });
  };
@@ -479,8 +575,27 @@ button:disabled{opacity:.5}
        var span=document.createElement('span');
        if(d.t==='err') span.className='err';
        span.textContent=d.s+'\\n'; out.appendChild(span);
+        while(out.childNodes.length>2000) out.removeChild(out.firstChild);
        saveBtn.disabled=false;
-     } else if(d.t==='bridge.req'){
+     } else if(d.t==='files'){
+        var fbox=document.getElementById('files'); fbox.innerHTML='';
+        (d.names||[]).forEach(function(n){
+          var b=document.createElement('button'); b.type='button';
+          b.textContent='Save output file: '+n; b.style.marginTop='8px';
+          b.onclick=function(){ worker.postMessage({t:'readfile', name:n}); };
+          fbox.appendChild(b); fbox.appendChild(document.createElement('br'));
+        });
+      } else if(d.t==='filedata'){
+        if(d.error){ status.textContent='Could not read that scratch file: '+d.error; }
+        else{
+          try{
+            var bin2=atob(d.b64||''); var arr2=new Uint8Array(bin2.length);
+            for(var i2=0;i2<bin2.length;i2++) arr2[i2]=bin2.charCodeAt(i2);
+            var txt=new TextDecoder().decode(arr2);
+            monofile.exportText(safeName(d.name), txt).then(function(){ status.textContent='Saved '+d.name+' via share sheet.'; }).catch(function(e){ status.textContent='Save failed: '+e.message; });
+          }catch(e){ status.textContent='Could not save that file.'; }
+        }
+      } else if(d.t==='bridge.req'){
        var handled = d.method.indexOf('ui.')===0 ? handleUi(d.method,d.args||{}) : null;
        (handled || monofile._rawCall('py.'+d.method,d.args)).then(function(res){
          worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res});
@@ -507,7 +622,8 @@ button:disabled{opacity:.5}
    armWatchdog();
    worker.postMessage({t:'init',code:code,
      argv:splitArgs(document.getElementById('argv').value),
-     stdin:document.getElementById('stdin').value});
+     stdin:document.getElementById('stdin').value,
+      seedFiles:seedFile?[seedFile]:[]});
  };
  saveBtn.onclick=function(){
    var fname='output-'+Date.now()+'.txt';

@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | FROZEN (revision 11) |
-| Decisions | 89 (D1 to D89), 1 OPEN |
+| Status | FROZEN (revision 12) |
+| Decisions | 91 (D1 to D91), 1 OPEN |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -281,6 +281,8 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D87 [DECIDED] Stage-0 security hotfix (production-polish program): bridge/migration SQL screening runs on comment-stripped text via one lexer handling all four SQLite quoting styles, closing the verified `"readfile"/*x*/(` bypass (allowlist returned true pre-fix; rejected on-device post-fix) and comment-forged WITH targets; `pragma_*` functions denied; hex-IP hosts rejected; host logs scrub bound-parameter values (D85), flatten app-supplied newlines, drop URL query strings; reads truncate at 10,000 rows, kv caps at 1 MB, SQL caps at 1 MB. Notification permission awaited before posting. Intake accepts content:// only. App data excluded from Auto Backup/device transfer (export is the sole backup path, D2). Release builds fail closed without key.properties absent the CI opt-in. Mechanism hardening under D54/D67, no normative change
 - D88 [DECIDED] Production monetization confirmed per idea.md and D10/D41: free core forever (running apps, data, snapshots, rollback, export never paywalled); Pro is a one-time Play Billing purchase ($19 launch to $29), offline-verified, no account, gating only Pro features (full version history, vault encryption, scheduled backup, encrypted device transfer, app diffing, widgets, theming). Billing implementation joins the pre-production program; free-only production launch rejected. Supporter tier deferred until traction (D41)
 - D89 [DECIDED] Pyodide delivery for production: hash-pinned payload stays in the AAB base (D85 deviation extended to production). Identical behavior for GitHub sideloads, no download step against the offline first-run promise, fail-closed SHA-256 serving retained; ~13.5 MB accepted. PAD revisited only on install-conversion evidence; any move re-runs the D61 policy review
+- D90 [DECIDED] Crash-safe upgrade mechanism (Stage-1, under D7/D34/D60): migrations run on a copy of the integrity-verified snapshot; the swap (db file via temp+rename, code via temp+rename, then metadata) is bracketed by a per-app intent journal file written before the swap and cleared after the metadata save; startup reconciliation rolls back any leftover journal from its snapshot. A store-level quiesce refuses bridge calls for the app while upgrade/rollback runs. Snapshots are created via temp+rename for both files and integrity-verified before counting; rollback pre-validates its snapshot. Mechanism only, no normative change
+- D91 [DECIDED] Unified intake cap 32 MB across picker, paste and share intents, counted during the read on every path, with overflow surfaced as a plain-language dialog (never a silent drop). Export-with-data files above the cap require a future streaming decode; the cap is a documented product limit until then. Embedded-data blocks that are present but incomplete reject the import (D58/D66); embedded databases are magic+integrity validated and schema-bounded before stamping
 
 ## 7. Acceptance Criteria
 

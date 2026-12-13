@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingText: String? = null
     private var pendingSource: String = "shared"
+    private var pendingTooLarge = false
     private var eventSink: EventChannel.EventSink? = null
     // Held MethodChannel results while an OS permission prompt is up;
     // completed from onRequestPermissionsResult (Stage-0 fix: the old
@@ -58,7 +59,12 @@ class MainActivity : FlutterActivity() {
                     val text = pendingText
                     val source = pendingSource
                     pendingText = null
-                    result.success(mapOf("text" to text, "source" to source))
+                    if (pendingTooLarge) {
+                        pendingTooLarge = false
+                        result.success(mapOf("text" to "", "source" to "__error_too_large__"))
+                    } else {
+                        result.success(mapOf("text" to text, "source" to source))
+                    }
                 } else {
                     result.notImplemented()
                 }
@@ -191,15 +197,25 @@ class MainActivity : FlutterActivity() {
                 pendingText = text
                 pendingSource = source
             }
+        } catch (e: IllegalArgumentException) {
+            // Overflow is surfaced, never silent (Stage-1 F1): the Dart
+            // side shows a plain-language too-large dialog.
+            if (e.message == "intake too large") {
+                pendingTooLarge = true
+                eventSink?.success(mapOf("text" to "", "source" to "__error_too_large__"))
+            }
         } catch (_: Exception) {
-            // Oversized or unreadable payloads are dropped (bounded read).
+            // Unreadable payloads are dropped.
         }
     }
 
     companion object {
         private const val CHANNEL = "com.jjjardev.monofile/intake"
         private const val EVENTS_CHANNEL = "com.jjjardev.monofile/intake/events"
-        private const val MAX_INTAKE_BYTES = 2_000_000
+        // Unified 32 MB intake cap across picker/paste/share (Stage-1
+        // F1) so export-with-data files re-import at real sizes while
+        // the read stays bounded during streaming.
+        private const val MAX_INTAKE_BYTES = 32_000_000
         private const val REQ_PERMISSION = 4211
         private const val REQ_NOTIFY = 4212
     }

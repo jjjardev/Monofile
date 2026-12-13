@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
@@ -43,7 +44,11 @@ class _RunnerScreenState extends State<RunnerScreen>
   // Bumped on every log line so an open console sheet rebuilds live
   // (UX-01: the sheet route does not share the runner's setState).
   final ValueNotifier<int> _consoleRev = ValueNotifier<int>(0);
-  int _loadProgress = 0;
+  // Progress drives only the AppBar indicator (Stage-1 perf: no
+  // whole-scaffold setState per progress tick).
+  final ValueNotifier<double> _progress = ValueNotifier(0);
+  final Stopwatch _cold = Stopwatch()..start();
+  bool _coldLogged = false;
 
   static bool _isErrorLine(String line) {
     final l = line.toLowerCase();
@@ -67,7 +72,12 @@ class _RunnerScreenState extends State<RunnerScreen>
   Transaction? _pyTxn;
   Completer<void>? _pyTxnCompleter;
   Future<void>? _pyTxnFuture;
-  final Map<String, Uint8List> _pyAssets = {};
+  Object? _pyTxnError;
+  DateTime? _pyTxnSince;
+  // Process-level Pyodide cache (Stage-1 perf): verified bytes survive
+  // runner pops, so hashing/decompression happens once per process,
+  // not once per app open.
+  static final Map<String, Uint8List> _pyAssets = {};
   Future<void> _lock = Future.value();
   Manifest? _manifest;
   String _servedHtml = '';
@@ -105,11 +115,17 @@ class _RunnerScreenState extends State<RunnerScreen>
       _servedHtml = '<html><body><p>Could not load this app file.</p></body></html>';
     }
     app.lastOpenedAt = DateTime.now();
-    await widget.store.save();
     // Gate WebView creation on preparation: creating it earlier serves an
-    // empty document (blank page race on reopen).
+    // empty document (blank page race on reopen). The metadata save is
+    // off the critical path (Stage-1 perf) and must never hang the
+    // runner on a full disk (Stage-1 F7).
     if (mounted) {
       setState(() => _prepared = true);
+    }
+    try {
+      await widget.store.save();
+    } catch (e) {
+      _log('could not save library metadata: ${logSafeLine(e)}');
     }
     _checkPermissions();
   }
@@ -140,7 +156,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         "img-src data: blob:$imgExtra; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
   }
 
-  Map<String, String>? _pySums;
+  static Map<String, String>? _pySums;
 
   // Runtime integrity check for the bundled Pyodide payload (D18/D85):
   // bytes are SHA-256-verified against assets/pyodide/SHA256SUMS.txt
@@ -161,6 +177,22 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     _pyAssets[name] = bytes;
     return bytes;
+  }
+
+  /// Downscales a full-frame screenshot to a 512px-wide PNG for the
+  /// 52dp library tile (Stage-1 perf). Returns null on any failure so
+  /// the caller can fall back to the original bytes.
+  Future<Uint8List?> _downscaleThumb(Uint8List png) async {
+    try {
+      final codec =
+          await ui.instantiateImageCodec(png, targetWidth: 512);
+      final frame = await codec.getNextFrame();
+      final bd =
+          await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      return bd?.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    }
   }
 
   String _buildServed(String clean) {
@@ -278,6 +310,13 @@ class _RunnerScreenState extends State<RunnerScreen>
     return '${u.scheme}://${u.host}${u.path}';
   }
 
+  int _pendingLogErrors = 0;
+  DateTime _lastLogFlush = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _logFlushScheduled = false;
+
+  /// Log lines are appended immediately but UI rebuilds coalesce to at
+  /// most 10/second (Stage-1 perf): a chatty app must not rebuild the
+  /// whole scaffold per line.
   void _log(String line) {
     // App-supplied lines must not forge host entries: flatten newlines.
     line = line.replaceAll(RegExp(r'[\r\n]+'), ' ');
@@ -285,16 +324,31 @@ class _RunnerScreenState extends State<RunnerScreen>
     final hh = stamp.hour.toString().padLeft(2, '0');
     final mm = stamp.minute.toString().padLeft(2, '0');
     final ss = stamp.second.toString().padLeft(2, '0');
+    _console.add('[$hh:$mm:$ss] $line');
+    if (_console.length > 500) _console.removeAt(0);
+    if (!_consoleOpen && _isErrorLine(line)) _pendingLogErrors++;
     if (!mounted) return;
+    final now = DateTime.now();
+    if (now.difference(_lastLogFlush).inMilliseconds >= 100) {
+      _flushLogUi(now);
+    } else if (!_logFlushScheduled) {
+      _logFlushScheduled = true;
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 100), () {
+        _logFlushScheduled = false;
+        _flushLogUi(DateTime.now());
+      }));
+    }
+  }
+
+  void _flushLogUi(DateTime now) {
+    if (!mounted) return;
+    _lastLogFlush = now;
     final atBottom = !_consoleScroll.hasClients ||
         _consoleScroll.position.pixels >=
             _consoleScroll.position.maxScrollExtent - 120;
     setState(() {
-      if (!_consoleOpen && _isErrorLine(line)) {
-        _unreadErrors++;
-      }
-      _console.add('[$hh:$mm:$ss] $line');
-      if (_console.length > 500) _console.removeAt(0);
+      _unreadErrors += _pendingLogErrors;
+      _pendingLogErrors = 0;
     });
     _consoleRev.value++;
     if (_consoleOpen && atBottom) {
@@ -325,6 +379,11 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   Future<dynamic> _handleBridge(Map<String, dynamic> payload) async {
     if (payload['token'] != _token) return {'error': 'invalid bridge token'};
+    // Upgrade/rollback in flight from the library screen: refuse bridge
+    // work so the snapshot/dry-run sees a quiesced database (D60).
+    if (widget.store.isQuiesced(app.uuid)) {
+      return {'error': 'App is updating; close it and reopen in a moment'};
+    }
     final method = payload['method']?.toString() ?? '';
     final args = (payload['args'] as Map?)?.cast<String, dynamic>() ?? {};
     // Python-runtime bridge methods are for Python/hybrid apps only:
@@ -344,39 +403,12 @@ class _RunnerScreenState extends State<RunnerScreen>
       case 'db.query':
         return _serialized(() => _dbQuery(args));
       case 'kv.get':
-        return _serialized(() async {
-          final db = await widget.store.dbFor(app);
-          await widget.store.ensureKvTable(db);
-          final rows = await db.rawQuery(
-              'SELECT v FROM _monofile_kv WHERE k = ?', [args['key']?.toString()]);
-          if (rows.isEmpty) return null;
-          try {
-            return jsonDecode(rows.first['v']?.toString() ?? 'null');
-          } catch (_) {
-            return rows.first['v'];
-          }
-        });
       case 'kv.set':
-        return _serialized(() async {
-          final encoded = jsonEncode(args['value']);
-          if (encoded.length > kMaxKvValueChars) {
-            _log('kv.set rejected (value over 1 MB cap)');
-            return {'error': 'kv value too large (1 MB cap)'};
-          }
-          final db = await widget.store.dbFor(app);
-          await widget.store.ensureKvTable(db);
-          await db.insert('_monofile_kv',
-              {'k': args['key']?.toString(), 'v': encoded},
-              conflictAlgorithm: ConflictAlgorithm.replace);
-          return {'ok': true};
-        });
       case 'kv.delete':
         return _serialized(() async {
           final db = await widget.store.dbFor(app);
           await widget.store.ensureKvTable(db);
-          await db.delete('_monofile_kv',
-              where: 'k = ?', whereArgs: [args['key']?.toString()]);
-          return {'ok': true};
+          return _kvExec(db, method, args);
         });
       case 'py.getSource':
         final codeText = await widget.store.codeFile(app).readAsString();
@@ -394,9 +426,19 @@ class _RunnerScreenState extends State<RunnerScreen>
       case 'py.kv.get':
       case 'py.kv.set':
       case 'py.kv.delete':
+        final m = method.substring(3);
+        final txn = _pyTxn;
+        if (txn != null) {
+          // Inside a Python transaction kv must ride the same
+          // transaction; the non-transactional path deadlocks behind
+          // the open sqflite transaction (Stage-1 F6).
+          final stale = await _pyTxnStaleRollback();
+          if (stale != null) return stale;
+          return _kvExec(txn, m, args);
+        }
         return _handleBridge({
           'token': _token,
-          'method': method.substring(3),
+          'method': m,
           'args': args,
         });
       case 'py.net.post':
@@ -416,6 +458,51 @@ class _RunnerScreenState extends State<RunnerScreen>
       default:
         return {'error': 'unknown method: $method'};
     }
+  }
+
+  /// KV operations on any executor (Database or an active Python
+  /// transaction) so py.kv inside monofile.transaction() commits and
+  /// rolls back with the surrounding transaction (Stage-1 F6).
+  Future<dynamic> _kvExec(
+      dynamic exec, String method, Map<String, dynamic> args) async {
+    switch (method) {
+      case 'kv.get':
+        final rows = await exec.rawQuery(
+            'SELECT v FROM _monofile_kv WHERE k = ?', [args['key']?.toString()]);
+        if (rows.isEmpty) return null;
+        try {
+          return jsonDecode(rows.first['v']?.toString() ?? 'null');
+        } catch (_) {
+          return rows.first['v'];
+        }
+      case 'kv.set':
+        final encoded = jsonEncode(args['value']);
+        if (encoded.length > kMaxKvValueChars) {
+          _log('kv.set rejected (value over 1 MB cap)');
+          return {'error': 'kv value too large (1 MB cap)'};
+        }
+        await exec.insert(
+            '_monofile_kv', {'k': args['key']?.toString(), 'v': encoded},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+        return {'ok': true};
+      case 'kv.delete':
+        await exec.delete('_monofile_kv',
+            where: 'k = ?', whereArgs: [args['key']?.toString()]);
+        return {'ok': true};
+      default:
+        return {'error': 'unknown kv method: $method'};
+    }
+  }
+
+  /// A Python-held transaction older than 120s is rolled back so a
+  /// wedged worker cannot block the database forever (Stage-1 F6).
+  Future<dynamic> _pyTxnStaleRollback() async {
+    final since = _pyTxnSince;
+    if (_pyTxn == null || since == null) return null;
+    if (DateTime.now().difference(since).inSeconds < 120) return null;
+    await _pyRollback();
+    _log('py db transaction timed out and was rolled back');
+    return {'error': 'transaction timed out after 120s and was rolled back'};
   }
 
   Future<dynamic> _dbQuery(Map<String, dynamic> args) async {
@@ -459,6 +546,8 @@ class _RunnerScreenState extends State<RunnerScreen>
   Future<dynamic> _pyQuery(Map<String, dynamic> args) async {
     final txn = _pyTxn;
     if (txn == null) return _dbQuery(args);
+    final stale = await _pyTxnStaleRollback();
+    if (stale != null) return stale;
     final sql = (args['sql'] ?? '').toString();
     final params = ((args['params'] as List?) ?? []).cast<dynamic>();
     if (!statementAllowed(sql)) {
@@ -498,11 +587,17 @@ class _RunnerScreenState extends State<RunnerScreen>
       _log('py executemany rejected (statement not allowed), sets=${sets.length}');
       return {'error': 'Statement type not allowed through the bridge'};
     }
+    // One native batch instead of up to 1000 sequential round-trips
+    // (Stage-1 perf).
     Future<int> run(dynamic exec) async {
-      var total = 0;
+      final batch = exec.batch();
       for (final p in sets) {
-        final list = (p as List).cast<dynamic>();
-        total += await exec.rawUpdate(sql, list) as int;
+        batch.rawUpdate(sql, (p as List).cast<dynamic>());
+      }
+      final results = await batch.commit();
+      var total = 0;
+      for (final r in results) {
+        if (r is int) total += r;
       }
       return total;
     }
@@ -530,12 +625,15 @@ class _RunnerScreenState extends State<RunnerScreen>
     // concurrent begin cannot slip past the check above (R-04).
     final completer = Completer<void>();
     _pyTxnCompleter = completer;
+    _pyTxnError = null;
+    _pyTxnSince = null;
     final started = Completer<void>();
     try {
       final db = await widget.store.dbFor(app);
       await widget.store.ensureKvTable(db);
       _pyTxnFuture = db.transaction((txn) async {
         _pyTxn = txn;
+        _pyTxnSince = DateTime.now();
         if (!started.isCompleted) started.complete();
         try {
           await completer.future;
@@ -543,8 +641,12 @@ class _RunnerScreenState extends State<RunnerScreen>
           throw StateError('rollback');
         }
       });
-      // Swallow the transaction future here; commit/rollback await it.
-      _pyTxnFuture = _pyTxnFuture!.then((_) {}, onError: (_) {});
+      // Retain the failure for commit/rollback honesty (Stage-1 F6):
+      // a failed commit must surface to Python, never a false ok.
+      _pyTxnFuture = _pyTxnFuture!.then((_) {},
+          onError: (Object e) {
+            _pyTxnError = e;
+          });
       await started.future.timeout(const Duration(seconds: 10));
     } catch (e) {
       if (!completer.isCompleted) {
@@ -565,9 +667,16 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (completer == null) return {'error': 'no active transaction'};
     completer.complete();
     await _pyTxnFuture;
+    final err = _pyTxnError;
     _pyTxn = null;
     _pyTxnCompleter = null;
     _pyTxnFuture = null;
+    _pyTxnError = null;
+    _pyTxnSince = null;
+    if (err != null) {
+      _log('py db.commit error: ${logSafeLine(err)}');
+      return {'error': 'transaction commit failed'};
+    }
     _log('py db.commit');
     return {'ok': true};
   }
@@ -580,6 +689,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     _pyTxn = null;
     _pyTxnCompleter = null;
     _pyTxnFuture = null;
+    _pyTxnError = null;
+    _pyTxnSince = null;
     _log('py db.rollback');
     return {'ok': true};
   }
@@ -778,7 +889,7 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   void _startWatchdog() {
     _watchdog?.cancel();
-    _watchdog = Timer.periodic(const Duration(seconds: 1), (_) async {
+    _watchdog = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (!_loaded || _killDialogOpen || !mounted) return;
       if (DateTime.now().difference(_lastPing).inSeconds >= 10) {
         _killDialogOpen = true;
@@ -1131,7 +1242,7 @@ window.monofile = (() => {
   });
   setInterval(function() {
     try { window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'ping', message: 'ping'}}); } catch (err) {}
-  }, 1000);
+  }, 2000);
   return {
     version: '$kHostVersion',
     _rawCall: call,
@@ -1156,6 +1267,7 @@ window.monofile = (() => {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     _watchdog?.cancel();
+    _progress.dispose();
     _consoleRev.dispose();
     _consoleScroll.dispose();
     if (_pyTxnCompleter != null && !_pyTxnCompleter!.isCompleted) {
@@ -1202,12 +1314,15 @@ window.monofile = (() => {
             },
           ),
         ],
-        bottom: (_loadProgress > 0 && _loadProgress < 100)
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(3),
-                child: LinearProgressIndicator(value: _loadProgress / 100),
-              )
-            : null,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(3),
+          child: ValueListenableBuilder<double>(
+            valueListenable: _progress,
+            builder: (_, v, _) => v > 0 && v < 1
+                ? LinearProgressIndicator(value: v)
+                : const SizedBox(height: 3),
+          ),
+        ),
       ),
       body: !_prepared
           ? const Center(child: CircularProgressIndicator())
@@ -1248,7 +1363,7 @@ window.monofile = (() => {
                 );
               },
               onProgressChanged: (_, progress) {
-                if (mounted) setState(() => _loadProgress = progress);
+                _progress.value = progress / 100;
               },
               onReceivedError: (_, request, error) {
                 _log('load error: ${error.description} (${_urlForLog(request.url.toString())})');
@@ -1260,22 +1375,34 @@ window.monofile = (() => {
               onLoadStart: (_, _) {
                 _loaded = false;
                 _lastPing = DateTime.now();
-                if (mounted) setState(() => _loadProgress = 0);
+                _progress.value = 0;
               },
               onLoadStop: (_, _) async {
                 _loaded = true;
-                if (mounted) setState(() => _loadProgress = 100);
+                _progress.value = 1;
+                if (!_coldLogged) {
+                  _coldLogged = true;
+                  debugPrint(
+                      'monofile coldstart ms=${_cold.elapsedMilliseconds}');
+                }
                 _lastPing = DateTime.now();
                 _startWatchdog();
-                // First-run thumbnail capture for the library tile.
-                if (!_thumbDone && _controller != null) {
+                // Thumbnail capture for the library tile: only when
+                // missing, deferred past first paint and downscaled
+                // (Stage-1 perf; was full-res on every open).
+                if (!_thumbDone && _controller != null && !app.thumbReady) {
                   _thumbDone = true;
-                  try {
-                    final shot = await _controller!.takeScreenshot();
-                    if (shot != null) {
-                      await widget.store.thumbFile(app).writeAsBytes(shot);
-                    }
-                  } catch (_) {}
+                  unawaited(Future<void>.delayed(
+                      const Duration(milliseconds: 700), () async {
+                    if (!mounted || _controller == null) return;
+                    try {
+                      final shot = await _controller!.takeScreenshot();
+                      if (shot == null) return;
+                      final small = await _downscaleThumb(shot) ?? shot;
+                      await widget.store.thumbFile(app).writeAsBytes(small);
+                      app.thumbReady = true;
+                    } catch (_) {}
+                  }));
                 }
               },
               onConsoleMessage: (_, msg) {

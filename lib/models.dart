@@ -24,7 +24,7 @@ AppFormat detectFormat(String content) {
 /// doctype, or html element) is preserved.
 String sanitizeHtmlDocument(String content) {
   var out = content;
-  final lower = out.toLowerCase();
+  var lower = out.toLowerCase();
   var firstMarkup = -1;
   for (final marker in ['<!--', '<!doctype', '<html']) {
     final i = lower.indexOf(marker);
@@ -32,9 +32,12 @@ String sanitizeHtmlDocument(String content) {
   }
   if (firstMarkup > 0) {
     final before = out.substring(0, firstMarkup);
-    if (!before.contains('<')) out = out.substring(firstMarkup);
+    if (!before.contains('<')) {
+      out = out.substring(firstMarkup);
+      lower = lower.substring(firstMarkup);
+    }
   }
-  final close = out.toLowerCase().lastIndexOf('</html>');
+  final close = lower.lastIndexOf('</html>');
   if (close >= 0) {
     final end = close + '</html>'.length;
     if (end < out.length) out = '${out.substring(0, end)}\n';
@@ -102,8 +105,12 @@ class Migration {
   final int to;
   final String sql;
   const Migration(this.to, this.sql);
-  factory Migration.fromJson(Map<String, dynamic> j) =>
-      Migration((j['to'] as num).toInt(), j['sql'] as String);
+  factory Migration.fromJson(Map<String, dynamic> j) => Migration(
+        j['to'] is num
+            ? (j['to'] as num).toInt()
+            : int.tryParse(j['to']?.toString() ?? '') ?? 0,
+        j['sql']?.toString() ?? '',
+      );
 }
 
 class Manifest {
@@ -130,26 +137,49 @@ class Manifest {
 }
 
 Manifest manifestFromMap(Map<String, dynamic> j) {
+  // Coercive parsing (Stage-1 F11): Builder files in the wild carry
+  // stringly-typed fields ("version":"3"); a typed cast throwing here
+  // used to discard the whole manifest silently.
   final network = j['network'];
-  final schema = (j['schema'] as Map?)?.cast<String, dynamic>();
+  final schema = j['schema'] is Map
+      ? (j['schema'] as Map).cast<String, dynamic>()
+      : null;
+  List<String> strList(Object? v) => v is List
+      ? v.map((e) => e.toString()).toList()
+      : <String>[];
+  final schemaVersion = schema?['version'];
   return Manifest(
-    id: j['id'] as String?,
-    name: (j['name'] ?? 'Untitled app') as String,
+    id: j['id']?.toString(),
+    name: (j['name'] ?? 'Untitled app').toString(),
     version: (j['version'] ?? '1.0').toString(),
     minHost: (j['minHost'] ?? '1.0').toString(),
-    runtime: ((j['runtime'] as List?) ?? []).map((e) => e.toString()).toList(),
-    permissions:
-        ((j['permissions'] as List?) ?? []).map((e) => e.toString()).toList(),
+    runtime: strList(j['runtime']),
+    permissions: strList(j['permissions']),
     networkAllowlist: network is Map
-        ? (((network['allowlist'] as List?) ?? [])
-            .map((e) => e.toString().toLowerCase())
-            .toList())
+        ? strList(network['allowlist'])
+            .map((e) => e.toLowerCase())
+            .toList()
         : <String>[],
-    schemaVersion: ((schema?['version'] as num?)?.toInt() ?? 0),
-    migrations: (((schema?['migrations'] as List?) ?? [])
-        .map((e) => Migration.fromJson((e as Map).cast<String, dynamic>()))
-        .toList()),
+    schemaVersion: schemaVersion is num
+        ? schemaVersion.toInt()
+        : int.tryParse(schemaVersion?.toString() ?? '') ?? 0,
+    migrations: (schema?['migrations'] is List
+            ? (schema!['migrations'] as List)
+                .whereType<Map>()
+                .map((e) => Migration.fromJson(e.cast<String, dynamic>()))
+                .toList()
+            : <Migration>[]),
   );
+}
+
+/// True when [e] represents a full-disk failure (ENOSPC), so user flows
+/// can say so in plain language instead of leaking raw exceptions (D66).
+bool isOutOfSpaceError(Object e) {
+  final s = e.toString().toLowerCase();
+  return s.contains('no space left') ||
+      s.contains('disk full') ||
+      s.contains('database or disk is full') ||
+      s.contains('errno = 28');
 }
 
 Manifest? parseManifest(String content) {
@@ -221,7 +251,7 @@ bool minHostAllowed(String required, String host) {
 
 /// Host version for the minHost gate (D62) and user-facing banner.
 /// Bump together with pubspec.yaml on every release.
-const String kHostVersion = '1.0.3';
+const String kHostVersion = '1.1.0';
 
 /// Maximum rows materialized from one bridge read; larger results are
 /// truncated (Stage-0 DoS cap: an unbounded recursive CTE must not OOM
@@ -546,6 +576,9 @@ class AppMeta {
   DateTime createdAt;
   DateTime lastOpenedAt;
   bool exportedWithData;
+  /// Transient (not persisted): thumbnail file known to exist, set at
+  /// load/capture so build() never stats the disk per tile (Stage-1 perf).
+  bool thumbReady = false;
   List<String> approvedPermissions; // persistently approved capability names
   List<String> approvedHosts; // persistently approved network hosts
   List<String> deniedPermissions; // explicitly denied at install/first run (U1)

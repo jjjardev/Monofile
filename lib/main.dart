@@ -40,6 +40,11 @@ class _MonofileAppState extends State<MonofileApp>
       if (event is Map) {
         final text = event['text']?.toString();
         final source = event['source']?.toString() ?? 'shared';
+        if (source == '__error_too_large__') {
+          _intakePayload.value =
+              const IntakePayload('', '__error_too_large__');
+          return;
+        }
         if (text != null && text.trim().isNotEmpty) {
           _intakePayload.value = IntakePayload(text, source);
         }
@@ -65,6 +70,10 @@ class _MonofileAppState extends State<MonofileApp>
       final result = await _intake.invokeMapMethod<String, dynamic>('takePayload');
       final text = result?['text']?.toString();
       final source = result?['source']?.toString() ?? 'shared';
+      if (source == '__error_too_large__') {
+        _intakePayload.value = const IntakePayload('', '__error_too_large__');
+        return;
+      }
       if (text != null && text.trim().isNotEmpty) {
         _intakePayload.value = IntakePayload(text, source);
       }

@@ -123,6 +123,36 @@ latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
   one-time Play Billing confirmed for production (D88, per idea.md),
   Pyodide stays in AAB base for production (D89, D85 extended)
 
+## Addendum 2026-12-13 (production-polish Stage 1: data safety + performance, v1.1.0)
+
+- `flutter analyze` — No issues found; `flutter test` — 50/50 passed
+  (45 unit incl. Stage-1 sentinel/ENOSPC/coercion + 5 new sqflite-FFI
+  storage integration tests: snapshot verify, apply-on-copy FK refusal,
+  embedded rejection/roundtrip, prune retention)
+- Device (TECNO KL6, uitap shots 87-105 outside repo, audit log kept):
+  crash-safe upgrade executed end-to-end on a throwaway probe —
+  v1 seeded 1 row, v2 (schema 2, ADD COLUMN) applied via the new
+  copy+swap+journal path, row preserved (`seed-row/none`); rollback
+  then restored v1 code+data (`rows=1 names=seed-row`). Probe deleted
+  after. Library intact across in-place install (banner 1.1.0)
+- Python perf: CLI Smoke fresh run exit 0, runtime ready in 9,059 ms
+  (shot 92; static per-process asset cache saves the ~0.5s re-hash vs
+  the 9,550 ms pre-Stage-1 figure). WASM streaming A/B (shot 93):
+  removing the ArrayBuffer polyfill fails on-device with "Incorrect
+  response MIME type. Expected 'application/wasm'" despite the wasm
+  being served with that mime type — polyfill retained as required on
+  this WebView/plugin stack (PERF-02 closed won't-fix here)
+- JWT Tool verify run via uitap flow (evidence flow-20261213-221059):
+  signature VALID (HS256), exit 0 (shot 105)
+- Honest residuals: AC-8 full device export-to-import receipt still
+  open (FFI roundtrip covered; device receipt with a debug build is
+  Stage 4); PT-1 formal metering still open (`monofile coldstart ms=`
+  logcat instrumentation now emitted per HTML run for the Stage 4
+  receipt); >32 MB exports need a future streaming decode (D91);
+  thumbnail downscale and log throttling shipped without dedicated
+  device receipts this stage (code-reviewed, covered by Stage 7
+  passes later)
+
 ## Open loops (honest)
 
 - First-run Pyodide load ~9.4s on this device; warm runs 0.2s (PT-2 split, D81)

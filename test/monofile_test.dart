@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -233,6 +234,59 @@ void main() {
       final s = migrationSummary(migs).join(' ');
       expect(s, contains('Creates a new table: t'));
       expect(s, contains('Adds a x column to t'));
+    });
+  });
+
+  group('Stage-1 data safety', () {
+    test('truncated export block rejects instead of installing code-only', () {
+      final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
+      final full = encodeExport(
+          code: '<html></html>', dbBytes: bytes, schemaVersion: 1, isHtml: true);
+      // Damaged closing delimiter.
+      final damaged = full.replaceAll('<!-- /monofile:data -->', '');
+      expect(() => decodeExport(damaged),
+          throwsA(isA<FormatException>()));
+      // Header only, no payload.
+      const headerOnly =
+          '<html><!-- monofile:data v1 sha256:abc bytes:3 schema:1 -->';
+      expect(() => decodeExport(headerOnly),
+          throwsA(isA<FormatException>()));
+      // Swapped/garbled header fields.
+      final garbled = full.replaceAll('schema:1', 'schema:x');
+      expect(() => decodeExport(garbled),
+          throwsA(isA<FormatException>()));
+      // Absent block still means no data (legacy code-only files).
+      expect(decodeExport('<html>plain</html>'), isNull);
+    });
+    test('ENOSPC classification', () {
+      expect(
+          isOutOfSpaceError(FileSystemException(
+              'No space left on device', '', OSError('No space left on device', 28))),
+          isTrue);
+      expect(isOutOfSpaceError(Exception('database or disk is full')), isTrue);
+      expect(isOutOfSpaceError(Exception('some other failure')), isFalse);
+    });
+    test('manifest coercion tolerates stringly fields', () {
+      final m = manifestFromMap({
+        'id': 42,
+        'name': 'Coerced',
+        'schema': {
+          'version': '3',
+          'migrations': [
+            {'to': '2', 'sql': 'ALTER TABLE t ADD COLUMN x TEXT;'},
+            {'to': 3},
+          ],
+        },
+        'network': {'allowlist': ['EXAMPLE.com']},
+        'permissions': 'notifications',
+      });
+      expect(m.id, '42');
+      expect(m.schemaVersion, 3);
+      expect(m.migrations, hasLength(2));
+      expect(m.migrations.first.to, 2);
+      expect(m.migrations.last.sql, '');
+      expect(m.networkAllowlist, ['example.com']);
+      expect(m.permissions, isEmpty); // non-list tolerated, not trusted
     });
   });
 

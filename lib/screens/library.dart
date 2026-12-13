@@ -64,7 +64,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _onIntake() {
     final p = widget.intake.value;
-    if (p == null || p.text.trim().isEmpty) return;
+    if (p == null) return;
+    if (p.source == '__error_too_large__') {
+      widget.intake.value = null;
+      _errorDialog('File too large',
+          'That shared file is larger than the 32 MB intake cap. Nothing was installed.');
+      return;
+    }
+    if (p.text.trim().isEmpty) return;
     widget.intake.value = null;
     _intakeQueue.add(p);
     _drainIntake();
@@ -114,14 +121,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final f = files.isEmpty ? null : files.single;
     if (f == null || !mounted) return;
     // Reject oversized files from metadata BEFORE reading them (R-03).
+    // Unified 32 MB intake cap (Stage-1 F1): an export-with-data of a
+    // large app DB must be re-importable through every path.
     final knownSize = f.path != null ? await File(f.path!).length() : 0;
-    if (knownSize > 10 * 1024 * 1024) {
+    if (knownSize > 32 * 1024 * 1024) {
       await _errorDialog('File too large',
-          'This file is larger than the 10 MB intake cap. Nothing was installed.');
+          'This file is larger than the 32 MB intake cap. Nothing was installed.');
       return;
     }
     String text;
     final bytes = await f.readAsBytes();
+    if (bytes.length > 32 * 1024 * 1024) {
+      await _errorDialog('File too large',
+          'This file is larger than the 32 MB intake cap. Nothing was installed.');
+      return;
+    }
     text = utf8.decode(bytes, allowMalformed: true);
     await _importText(text, 'file: ${f.name}');
   }
@@ -172,6 +186,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ],
       ),
     );
+    if (text != null && text.length > 32 * 1024 * 1024 && mounted) {
+      await _errorDialog('Paste too large',
+          'That paste is larger than the 32 MB intake cap. Nothing was installed.');
+      return;
+    }
     if (text != null && text.trim().isNotEmpty && mounted) {
       await _importText(text, 'pasted');
     }
@@ -241,18 +260,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final hash = sha256.convert(utf8.encode(code)).toString();
       AppMeta? existing;
       var existingById = false;
-      for (final a in store.apps) {
-        final idMatch = manifest?.id != null &&
-            manifest!.id!.isNotEmpty &&
-            a.manifestId != null &&
-            a.manifestId == manifest.id;
-        final nameMatch = a.name.toLowerCase() == name.toLowerCase();
-        if (idMatch || nameMatch) {
-          existing = a;
-          existingById = idMatch;
-          break;
+      // Two-pass identity (Stage-1 F16): an id match is authoritative
+      // and must win over an earlier-listed name-only match.
+      if (manifest?.id != null && manifest!.id!.isNotEmpty) {
+        for (final a in store.apps) {
+          if (a.manifestId != null && a.manifestId == manifest.id) {
+            existing = a;
+            existingById = true;
+            break;
+          }
         }
       }
+      existing ??= store.apps
+          .where((a) => a.name.toLowerCase() == name.toLowerCase())
+          .firstOrNull;
       if (!mounted) return;
       Navigator.pop(context); // progress
       if (existing != null) {
@@ -362,8 +383,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (e) {
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
       if (mounted) {
-        await _errorDialog('Install failed',
-            'This file could not be installed. It may be incomplete or not a Monofile app. Nothing was changed.\n\nDetails: $e');
+        await _errorDialog(
+            isOutOfSpaceError(e) ? 'Not enough free space' : 'Install failed',
+            isOutOfSpaceError(e)
+                ? 'There is not enough free space to install this app. Free up some space, then share the file again. Nothing was installed.'
+                : 'This file could not be installed. It may be incomplete or not a Monofile app. Nothing was changed.\n\nDetails: ${logSafeLine(e)}');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -450,6 +474,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
             !meta.approvedHosts.contains(h) &&
             !meta.deniedHosts.contains(h))
         .toList();
+    // Stage-1 F12: approvals for capabilities the new file no longer
+    // declares are pruned at apply time (and disclosed here).
+    final declaredPermSet = (manifest?.permissions ?? const <String>[])
+        .where((p) => p == 'notifications')
+        .toSet();
+    final declaredHostSet = (manifest?.networkAllowlist ?? const <String>[])
+        .where(isValidHost)
+        .toSet();
+    final removedPerms =
+        meta.approvedPermissions.where((p) => !declaredPermSet.contains(p)).toList();
+    final removedHosts =
+        meta.approvedHosts.where((h) => !declaredHostSet.contains(h)).toList();
     if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
@@ -458,6 +494,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         content: Text(
             '${plan.isEmpty ? 'Only the code changes. Your data stays as-is.' : 'What will change:\n${summary.map((s) => '• $s').join('\n')}'}'
             '${newPerms.isEmpty && newHosts.isEmpty ? '' : '\n\nNew asks that will need your approval when the app next opens:\n${[...newPerms.map((p) => '• permission: $p'), ...newHosts.map((h) => '• network host: $h')].join('\n')}'}'
+            '${removedPerms.isEmpty && removedHosts.isEmpty ? '' : '\n\nCapabilities this file no longer declares will be turned off:\n${[...removedPerms.map((p) => '• permission: $p'), ...removedHosts.map((h) => '• network host: $h')].join('\n')}'}'
+            '${manifest == null && (meta.manifestId != null || meta.schemaVersion > 0) ? '\n\nNote: this file has no manifest, so its declared permissions and network access will be removed.' : ''}'
             '${hasEmbeddedData ? '\n\nNote: data embedded in the new file will not be imported by an upgrade.' : ''}'
             '\n\nA snapshot will be taken first; you can roll back from the app menu.'),
         actions: [
@@ -472,6 +510,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     if (ok != true) return;
     if (!mounted) return;
+    // Crash-safe apply (Stage-1 F4): quiesce the bridge, snapshot
+    // (pruned + integrity-verified inside takeSnapshot), migrate the
+    // verified COPY, then swap db -> code -> meta with an intent
+    // journal on disk so a kill mid-swap rolls back on next launch (D34).
+    store.quiesceApp(meta.uuid);
     final stage = ValueNotifier<String>('Taking snapshot…');
     BuildContext? busyCtx;
     unawaited(showDialog<void>(
@@ -494,53 +537,102 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       },
     ));
-    final snapshot = await store.takeSnapshot(meta, 'preupgrade');
-    if (plan.isNotEmpty) {
-      stage.value = 'Trial migration on a copy…';
-      final problems = await store.dryRun(snapshot, plan);
+    void closeBusy() {
       if (busyCtx != null && busyCtx!.mounted) {
         Navigator.of(busyCtx!).pop();
       }
-      if (problems.isNotEmpty) {
-        if (!mounted) return;
-        await _errorDialog('Upgrade refused: nothing changed',
-            'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.');
-        return;
-      }
     }
-    if (busyCtx != null && busyCtx!.mounted) {
-      Navigator.of(busyCtx!).pop();
-    }
-    if (!mounted) return;
-    // Apply order with restore-on-failure (F5): DB first, then code via
-    // temp+rename, then metadata. Any failure restores the snapshot DB
-    // and leaves old code/meta untouched.
-    await store.closeDb(meta.uuid);
+
+    File? migratedCopy;
+    var swapped = false;
+    String? snapshotPath;
     try {
+      final snapshot = await store.takeSnapshot(meta, 'preupgrade');
+      snapshotPath = snapshot.path;
       if (plan.isNotEmpty) {
-        final db = await store.dbFor(meta);
-        await store.runChain(db, plan);
-        await store.closeDb(meta.uuid);
+        stage.value = 'Trial migration on a copy…';
+        migratedCopy =
+            File('${store.appDir(meta.uuid).path}/upgrade-copy.db');
+        final problems =
+            await store.applyMigrationsToCopy(snapshot, plan, migratedCopy);
+        if (problems.isNotEmpty) {
+          closeBusy();
+          await _errorDialog('Upgrade refused: nothing changed',
+              'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.');
+          return;
+        }
+      }
+      stage.value = 'Applying…';
+      await store.writeUpgradeIntent(meta, snapshot.path);
+      await store.closeDb(meta.uuid);
+      if (migratedCopy != null) {
+        await store.replaceDbFile(migratedCopy, meta);
       }
       final tmpCode = File('${store.codeFile(meta).path}.tmp');
       await tmpCode.writeAsString(code);
       await tmpCode.rename(store.codeFile(meta).path);
+      swapped = true;
+      meta
+        ..version = manifest?.version ?? meta.version
+        ..schemaVersion = newSchema
+        ..manifestId = manifest?.id ?? meta.manifestId
+        ..format = detectFormat(code).name
+        ..lastOpenedAt = DateTime.now()
+        ..approvedPermissions = meta.approvedPermissions
+            .where(declaredPermSet.contains)
+            .toList()
+        ..approvedHosts =
+            meta.approvedHosts.where(declaredHostSet.contains).toList();
+      await store.save();
+      await store.clearUpgradeIntent(meta);
     } catch (e) {
-      await store.closeDb(meta.uuid);
-      await store.replaceDbFile(snapshot, meta);
+      // Best-effort in-session restore; if it also fails, the intent
+      // journal left on disk makes the next launch roll back.
+      var restored = false;
+      if (snapshotPath != null) {
+        try {
+          final snap = File(snapshotPath);
+          final companion =
+              File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
+          await store.closeDb(meta.uuid);
+          await store.replaceDbFile(snap, meta);
+          if (await companion.exists()) {
+            final oldCode = await companion.readAsString();
+            final tmpCode = File('${store.codeFile(meta).path}.tmp');
+            await tmpCode.writeAsString(oldCode);
+            await tmpCode.rename(store.codeFile(meta).path);
+          }
+          await store.clearUpgradeIntent(meta);
+          restored = true;
+        } catch (_) {}
+      }
+      closeBusy();
       if (mounted) {
-        await _errorDialog('Upgrade failed: restored',
-            'The upgrade hit a problem and was rolled back. Your app and data are as they were.\n\nDetails: $e');
+        await _errorDialog(
+            isOutOfSpaceError(e)
+                ? 'Not enough free space'
+                : (restored || !swapped
+                    ? 'Upgrade failed: nothing changed'
+                    : 'Upgrade failed'),
+            isOutOfSpaceError(e)
+                ? 'There is not enough free space to upgrade safely. Free up some space, then share the file again. Your app is unchanged.'
+                : restored
+                    ? 'The upgrade hit a problem and was rolled back. Your app and data are as they were.'
+                    : 'The upgrade was interrupted. Reopen Monofile and it will finish rolling back from the snapshot automatically; your app may be temporarily unavailable until then.');
       }
       return;
+    } finally {
+      store.unquiesceApp(meta.uuid);
+      if (migratedCopy != null) {
+        for (final suffix in ['', '-wal', '-shm']) {
+          try {
+            final f = File('${migratedCopy.path}$suffix');
+            if (await f.exists()) await f.delete();
+          } catch (_) {}
+        }
+      }
     }
-    meta
-      ..version = manifest?.version ?? meta.version
-      ..schemaVersion = newSchema
-      ..manifestId = manifest?.id ?? meta.manifestId
-      ..format = detectFormat(code).name
-      ..lastOpenedAt = DateTime.now();
-    await store.save();
+    closeBusy();
     if (mounted) {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
@@ -575,7 +667,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Export failed: $e')));
+            content: Text(isOutOfSpaceError(e)
+                ? 'Export failed: not enough free space on this device.'
+                : 'Export failed: ${logSafeLine(e)}')));
       }
     }
   }
@@ -587,7 +681,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (withData) {
       final snap = await store.takeSnapshot(meta, 'export');
       final bytes = await snap.readAsBytes();
-      out = encodeExport(
+      out = await encodeExportIsolated(
         code: stripExportBlock(code),
         dbBytes: bytes,
         schemaVersion: meta.schemaVersion,
@@ -686,6 +780,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           'This snapshot has no saved app code, so rolling back safely is not possible. Your app and data are unchanged.');
       return;
     }
+    // Never roll back onto a corrupt snapshot (Stage-1 F3): verify the
+    // snapshot database before the confirm dialog even offers it.
+    final snapProblems = await store.fileIntegrityProblems(snap);
+    if (snapProblems.isNotEmpty) {
+      if (!mounted) return;
+      await _errorDialog('Roll back unavailable',
+          'This snapshot failed its integrity check (${snapProblems.first}), so rolling back to it could lose data. Your app is unchanged.');
+      return;
+    }
     if (!mounted) return;
     final when = snap.lastModifiedSync().toLocal();
     final whenText =
@@ -726,12 +829,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       },
     ));
+    store.quiesceApp(meta.uuid);
     try {
+      // Same intent journal as upgrades (Stage-1 F4): a kill mid-restore
+      // reconciles to this exact snapshot on next launch.
+      await store.writeUpgradeIntent(meta, snap.path);
       await store.closeDb(meta.uuid);
       await store.replaceDbFile(snap, meta);
-      // Restore code + metadata from the snapshot companion (F5/R-06).
+      // Restore code + metadata from the snapshot companion (F5/R-06),
+      // code via temp+rename so a kill cannot truncate the live file.
       final companionCode = await companion.readAsString();
-      await store.codeFile(meta).writeAsString(companionCode);
+      final tmpCode = File('${store.codeFile(meta).path}.tmp');
+      await tmpCode.writeAsString(companionCode);
+      await tmpCode.rename(store.codeFile(meta).path);
       final restoredManifest = parseManifest(companionCode);
       meta
         ..schemaVersion = store.snapshotSchema(snap)
@@ -739,15 +849,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ..manifestId = restoredManifest?.id ?? meta.manifestId
         ..format = detectFormat(companionCode).name;
       await store.save();
+      await store.clearUpgradeIntent(meta);
     } catch (e) {
       if (busyCtx != null && busyCtx!.mounted) {
         Navigator.of(busyCtx!).pop();
       }
       if (mounted) {
         await _errorDialog('Roll back failed',
-            'The restore hit a problem. Your app may be unchanged; check it before continuing.\n\nDetails: $e');
+            'The restore hit a problem. Your app may be unchanged; reopening Monofile will finish the roll back from the snapshot automatically.\n\nDetails: ${logSafeLine(e)}');
       }
       return;
+    } finally {
+      store.unquiesceApp(meta.uuid);
     }
     if (busyCtx != null && busyCtx!.mounted) {
       Navigator.of(busyCtx!).pop();
@@ -980,8 +1093,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _thumb(AppMeta a) {
     // Real captured thumbnail from first run when available (D38).
-    final thumb = store.thumbFile(a);
-    if (thumb.existsSync()) {
+    // Existence is cached on the meta (Stage-1 perf: no sync stat in
+    // build), and decoding is capped to the 52dp tile at 2x.
+    if (a.thumbReady) {
       final scheme = Theme.of(context).colorScheme;
       return Container(
         decoration: BoxDecoration(
@@ -990,9 +1104,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(13),
-          child: Image.file(thumb,
+          child: Image.file(store.thumbFile(a),
               width: 52,
               height: 52,
+              cacheWidth: 104,
+              cacheHeight: 104,
               fit: BoxFit.cover,
               alignment: Alignment.topCenter,
               errorBuilder: (_, _, _) => _initialTile(a)),

@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+### Changed (data safety + performance, production-polish Stage 1)
+- Crash-safe upgrades: migrations now run on a verified copy of the
+  snapshot and swap in atomically (db -> code -> metadata) behind a
+  persistent intent journal, so a kill or power loss mid-upgrade rolls
+  back automatically on next launch instead of leaving a mixed state.
+  A store-level quiesce lock refuses bridge writes while an
+  upgrade/rollback runs (D34/D60 now hold under crashes, not just
+  handled errors)
+- Snapshots are created atomically (temp + rename for db and code),
+  integrity-verified before they count, and pruned before creation to
+  free space first; rollback validates its snapshot before touching
+  anything. Retention: newest 5 pre-upgrade / 3 export, all age out
+  at 90 days, newest always kept
+- Intake unified at a 32 MB cap across picker, paste and share with
+  streamed counting and a plain-language overflow dialog (the old
+  split caps made export-with-data files unimportable at real sizes).
+  A truncated embedded-data block now rejects the import instead of
+  silently installing code with an empty database, and embedded
+  databases are integrity-validated before their schema is stamped
+- Approvals for permissions/hosts an upgrade no longer declares are
+  pruned (and disclosed in the upgrade summary); identity matching
+  prefers an app-id match over a name-only match; manifest parsing
+  is coercive instead of all-or-nothing; library.json parsing keeps
+  good entries when one is corrupt
+- Python transactions are honest: commit failures surface to Python
+  instead of a false ok, kv rides the active transaction, stale
+  transactions roll back after 120s. CLI output strips full ANSI
+  escape sequences across chunk boundaries, scratch wipe is
+  recursive, modules added by a run are unloaded after it, picked
+  files seed the tool workspace and output files can be saved
+  individually; pane output is capped
+- Performance: Pyodide payload verified once per process (not per
+  app open), metadata save off the runner critical path, thumbnails
+  captured once at 512px and decoded at tile size, log rebuilds
+  coalesced to 10/sec, progress ticks no longer rebuild the screen,
+  kv DDL once per database, executemany via one native batch,
+  export hashing/encoding on a background isolate, 2s liveness
+  ping. New `monofile coldstart ms=` logcat receipt per HTML run
+
 ## [1.0.3] - 2026-12-13
 
 ### Fixed
