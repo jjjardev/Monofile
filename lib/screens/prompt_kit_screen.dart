@@ -262,6 +262,12 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             onTap: _convert,
           ),
           _tile(
+            icon: Icons.web,
+            title: 'New HTML app',
+            subtitle: 'Create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
+            onTap: () => _showPrompt('New HTML app', variantNewHtml()),
+          ),
+          _tile(
             icon: Icons.terminal,
             title: 'New Python app',
             subtitle: 'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in',
