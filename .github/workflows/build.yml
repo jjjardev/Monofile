@@ -14,7 +14,7 @@ jobs:
           flutter-version: "3.41.7"
           channel: stable
           cache: true
-      - name: Set up JDK 17 (matches local toolchain: Gradle 8.14 + AGP 8.11.1)
+      - name: Set up JDK 17 (matches local toolchain)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
