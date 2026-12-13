@@ -46,26 +46,35 @@ String sanitizeHtmlDocument(String content) {
 /// before the file) up to the first plausible Python line.
 String sanitizePythonDocument(String content) {
   final lines = content.split('\n');
-  var start = 0;
-  while (start < lines.length) {
-    final t = lines[start].trimLeft();
-    if (t.startsWith('#') ||
-        t.startsWith('import ') ||
-        t.startsWith('from ') ||
-        t.startsWith('def ') ||
-        t.startsWith('class ') ||
+  // Find the first plausibly-code line. Anchors (imports/defs/shebang)
+  // win; assignment/call/keyword lines at column 0 also count, so a
+  // file that starts with statements is never silently truncated
+  // (strip, don't discard real code).
+  final anchor =
+      RegExp(r'^(#|import\s|from\s+\S+\s+import\b|def\s|class\s|@)');
+  final codeLike = RegExp(
+      r'^(if|elif|else|for|while|return|print|with|try|except|finally|raise|pass|break|continue|global|lambda|yield|await|async)\b.*$');
+  var start = lines.length;
+  int? pendingComment;
+  for (var i = 0; i < lines.length; i++) {
+    final raw = lines[i];
+    final t = raw.trimLeft();
+    if (t.isEmpty) continue;
+    if (t.startsWith('#')) {
+      pendingComment ??= i;
+      continue;
+    }
+    final indent0 = !raw.startsWith(' ') && !raw.startsWith('\t');
+    if (anchor.hasMatch(t) ||
         t.startsWith('"""') ||
         t.startsWith("'''") ||
-        t.startsWith('@') ||
-        t.isEmpty) {
-      if (t.isEmpty && start == 0) {
-        start++;
-        continue;
-      }
+        (indent0 &&
+            (t.contains('=') || t.contains('(') || codeLike.hasMatch(t)))) {
+      start = pendingComment ?? i;
       break;
     }
-    start++;
   }
+  if (start == lines.length) start = 0;
   var body = lines.sublist(start);
   // Cut a trailing markdown fence (```) and anything after it.
   final fenceIdx = body.indexWhere((l) => l.trimLeft().startsWith('```'));
@@ -133,7 +142,7 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
         ((j['permissions'] as List?) ?? []).map((e) => e.toString()).toList(),
     networkAllowlist: network is Map
         ? (((network['allowlist'] as List?) ?? [])
-            .map((e) => e.toString())
+            .map((e) => e.toString().toLowerCase())
             .toList())
         : <String>[],
     schemaVersion: ((schema?['version'] as num?)?.toInt() ?? 0),
@@ -222,19 +231,88 @@ String stripSqlLiterals(String sql) {
   return s;
 }
 
+/// Strips only single-quoted string literals. Double-quoted spans stay
+/// visible: in SQLite they can be identifiers (including function
+/// names like "readfile"(...)), so the denied-word scan must see them.
+String _stripSingleQuoted(String sql) =>
+    sql.replaceAll(RegExp(r"'([^']|'')*'"), "''");
+
+/// Text for the denied-word scan: single-quoted literals stripped, and
+/// double-quoted spans stripped UNLESS in function-call position
+/// (immediately followed by `(`), where they are identifiers the scan
+/// must see (e.g. `"readfile"(`/`load_extension`(`). A double-quoted
+/// string literal containing e.g. DROP stays hidden (no false alarm).
+String _denyScanText(String sql) {
+  final noSingle = _stripSingleQuoted(sql);
+  return noSingle.replaceAllMapped(
+    RegExp(r'"([^"]|"")*"(\s*\()?'),
+    (m) => m.group(2) != null ? m.group(0)! : '""',
+  );
+}
+
 /// Host-run migration SQL safety (F2): no filesystem-capable functions.
 bool migrationSqlAllowed(String sql) {
-  final stripped = stripSqlLiterals(sql);
+  final stripped = _denyScanText(sql);
   return !RegExp(r'\b(READFILE|WRITEFILE|LOAD_EXTENSION|ATTACH)\b',
           caseSensitive: false)
       .hasMatch(stripped);
 }
 
 /// Validates a network host from a manifest before it reaches CSP/DNS (F10).
-bool isValidHost(String host) =>
-    RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
-        .hasMatch(host.toLowerCase());
+bool isValidHost(String host) {
+  final h = host.toLowerCase();
+  // Reject IP literals (loopback/LAN addresses have no business in a
+  // manifest allowlist; approval UI shows them verbatim, misleadingly).
+  if (RegExp(r'^[\d.]+$').hasMatch(h)) return false;
+  return RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
+      .hasMatch(h);
+}
 final _firstWord = RegExp(r'^\s*([A-Za-z]+)');
+
+/// After stripping quoted spans, finds the keyword following the CTE
+/// definitions in `WITH name AS (...) [, ...] <stmt>` by paren depth.
+/// Returns true only when that keyword is SELECT.
+bool _withTargetsSelect(String stripped) {
+  var depth = 0;
+  var seenParen = false;
+  for (var i = 0; i < stripped.length; i++) {
+    final c = stripped[i];
+    if (c == '(') {
+      depth++;
+      seenParen = true;
+    } else if (c == ')') {
+      depth--;
+      if (seenParen && depth == 0) {
+        final rest = stripped.substring(i + 1).trimLeft();
+        // Column-name list `WITH c(x, y) AS (...)`: keep scanning.
+        if (RegExp(r'^AS\b', caseSensitive: false).hasMatch(rest)) continue;
+        // Multiple CTEs: another name/AS follows a comma at depth 0.
+        if (rest.startsWith(',')) {
+          // Skip to the end of the next CTE's parenthesized body by
+          // resuming the scan after the comma.
+          var j = i + 1;
+          var d2 = 0;
+          var seen2 = false;
+          for (; j < stripped.length; j++) {
+            if (stripped[j] == '(') {
+              d2++;
+              seen2 = true;
+            } else if (stripped[j] == ')') {
+              d2--;
+              if (seen2 && d2 == 0) break;
+            }
+          }
+          if (j >= stripped.length) return false;
+          final rest2 = stripped.substring(j + 1).trimLeft();
+          if (rest2.startsWith(',')) continue;
+          return RegExp(r'^SELECT\b', caseSensitive: false).hasMatch(rest2);
+        }
+        return RegExp(r'^SELECT\b', caseSensitive: false).hasMatch(rest);
+      }
+    }
+  }
+  return false;
+}
 
 /// Bridge statement allowlist (D54): single statement, first keyword in
 /// SELECT/INSERT/UPDATE/DELETE/WITH, no DDL/ATTACH/PRAGMA/VACUUM tokens.
@@ -249,18 +327,15 @@ bool statementAllowed(String sql) {
   if (m == null) return false;
   final kw = m.group(1)!.toUpperCase();
   if (kw == 'WITH') {
-    // WITH ... SELECT only; WITH-prefixed writes are denied (F4).
-    if (!RegExp(r'\bSELECT\b', caseSensitive: false).hasMatch(stripped)) {
-      return false;
-    }
-    if (RegExp(r'\b(INSERT|UPDATE|DELETE)\s+(INTO|FROM)\b',
-        caseSensitive: false).hasMatch(stripped)) {
-      return false;
-    }
+    // WITH ... SELECT only: the keyword after the CTE definitions
+    // (balanced-paren scan) must be SELECT; any write there is denied.
+    if (!_withTargetsSelect(stripped)) return false;
   } else if (!{'SELECT', 'INSERT', 'UPDATE', 'DELETE'}.contains(kw)) {
     return false;
   }
-  if (_deniedSqlWords.hasMatch(stripped)) return false;
+  // Denied-word scan sees quoted function identifiers too (S-02), but
+  // not double-quoted string literals (see _denyScanText).
+  if (_deniedSqlWords.hasMatch(_denyScanText(s))) return false;
   return true;
 }
 

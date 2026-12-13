@@ -113,12 +113,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Bounded intake (F3/R-03): stream with a hard byte budget counted
+    // DURING the read, aborting (and discarding) past MAX_INTAKE_BYTES
+    // instead of materializing the whole payload first.
+    private fun java.io.InputStream.readBounded(max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = read(buf)
+            if (n == -1) break
+            total += n
+            if (total > max) throw IllegalArgumentException("intake too large")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private fun readUri(uri: Uri, source: String) {
         val scheme = uri.scheme
         val text: String? = when (scheme) {
             "content" -> contentResolver.openInputStream(uri)?.use { input ->
-                // Bounded intake (F3): never read unbounded payloads.
-                input.readBytes().take(MAX_INTAKE_BYTES).toByteArray().toString(Charsets.UTF_8)
+                input.readBounded(MAX_INTAKE_BYTES).toString(Charsets.UTF_8)
             }
             else -> null
         }
@@ -131,10 +147,12 @@ class MainActivity : FlutterActivity() {
         try {
             val tmp = File(cacheDir, "intake-${System.currentTimeMillis()}.txt")
             contentResolver.openInputStream(uri)?.use { input ->
-                tmp.outputStream().use { out -> input.copyTo(out) }
+                tmp.outputStream().use { out -> out.write(input.readBounded(MAX_INTAKE_BYTES)) }
             }
             if (tmp.exists()) {
-                pendingText = tmp.readBytes().take(MAX_INTAKE_BYTES).toByteArray().toString(Charsets.UTF_8)
+                pendingText = tmp.inputStream().use {
+                    it.readBounded(MAX_INTAKE_BYTES)
+                }.toString(Charsets.UTF_8)
                 pendingSource = source
                 tmp.delete() // no leftover staging copies (F3)
             }

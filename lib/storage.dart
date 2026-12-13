@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -52,7 +53,24 @@ class MonofileStore {
     }
   }
 
-  Future<void> save() async {
+  Future<void> _saveLock = Future.value();
+
+  /// Serialized save (R-16): concurrent callers queue instead of racing
+  /// on the shared temp file.
+  Future<void> save() {
+    final completer = Completer<void>();
+    _saveLock = _saveLock.then((_) async {
+      try {
+        await _saveLocked();
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> _saveLocked() async {
     // Atomic replace via temp file + rename; keep last good as .bak (F7).
     final tmp = File('${_libraryFile.path}.tmp');
     await tmp.writeAsString(jsonEncode(apps.map((a) => a.toJson()).toList()));
@@ -96,6 +114,9 @@ class MonofileStore {
             'Migration to version ${m.to} uses a denied SQL operation');
       }
     }
+    // FK enforcement must be set BEFORE the transaction (the pragma is
+    // a no-op inside one), matching dryRun's connection setup (R-17).
+    await db.execute('PRAGMA foreign_keys = ON');
     await db.transaction((txn) async {
       for (final m in migrations) {
         await txn.execute(m.sql);
@@ -130,9 +151,20 @@ class MonofileStore {
     var copied = false;
     final db = await openDatabase(source.path);
     try {
-      final esc = dest.path.replaceAll("'", "''");
-      await db.execute("VACUUM INTO '$esc'");
-      copied = await dest.exists();
+      // VACUUM INTO only when SQLite >= 3.27 (spec §2 feature-detect);
+      // older builds fall through to checkpoint+copy below.
+      final vraw = await db.rawQuery('SELECT sqlite_version() AS v');
+      final parts = (vraw.first['v']?.toString() ?? '0')
+          .split('.')
+          .map((p) => int.tryParse(p) ?? 0)
+          .toList();
+      final canVacuum = parts.length >= 2 &&
+          (parts[0] > 3 || (parts[0] == 3 && parts[1] >= 27));
+      if (canVacuum) {
+        final esc = dest.path.replaceAll("'", "''");
+        await db.execute("VACUUM INTO '$esc'");
+        copied = await dest.exists();
+      }
     } catch (_) {
       copied = false;
     }
@@ -178,12 +210,38 @@ class MonofileStore {
     await dir.create(recursive: true);
     final ts = DateTime.now().millisecondsSinceEpoch;
     final dest = File('${dir.path}/$label-$ts-v${a.schemaVersion}.db');
+    final sw = Stopwatch()..start();
     await snapshotDb(dbFile(a), dest);
+    // PT-5 metering receipt (visible in logcat during device runs).
+    debugPrint(
+        'monofile snapshot label=$label ms=${sw.elapsedMilliseconds} bytes=${await dest.length()}');
     try {
       await codeFile(a).copy('${dir.path}/$label-$ts-v${a.schemaVersion}.html');
-    } catch (_) {}
+    } catch (e) {
+      // A snapshot without its code companion cannot support rollback;
+      // fail the snapshot instead of silently keeping a db-only pair.
+      try {
+        if (await dest.exists()) await dest.delete();
+      } catch (_) {}
+      rethrow;
+    }
     await pruneSnapshots(a);
     return dest;
+  }
+
+  /// Atomically replace an app DB with [snapshot]: copy to a temp file,
+  /// remove stale WAL sidecars, then rename over the target (R-18), so a
+  /// crash mid-copy cannot corrupt the live database in place.
+  Future<void> replaceDbFile(File snapshot, AppMeta a) async {
+    final target = dbFile(a);
+    final tmp = File('${target.path}.replace-tmp');
+    if (await tmp.exists()) await tmp.delete();
+    await snapshot.copy(tmp.path);
+    for (final suffix in ['-wal', '-shm']) {
+      final sidecar = File('${target.path}$suffix');
+      if (await sidecar.exists()) await sidecar.delete();
+    }
+    await tmp.rename(target.path);
   }
 
   String snapshotPrefix(File f) =>

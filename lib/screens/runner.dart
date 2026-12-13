@@ -42,6 +42,20 @@ class _RunnerScreenState extends State<RunnerScreen>
   final List<String> _console = [];
   int _unreadErrors = 0;
   bool _consoleOpen = false;
+  // Bumped on every log line so an open console sheet rebuilds live
+  // (UX-01: the sheet route does not share the runner's setState).
+  final ValueNotifier<int> _consoleRev = ValueNotifier<int>(0);
+  int _loadProgress = 0;
+
+  static bool _isErrorLine(String line) {
+    final l = line.toLowerCase();
+    return l.contains('error') ||
+        l.contains('uncaught') ||
+        l.contains('rejected') ||
+        l.contains('failed') ||
+        l.contains('blocked') ||
+        l.contains('exception');
+  }
   final ScrollController _consoleScroll = ScrollController();
   DateTime _lastPing = DateTime.now();
   bool _loaded = false;
@@ -117,12 +131,15 @@ class _RunnerScreenState extends State<RunnerScreen>
   // CSP for the host-generated Python page (trusted code, worker + wasm).
   String _pyCsp() {
     final hosts = app.approvedHosts.where(isValidHost).toList();
-    final extra = hosts.isEmpty
+    final connectExtra = hosts.isEmpty
+        ? ''
+        : ' ${hosts.map((h) => 'https://$h wss://$h').join(' ')}';
+    final imgExtra = hosts.isEmpty
         ? ''
         : ' ${hosts.map((h) => 'https://$h').join(' ')}';
     return "default-src 'none'; script-src 'self' monofile: 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
-        "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net$extra; "
-        "img-src data: blob:$extra; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+        "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net$connectExtra; "
+        "img-src data: blob:$imgExtra; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
   }
 
   Map<String, String>? _pySums;
@@ -138,7 +155,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     _pySums ??= parseSha256Sums(
         await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'));
     final expected = _pySums![name];
-    if (expected != null && sha256.convert(bytes).toString() != expected) {
+    if (expected == null || sha256.convert(bytes).toString() != expected) {
       _log('py asset integrity FAILED: $name (refusing to serve)');
       // Fail closed: an empty body makes the worker load fail visibly in
       // the console instead of executing unverified runtime code.
@@ -206,9 +223,13 @@ class _RunnerScreenState extends State<RunnerScreen>
           if (missingHosts.isNotEmpty)
             'Network hosts: ${missingHosts.join(', ')}',
           '',
+          'Approving reloads the app so the new access takes effect.',
           'You can change this anytime from the ⋮ menu beside the app in your library. Denying is safe: the app still runs offline.',
         ].join('\n')),
         actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ask later')),
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Deny')),
@@ -230,7 +251,13 @@ class _RunnerScreenState extends State<RunnerScreen>
       // reload: the running page still carries the pre-approval CSP
       // (approved image hosts stay blocked until a reload).
       final code = await widget.store.codeFile(app).readAsString();
-      _servedHtml = _buildServed(stripExportBlock(code));
+      // Mirror _prepare's cleaning so rebuilds cannot resurrect
+      // preamble/trailing prose (R-20).
+      final clean =
+          (app.format == 'html' || app.format == 'hybrid')
+              ? sanitizeHtmlDocument(stripExportBlock(code))
+              : stripExportBlock(code);
+      _servedHtml = _buildServed(clean);
       if (mounted) setState(() {});
       _controller?.reload();
     } else if (ok == false) {
@@ -251,17 +278,24 @@ class _RunnerScreenState extends State<RunnerScreen>
     final mm = stamp.minute.toString().padLeft(2, '0');
     final ss = stamp.second.toString().padLeft(2, '0');
     if (!mounted) return;
+    final atBottom = !_consoleScroll.hasClients ||
+        _consoleScroll.position.pixels >=
+            _consoleScroll.position.maxScrollExtent - 120;
     setState(() {
-      final l = line.toLowerCase();
-      if (!_consoleOpen &&
-          (l.startsWith('error:') ||
-              l.contains('uncaught') ||
-              l.contains('rejected'))) {
+      if (!_consoleOpen && _isErrorLine(line)) {
         _unreadErrors++;
       }
       _console.add('[$hh:$mm:$ss] $line');
       if (_console.length > 500) _console.removeAt(0);
     });
+    _consoleRev.value++;
+    if (_consoleOpen && atBottom) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_consoleScroll.hasClients) {
+          _consoleScroll.jumpTo(_consoleScroll.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   Future<T> _serialized<T>(Future<T> Function() fn) {
@@ -285,6 +319,11 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (payload['token'] != _token) return {'error': 'invalid bridge token'};
     final method = payload['method']?.toString() ?? '';
     final args = (payload['args'] as Map?)?.cast<String, dynamic>() ?? {};
+    // Python-runtime bridge methods are for Python/hybrid apps only:
+    // plain HTML app JS must not reach net.post/transactions/source.
+    if (method.startsWith('py.') && app.format == 'html') {
+      return {'error': 'python bridge not available in HTML apps'};
+    }
     switch (method) {
       case 'log':
         final level = args['level']?.toString() ?? 'info';
@@ -456,24 +495,36 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   Future<dynamic> _pyBegin() async {
     if (_pyTxnCompleter != null) return {'error': 'transaction already active'};
-    final db = await widget.store.dbFor(app);
-    await widget.store.ensureKvTable(db);
+    // Assign the completer synchronously BEFORE any await, so a second
+    // concurrent begin cannot slip past the check above (R-04).
     final completer = Completer<void>();
     _pyTxnCompleter = completer;
-    _pyTxnFuture = db.transaction((txn) async {
-      _pyTxn = txn;
-      try {
-        await completer.future;
-      } catch (_) {
-        throw StateError('rollback');
+    final started = Completer<void>();
+    try {
+      final db = await widget.store.dbFor(app);
+      await widget.store.ensureKvTable(db);
+      _pyTxnFuture = db.transaction((txn) async {
+        _pyTxn = txn;
+        if (!started.isCompleted) started.complete();
+        try {
+          await completer.future;
+        } catch (_) {
+          throw StateError('rollback');
+        }
+      });
+      // Swallow the transaction future here; commit/rollback await it.
+      _pyTxnFuture = _pyTxnFuture!.then((_) {}, onError: (_) {});
+      await started.future.timeout(const Duration(seconds: 10));
+    } catch (e) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('begin failed'));
       }
-    });
-    // Swallow the transaction future here; commit/rollback await it.
-    _pyTxnFuture = _pyTxnFuture!.then((_) {}, onError: (_) {});
-    for (var i = 0; i < 200 && _pyTxn == null; i++) {
-      await Future.delayed(const Duration(milliseconds: 1));
+      _pyTxn = null;
+      _pyTxnCompleter = null;
+      _pyTxnFuture = null;
+      _log('py db.begin error: $e');
+      return {'error': 'could not begin transaction'};
     }
-    if (_pyTxn == null) return {'error': 'could not begin transaction'};
     _log('py db.begin');
     return {'ok': true};
   }
@@ -504,42 +555,116 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   /// Host-side HTTP for Python (`monofile.net.post`): only hosts the user
   /// approved in the manifest nutrition label may be contacted (D29/D57).
+  /// Hardened (S-01): HTTPS only, redirects are followed manually (max 3)
+  /// with scheme + approved-host + resolved-IP re-validation on every
+  /// hop, and the whole body read runs against one deadline.
+  bool _isPrivateAddress(InternetAddress a) {
+    final b = a.rawAddress;
+    if (b.length == 4) {
+      if (b[0] == 10) return true;
+      if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+      if (b[0] == 192 && b[1] == 168) return true;
+      if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
+    } else if (b.length == 16) {
+      if ((b[0] & 0xfe) == 0xfc) return true; // fc00::/7 unique-local
+    }
+    return false;
+  }
+
+  Future<bool> _hostAllowedForNet(Uri uri) async {
+    if (uri.scheme != 'https') return false;
+    if (!app.approvedHosts.contains(uri.host)) return false;
+    try {
+      final addrs = await InternetAddress.lookup(uri.host);
+      for (final a in addrs) {
+        if (a.isLoopback || a.isLinkLocal || _isPrivateAddress(a)) {
+          return false;
+        }
+      }
+    } catch (_) {
+      return false;
+    }
+    return true;
+  }
+
   Future<dynamic> _netPost(Map<String, dynamic> args) async {
-    final uri = Uri.tryParse((args['url'] ?? '').toString());
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
-      return {'error': 'bad url'};
+    var uri = Uri.tryParse((args['url'] ?? '').toString());
+    if (uri == null || uri.scheme != 'https') {
+      return {'error': 'bad url (https required)'};
     }
     if (!app.approvedHosts.contains(uri.host)) {
       _log('network blocked: ${uri.host}');
       return {'error': 'host not approved: ${uri.host}'};
     }
-    final method = ((args['method'] ?? 'POST') as String).toUpperCase();
+    if (!await _hostAllowedForNet(uri)) {
+      _log('network blocked (unapproved or non-public host): ${uri.host}');
+      return {'error': 'host not approved or not public: ${uri.host}'};
+    }
+    var method = ((args['method'] ?? 'POST') as String).toUpperCase();
     final body = (args['body'] ?? '').toString();
-    final headersIn =
-        (args['headers'] as Map?)?.cast<String, dynamic>() ?? {};
+    final headersIn = <String, dynamic>{
+      ...((args['headers'] as Map?)?.cast<String, dynamic>() ?? {}),
+    };
     final timeoutSecs = ((args['timeout'] as num?)?.toInt() ?? 30).clamp(1, 120);
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 15);
+    var currentUri = uri;
+    final deadline = DateTime.now().add(Duration(seconds: timeoutSecs));
     try {
-      final req = await client.openUrl(method, uri);
-      headersIn.forEach((k, v) => req.headers.set(k, v.toString()));
-      if (body.isNotEmpty) req.write(body);
-      final resp = await req
-          .close()
-          .timeout(Duration(seconds: timeoutSecs));
-      final bytes = <int>[];
-      await for (final chunk in resp) {
-        bytes.addAll(chunk);
-        if (bytes.length > 2 * 1024 * 1024) break;
+      for (var hop = 0; hop <= 3; hop++) {
+        final req = await client.openUrl(method, currentUri);
+        req.followRedirects = false;
+        headersIn.forEach((k, v) => req.headers.set(k, v.toString()));
+        if (body.isNotEmpty && (method == 'POST' || method == 'PUT')) {
+          req.write(body);
+        }
+        final resp = await req.close().timeout(
+            Duration(milliseconds: deadline.difference(DateTime.now()).inMilliseconds.clamp(1, 120000)));
+        if (resp.statusCode >= 300 && resp.statusCode < 400) {
+          final loc = resp.headers.value('location');
+          await resp.drain<void>().catchError((_) {});
+          if (loc == null || hop == 3) {
+            return {'error': 'redirect rejected (max hops or no location)'};
+          }
+          final next = currentUri.resolve(loc);
+          if (!await _hostAllowedForNet(next)) {
+            _log('network blocked redirect: ${next.host}');
+            return {'error': 'redirect to unapproved host: ${next.host}'};
+          }
+          // Never forward credentials across hosts on redirect.
+          if (next.host != currentUri.host) {
+            headersIn.removeWhere((k, _) => k.toLowerCase() == 'authorization');
+          }
+          currentUri = next;
+          if (resp.statusCode != 307 && resp.statusCode != 308) {
+            method = 'GET';
+          }
+          continue;
+        }
+        final bytes = <int>[];
+        var truncated = false;
+        await for (final chunk in resp) {
+          if (DateTime.now().isAfter(deadline)) {
+            return {'error': 'response timeout'};
+          }
+          bytes.addAll(chunk);
+          if (bytes.length > 2 * 1024 * 1024) {
+            truncated = true;
+            break;
+          }
+        }
+        final headers = <String, String>{};
+        resp.headers.forEach(
+            (k, vs) => headers[k.toLowerCase()] = vs.join(','));
+        _log('net $method ${currentUri.host} -> ${resp.statusCode}');
+        return {
+          'status': resp.statusCode,
+          'headers': headers,
+          'text': utf8.decode(bytes, allowMalformed: true),
+          if (truncated) 'truncated': true,
+        };
       }
-      final headers = <String, String>{};
-      resp.headers.forEach((k, vs) => headers[k.toLowerCase()] = vs.join(','));
-      _log('net $method ${uri.host} -> ${resp.statusCode}');
-      return {
-        'status': resp.statusCode,
-        'headers': headers,
-        'text': utf8.decode(bytes, allowMalformed: true),
-      };
+      return {'error': 'redirect rejected (max hops)'};
     } catch (e) {
       _log('net error: $e');
       return {'error': e.toString()};
@@ -579,6 +704,10 @@ class _RunnerScreenState extends State<RunnerScreen>
     final files = await FilePicker.pickFiles(type: FileType.any);
     final f = files.isEmpty ? null : files.single;
     if (f == null) return null;
+    // Cap BEFORE reading bytes into memory (R-03). This file_picker
+    // version has no PlatformFile.size: use path length / known bytes.
+    final knownSize = f.path != null ? await File(f.path!).length() : 0;
+    if (knownSize > 10 * 1024 * 1024) return {'error': 'file too large (10 MB cap)'};
     final Uint8List bytes = await f.readAsBytes();
     if (bytes.length > 10 * 1024 * 1024) return {'error': 'file too large (10 MB cap)'};
     return {'name': f.name, 'bytesB64': base64Encode(bytes)};
@@ -650,7 +779,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
   }
 
-  Future<void> _copyForAi({required bool full, BuildContext? dialogContext}) async {
+  Future<void> _copyForAi(
+      {required bool full, BuildContext? dialogContext, String? logOverride}) async {
     _log('copy-for-AI tapped full=$full');
     // Optional user message collected first, so every copied prompt ends
     // with the user's own description slot filled in (standard format).
@@ -660,7 +790,9 @@ class _RunnerScreenState extends State<RunnerScreen>
       builder: (ctx) => AlertDialog(
         title: Text(full ? 'Copy: file + prompt + log' : 'Copy: prompt + log'),
         content: SizedBox(
-          width: 460,
+          width: MediaQuery.of(ctx).size.width > 492
+              ? 460
+              : MediaQuery.of(ctx).size.width - 48,
           height: 170,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -694,7 +826,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     );
     _log('copy-for-AI dialog result: ${userMessage == null ? 'cancelled' : 'message=${userMessage.length} chars'}');
     if (userMessage == null || !mounted) return;
-    final log = _console.join('\n');
+    final log = logOverride ?? _console.join('\n');
     final String text;
     if (full) {
       final code = await widget.store.codeFile(app).readAsString();
@@ -721,11 +853,13 @@ class _RunnerScreenState extends State<RunnerScreen>
                     .toList(),
               },
             });
+      final schemaText = await widget.store.sampleSchemaAndRows(app);
       text = buildConsolePromptFull(
         improvePrompt: buildImprovePrompt(
           code: code,
           manifestJson: manifestJson,
           schemaVersion: app.schemaVersion,
+          schemaText: schemaText,
         ),
         consoleLog: log,
         userMessage: userMessage,
@@ -865,7 +999,13 @@ class _RunnerScreenState extends State<RunnerScreen>
                         Navigator.of(ctx).pop();
                         await Future<void>.delayed(
                             const Duration(milliseconds: 300));
-                        if (mounted) _copyForAi(full: true);
+                        if (mounted) {
+                          _copyForAi(
+                              full: true,
+                              logOverride: errorsOnly
+                                  ? _console.where(_isErrorLine).join('\n')
+                                  : null);
+                        }
                       },
                     ),
                   ),
@@ -878,7 +1018,13 @@ class _RunnerScreenState extends State<RunnerScreen>
                         Navigator.of(ctx).pop();
                         await Future<void>.delayed(
                             const Duration(milliseconds: 300));
-                        if (mounted) _copyForAi(full: false);
+                        if (mounted) {
+                          _copyForAi(
+                              full: false,
+                              logOverride: errorsOnly
+                                  ? _console.where(_isErrorLine).join('\n')
+                                  : null);
+                        }
                       },
                     ),
                   ),
@@ -886,11 +1032,11 @@ class _RunnerScreenState extends State<RunnerScreen>
               ),
             ),
             Expanded(
-              child: Builder(builder: (_) {
+              child: ValueListenableBuilder<int>(
+                valueListenable: _consoleRev,
+                builder: (context, value, child) {
                 final lines = errorsOnly
-                    ? _console
-                        .where((l) => l.toLowerCase().contains('error'))
-                        .toList()
+                    ? _console.where(_isErrorLine).toList()
                     : _console;
                 if (lines.isEmpty) {
                   return Center(
@@ -923,6 +1069,9 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   // Per-app unique origin: host IS the app uuid, not a shared constant (F8).
   String get _origin => 'monofile://${app.uuid}';
+
+  bool _isOwnOrigin(Uri uri) =>
+      uri.scheme == 'monofile' && uri.host == app.uuid;
 
   String get _shim => '''
 window.monofile = (() => {
@@ -965,6 +1114,7 @@ window.monofile = (() => {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     _watchdog?.cancel();
+    _consoleRev.dispose();
     _consoleScroll.dispose();
     if (_pyTxnCompleter != null && !_pyTxnCompleter!.isCompleted) {
       _pyTxnCompleter!.completeError(StateError('rollback on close'));
@@ -1010,6 +1160,12 @@ window.monofile = (() => {
             },
           ),
         ],
+        bottom: (_loadProgress > 0 && _loadProgress < 100)
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(3),
+                child: LinearProgressIndicator(value: _loadProgress / 100),
+              )
+            : null,
       ),
       body: !_prepared
           ? const Center(child: CircularProgressIndicator())
@@ -1049,12 +1205,24 @@ window.monofile = (() => {
                   },
                 );
               },
+              onProgressChanged: (_, progress) {
+                if (mounted) setState(() => _loadProgress = progress);
+              },
+              onReceivedError: (_, request, error) {
+                _log('load error: ${error.description} (${request.url})');
+              },
+              onReceivedHttpError: (_, request, response) {
+                _log(
+                    'http error ${response.statusCode}: ${request.url}');
+              },
               onLoadStart: (_, _) {
                 _loaded = false;
                 _lastPing = DateTime.now();
+                if (mounted) setState(() => _loadProgress = 0);
               },
               onLoadStop: (_, _) async {
                 _loaded = true;
+                if (mounted) setState(() => _loadProgress = 100);
                 _lastPing = DateTime.now();
                 _startWatchdog();
                 // First-run thumbnail capture for the library tile.
@@ -1077,14 +1245,22 @@ window.monofile = (() => {
               onRenderProcessGone: (_, _) {
                 _log('renderer process died; app data is intact');
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text(
-                          'The app view crashed. Your saved data is intact. Reopen the app to continue.')));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: const Text(
+                          'The app view crashed. Your saved data is intact.'),
+                      action: SnackBarAction(
+                        label: 'Reload',
+                        onPressed: () {
+                          _lastPing = DateTime.now();
+                          _controller?.reload();
+                        },
+                      )));
                 }
               },
               shouldOverrideUrlLoading: (controller, action) async {
                 final url = action.request.url.toString();
-                if (url.startsWith(_origin)) {
+                final parsed = Uri.tryParse(url);
+                if (parsed != null && _isOwnOrigin(parsed)) {
                   return NavigationActionPolicy.ALLOW;
                 }
                 _log('navigation blocked: $url');
@@ -1146,7 +1322,7 @@ window.monofile = (() => {
                     data: Uint8List.fromList(utf8.encode(pyWorkerSource)),
                   );
                 }
-                if (url.startsWith(_origin)) {
+                if (_isOwnOrigin(uri)) {
                   if (uri.pathSegments.isNotEmpty &&
                       uri.pathSegments.last == 'index.html') {
                     return WebResourceResponse(
@@ -1173,7 +1349,10 @@ window.monofile = (() => {
                 }
                 if (uri.scheme == 'data' || uri.scheme == 'blob') return null;
                 final host = uri.host;
-                if (app.approvedHosts.contains(host)) return null;
+                if (app.approvedHosts.contains(host) &&
+                    (uri.scheme == 'https' || uri.scheme == 'wss')) {
+                  return null;
+                }
                 _log('network blocked: $host');
                 return WebResourceResponse(
                     contentType: 'text/plain',
@@ -1202,6 +1381,11 @@ window.monofile = (() => {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _floatBtn(Icons.terminal, 'Console', _showConsole),
+                        const SizedBox(width: 8),
+                        _floatBtn(Icons.refresh, 'Reload', () {
+                          _lastPing = DateTime.now();
+                          _controller?.reload();
+                        }),
                         const SizedBox(width: 8),
                         _floatBtn(Icons.fullscreen_exit, 'Exit full screen',
                             () => _setFullscreen(false)),

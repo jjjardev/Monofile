@@ -58,6 +58,14 @@ void main() {
       const clean = '#!/usr/bin/env python3\nprint(1)';
       expect(sanitizePythonDocument(clean), clean);
     });
+    test('python preamble strip keeps assignment-first code + header comments (R-05)', () {
+      const assignFirst = 'x = 1\ndef f():\n    return x\n';
+      expect(sanitizePythonDocument(assignFirst), assignFirst);
+      const headed = '#!/usr/bin/env python3\n# Monofile-Builder: 1\nimport sys\nprint(1)';
+      expect(sanitizePythonDocument(headed), headed);
+      const prose = 'Here is your code:\nimport sys\nprint(2)';
+      expect(sanitizePythonDocument(prose).startsWith('import sys'), isTrue);
+    });
     test('extractPythonBlocks strips script blocks (hybrid)', () {
       const html =
           '<html><head></head><body><script type="text/python">def f():\n    return 1</script><p>x</p></body></html>';
@@ -102,6 +110,34 @@ void main() {
       expect(isValidHost('api.example.com'), isTrue);
       expect(isValidHost('bad"host'), isFalse);
       expect(isValidHost('-evil.com'), isFalse);
+    });
+    test('denies quoted-identifier filesystem functions + WITH writes (S-02)', () {
+      expect(statementAllowed('SELECT "readfile"(\'/etc/hostname\')'), isFalse);
+      expect(statementAllowed("SELECT `readfile`('/etc/hostname')"), isFalse);
+      expect(statementAllowed("SELECT [readfile]('/etc/hostname/')"), isFalse);
+      expect(statementAllowed("SELECT \"writefile\"('/x','y')"), isFalse);
+      expect(migrationSqlAllowed('SELECT "readfile"(\'x\')'), isFalse);
+      expect(
+          statementAllowed(
+              "WITH c AS (SELECT 1) UPDATE t SET msg='x' WHERE id=1"),
+          isFalse);
+      expect(
+          statementAllowed(
+              "WITH c AS (SELECT 1) DELETE FROM t WHERE id=1"),
+          isFalse);
+      expect(statementAllowed('WITH c AS (SELECT 1) SELECT * FROM c'), isTrue);
+      expect(
+          statementAllowed(
+              'WITH c(x) AS (SELECT 1), d AS (SELECT 2) SELECT * FROM c'),
+          isTrue);
+      expect(migrationSqlAllowed("CREATE TABLE t (id INTEGER)"), isTrue);
+    });
+    test('isValidHost rejects IP literals, accepts names', () {
+      expect(isValidHost('127.0.0.1'), isFalse);
+      expect(isValidHost('192.168.1.1'), isFalse);
+      expect(isValidHost('169.254.169.254'), isFalse);
+      expect(isValidHost('999.999.999.999'), isFalse);
+      expect(isValidHost('API.Example.COM'), isTrue);
     });
     test('denies DDL and control', () {
       expect(statementAllowed('DROP TABLE t'), isFalse);
@@ -163,6 +199,14 @@ void main() {
       expect(wordCount(variantNewPython()), lessThanOrEqualTo(1650));
       expect(wordCount(variantHybrid()), lessThanOrEqualTo(1650));
     });
+    test('python tail carries a complete worked example + host limits (F-03/F-15)', () {
+      final py = variantNewPython();
+      expect(py, contains('Complete mini example'));
+      expect(py, contains('com.yourname.counter'));
+      expect(py, contains('10 seconds'));
+      expect(py, contains('256 MB'));
+      expect(variantHybrid(), contains('no pip imports'));
+    });
     test('no TAM jargon in user-facing prompts', () {
       for (final p in [
         variantNewHtml(),
@@ -180,6 +224,15 @@ void main() {
           code: 'CODE', manifestJson: '{}', schemaVersion: 2);
       expect(noRows, contains('CURRENT FILE:'));
       expect(noRows, contains('SAMPLE ROWS: not included'));
+      // Schema shape is emitted even when sample rows are off (F-01).
+      final withSchema = buildImprovePrompt(
+          code: 'CODE',
+          manifestJson: '{}',
+          schemaVersion: 2,
+          schemaText: 'TABLE t (id INTEGER PRIMARY KEY, title TEXT)');
+      expect(withSchema, contains('CURRENT SCHEMA:'));
+      expect(withSchema, contains('TABLE t (id INTEGER PRIMARY KEY, title TEXT)'));
+      expect(noRows, contains('derive it from the manifest migrations'));
       final withRows = buildImprovePrompt(
           code: 'CODE',
           manifestJson: '{}',
