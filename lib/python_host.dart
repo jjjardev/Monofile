@@ -287,8 +287,10 @@ self.onmessage = async function (e) {
       }
       py.FS.chdir("/scratch");
     } catch (e) {}
-    py.setStdout({ batched: function (s) { self.postMessage({ t: "out", s: s }); } });
-    py.setStderr({ batched: function (s) { self.postMessage({ t: "err", s: s }); } });
+    // Strip ANSI colour sequences so CLI output renders cleanly (D73).
+    const stripAnsi = function (s) { return s.replace(/\x1b\[[0-9;]*m/g, ""); };
+    py.setStdout({ batched: function (s) { self.postMessage({ t: "out", s: stripAnsi(s) }); } });
+    py.setStderr({ batched: function (s) { self.postMessage({ t: "err", s: stripAnsi(s) }); } });
     const bytes = new TextEncoder().encode(d.stdin || "");
     let pos = 0;
     py.setStdin({
@@ -464,7 +466,11 @@ button:disabled{opacity:.5}
    if(worker) return;
    worker=new Worker('py-worker.mjs',{type:'module'});
    worker.onmessage=function(e){
-     var d=e.data; armWatchdog();
+     var d=e.data;
+      // Progress = ready/loading/bridge activity only. A tool printing
+      // in a runaway loop emits out/err forever and must still trip
+      // the 10s no-progress watchdog (R-15).
+      if(d.t==='ready'||d.t==='loading'||d.t==='bridge.req') armWatchdog();
      if(d.t==='ready'){ log('info','python runtime ready in '+d.ms+' ms'); }
      else if(d.t==='loading'){ status.textContent='Loading Python runtime...'; }
      else if(d.t==='out'||d.t==='err'){

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -24,7 +25,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: SizedBox(
-          width: 560,
+          width: MediaQuery.of(ctx).size.width > 592
+              ? 560
+              : MediaQuery.of(ctx).size.width - 48,
           child: SingleChildScrollView(
             child: SelectableText(text,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
@@ -32,12 +35,18 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ),
         actions: [
           TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+          TextButton(
             onPressed: () => SharePlus.instance.share(ShareParams(text: text, subject: title)),
             child: const Text('Share'),
           ),
           FilledButton(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: text));
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Prompt copied.')));
@@ -60,25 +69,47 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('Improve which app?'),
-        children: widget.store.apps
-            .map((a) => SimpleDialogOption(
-                  onPressed: () => Navigator.pop(ctx, a),
-                  child: Text('${a.name} (schema ${a.schemaVersion})'),
-                ))
-            .toList(),
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: widget.store.apps
+                    .map((a) => SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, a),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(a.name),
+                              Text(
+                                '${a.format} · v${a.version} · schema ${a.schemaVersion}',
+                                style: Theme.of(ctx).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ))
+                    .toList(),
+              ),
+            ),
+          ),
+        ],
       ),
     );
     if (app == null || !mounted) return;
     // Ask what should change BEFORE generating, so the prompt ends with
     // the user's own description (standard format for every prompt).
     final changeController = TextEditingController();
+    final includeRowsNotifier = ValueNotifier<bool>(_includeRows);
     final changeRequest = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Improve ${app.name}'),
         content: SizedBox(
-          width: 460,
-          height: 180,
+          width: MediaQuery.of(ctx).size.width > 492
+              ? 460
+              : MediaQuery.of(ctx).size.width - 48,
+          height: 300,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -96,6 +127,38 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       border: OutlineInputBorder()),
                 ),
               ),
+              ValueListenableBuilder<bool>(
+                valueListenable: includeRowsNotifier,
+                builder: (context, includeRowsLocal, child) => SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Include sample rows'),
+                subtitle: const Text(
+                    'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt. The database schema (table shapes only) is always included.'),
+                value: includeRowsLocal,
+                onChanged: (v) async {
+                  if (v) {
+                    final ok = await showDialog<bool>(
+                      context: ctx,
+                      builder: (dctx) => AlertDialog(
+                        title: const Text('Include sample rows?'),
+                        content: const Text(
+                            'Rows from this app will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.'),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(dctx, false),
+                              child: const Text('Keep off')),
+                          FilledButton(
+                              onPressed: () => Navigator.pop(dctx, true),
+                              child: const Text('Include rows')),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                  }
+                  includeRowsNotifier.value = v;
+                },
+              ),
+              ),
             ],
           ),
         ),
@@ -103,16 +166,26 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, changeController.text),
-              child: const Text('Create prompt')),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: changeController,
+            builder: (context, val, child) => FilledButton(
+              onPressed: val.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, changeController.text),
+              child: const Text('Create prompt'),
+            ),
+          ),
         ],
       ),
     );
     if (changeRequest == null || !mounted) return;
+    _includeRows = includeRowsNotifier.value;
     final code = await widget.store.codeFile(app).readAsString();
-    final schemaText = await widget.store
-        .sampleSchemaAndRows(app, includeRows: _includeRows);
+    // Schema shape always; sample rows only when opted in (F-01).
+    final schemaText = await widget.store.sampleSchemaAndRows(app);
+    final rowsText = _includeRows
+        ? await widget.store.sampleSchemaAndRows(app, includeRows: true)
+        : '';
     final manifestJson = jsonEncode({
       'name': app.name,
       'version': app.version,
@@ -124,7 +197,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       manifestJson: manifestJson,
       schemaVersion: app.schemaVersion,
       includeSampleRows: _includeRows,
-      sampleRowsText: schemaText,
+      sampleRowsText: rowsText,
+      schemaText: schemaText,
       changeRequest: changeRequest,
     );
     if (!mounted) return;
@@ -140,14 +214,47 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Convert a file to Monofile'),
         content: SizedBox(
-          width: 520,
+          width: MediaQuery.of(ctx).size.width > 552
+              ? 520
+              : MediaQuery.of(ctx).size.width - 48,
           height: MediaQuery.of(context).size.height * 0.65,
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                    'Paste the complete existing .html, .py or hybrid file. It goes into the prompt for the AI, which rewrites it in Monofile format.'),
+                    'Paste the complete existing .html, .py or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format.'),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_open),
+                      label: const Text('Choose file'),
+                      onPressed: () async {
+                        final picked = await FilePicker.pickFiles(
+                          type: FileType.custom,
+                          allowedExtensions: ['html', 'htm', 'py', 'txt'],
+                        );
+                        if (picked.isEmpty) return;
+                        final bytes = await picked.single.readAsBytes();
+                        sourceController.text =
+                            utf8.decode(bytes, allowMalformed: true);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.paste),
+                      label: const Text('Paste'),
+                      onPressed: () async {
+                        final data =
+                            await Clipboard.getData('text/plain');
+                        if (data?.text != null && data!.text!.isNotEmpty) {
+                          sourceController.text = data.text!;
+                        }
+                      },
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 12),
                 SizedBox(
                   height: 190,
@@ -159,6 +266,16 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     decoration: const InputDecoration(
                         hintText: 'Paste the existing file here...',
                         border: OutlineInputBorder()),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: sourceController,
+                  builder: (context, v, child) => Text(
+                    v.text.trim().isEmpty
+                        ? 'No source file yet'
+                        : '${v.text.length} characters',
+                    style: Theme.of(ctx).textTheme.bodySmall,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -179,9 +296,14 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Create prompt')),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: sourceController,
+            builder: (context, v, child) => FilledButton(
+              onPressed:
+                  v.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Create prompt'),
+            ),
+          ),
         ],
       ),
     );
@@ -218,41 +340,12 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant)),
           const SizedBox(height: 16),
-          Card(
-            child: SwitchListTile(
-              title: const Text('Include sample rows in Improve prompt'),
-              subtitle: const Text(
-                  'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt.'),
-              value: _includeRows,
-              onChanged: (v) async {
-                if (!v) {
-                  setState(() => _includeRows = false);
-                  return;
-                }
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('Include sample rows?'),
-                    content: const Text(
-                        'Rows from the app you pick will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.'),
-                    actions: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(ctx, false),
-                          child: const Text('Keep off')),
-                      FilledButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          child: const Text('Include rows')),
-                    ],
-                  ),
-                );
-                if (ok == true && mounted) setState(() => _includeRows = true);
-              },
-            ),
-          ),
+          // Sample-rows opt-in lives inside the Improve dialog now
+          // (scoped to that prompt, with its privacy warning). UX-30.
           _tile(
             icon: Icons.upgrade,
             title: 'Improve this app',
-            subtitle: 'Fix, extend or redesign an installed app. Sends its real code and database schema, with your requested change at the end. Sample rows are included only if you opted in above.',
+            subtitle: 'Fix, extend or redesign an installed app. Sends its real code and database schema, with your requested change at the end. Sample rows only if you opt in during setup.',
             onTap: _improve,
           ),
           _tile(

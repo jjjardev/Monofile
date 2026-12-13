@@ -22,6 +22,7 @@ Intent: <one line: what this app does, who it is for>
 App-Id: <reverse-domain id, e.g. com.yourname.todo>
 App-Version: <semver; bump on every change>
 Schema-Version: <int; must match the manifest schema.version>
+MinHost: <same value as the manifest minHost, e.g. 1.0>
 Permissions: <notifications | none>
 Network: deny | allowlist: host1, host2
 Changelog: <one line per version, newest last>
@@ -57,7 +58,9 @@ permission label and migrations; keep it truthful):
 - monofile.kv.get(key) -> value|null; kv.set(key,value); kv.delete(key)
   small per-app settings store.
 - monofile.notify(title, body) only if permissions declares notifications.
-- monofile.pickFile() -> {name, textBase64?} user-chosen input file;
+- monofile.pickFile() -> {name, bytesB64} user-chosen input file
+  (decode the base64 yourself: JS atob -> bytes -> TextDecoder,
+  Python base64.b64decode);
   monofile.exportText(filename, text) hands text to the system exporter.
 - Error pattern everywhere:
   try { const rows = await monofile.db.query(...); render(rows); }
@@ -150,6 +153,27 @@ only via monofile.net.post(url, body, headers, timeout, method), which
 returns {status, headers, text} and works solely to hosts the user
 approved in the manifest allowlist; monofile.net.sleep(seconds) waits
 between calls (slow, respectful polling). Python has no sockets.
+Host limits: a run with no progress for 10 seconds is stopped; the
+worker memory cap is 256 MB. Keep long work chunked and resumable.
+
+Complete mini example (adapt freely):
+# Monofile-Builder: 1
+# Intent: Counter with a saved count
+# App-Id: com.yourname.counter
+# App-Version: 1.0
+# Schema-Version: 1
+# MinHost: 1.0
+# Permissions: none
+# Network: deny
+# Changelog: 1.0 initial
+# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));"}]}}
+import sys
+import monofile
+rows = monofile.db.query("SELECT n FROM counts ORDER BY id DESC LIMIT 1")
+n = (rows[0]["n"] + 1) if rows else 1
+monofile.db.query("INSERT INTO counts(n) VALUES(?)", [n])
+print(f"count={n}")
+raise SystemExit(0)
 ''';
 
 const String hybridTail = r'''
@@ -160,8 +184,12 @@ await monofile.py.call("function_name", argsObject); Python calls JS:
 monofile.js.call("function_name", argsObject). Both sides use the same
 monofile.db / monofile.kv bridge. Python may also fetch via
 monofile.net.post(url, body, headers) to manifest-approved hosts only;
-monofile.net.sleep(seconds) waits between calls. Keep cross-language
-functions small and JSON-only (strings, numbers, booleans, lists, dicts).
+monofile.net.sleep(seconds) waits between calls. Python side: standard
+library only, no pip imports, no subprocess, sockets, or threads.
+Host limits: a Python call with no progress for 10 seconds is stopped
+and the worker memory cap is 256 MB, so keep Python functions chunked
+and resumable. Keep cross-language functions small and JSON-only
+(strings, numbers, booleans, lists, dicts).
 ''';
 
 const String bridgeReminder = r'''
@@ -212,6 +240,7 @@ String buildImprovePrompt({
   required int schemaVersion,
   bool includeSampleRows = false,
   String sampleRowsText = '',
+  String schemaText = '',
   String changeRequest = '',
 }) {
   final buf = StringBuffer()
@@ -219,7 +248,11 @@ String buildImprovePrompt({
     ..writeln(bridgeReminder)
     ..writeln('CURRENT SCHEMA VERSION: $schemaVersion')
     ..writeln('CURRENT MANIFEST:')
-    ..writeln(manifestJson);
+    ..writeln(manifestJson)
+    ..writeln('CURRENT SCHEMA:')
+    ..writeln(schemaText.trim().isEmpty
+        ? '(schema unavailable here; derive it from the manifest migrations in the file below)'
+        : schemaText.trim());
   if (includeSampleRows && sampleRowsText.isNotEmpty) {
     buf
       ..writeln('SAMPLE ROWS (user opted in; treat as private, learn shape only):')
