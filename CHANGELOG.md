@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+- The bundled Isekai Indexer sample is removed from the app (APK
+  shrinks by ~128 KB of sample code) and now lives in the Monofile
+  Apps depository (jjjardev/monofile-apps, apps/isekai-indexer/).
+  The empty-library state points there with a copy-link action and
+  gains an Open a file path (D92, supersedes D83)
+
 ## [1.1.0] - 2026-12-13
 
 ### Changed (data safety + performance, production-polish Stage 1)

@@ -153,6 +153,21 @@ latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
   device receipts this stage (code-reviewed, covered by Stage 7
   passes later)
 
+## Addendum 2026-12-13 (sample transfer to the depository, D92)
+
+- Isekai Indexer transferred byte-identical (SHA-256 app.html
+  `d062828c…`, app.py `7419cbc1…`, verified against the source files)
+  to jjjardev/monofile-apps `apps/isekai-indexer/`, published as
+  monofile-apps v1.1.0 (tag, release zip, catalogue row, paired-file
+  README noting the shared id/schema v12)
+- Monofile side: `assets/samples/` deleted, pubspec asset entry
+  removed, `_installBundledSample` and the empty-state sample card
+  removed (replaced by a depository pointer card with copy-link plus
+  an Open a file button), D83 sample test group removed, README and
+  spec §3.43 updated (rev 13, D92 supersedes D83). Empty-state CTA
+  itself not device-screenshotted this change (phone library is
+  non-empty; receipt deferred to the Stage-2 empty-state pass)
+
 ## Open loops (honest)
 
 - First-run Pyodide load ~9.4s on this device; warm runs 0.2s (PT-2 split, D81)

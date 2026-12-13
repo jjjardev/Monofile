@@ -71,13 +71,12 @@ servers — your files never leave the phone.
 
 A new install opens on an empty library with two paths in:
 
-1. **Try the bundled sample** — Isekai Indexer (`assets/samples/`, also
-   ships as a CLI port): 1000+ isekai anime from the AniList API in a
-   private offline database, with posters, bookmarks and themes. It
-   asks to contact `graphql.anilist.co` (sync) and `s4.anilist.co`
-   (cover posters) on the install sheet; after syncing it runs fully
-   offline. Installation uses the same confirm sheet as any shared
-   file — nothing auto-installs.
+1. **Try an example app** — example apps live in the
+   [Monofile Apps depository](https://github.com/jjjardev/monofile-apps):
+   download a file there (Isekai Indexer, an offline anime catalogue,
+   is there too), then open it here or share it into Monofile.
+   Installation uses the same confirm sheet as any shared file —
+   nothing auto-installs, and Monofile ships no bundled apps.
 2. **Build your own** — copy a Monofile Builder prompt, replace the
    idea slot at its end, paste the AI's file back (or Convert an
    existing file you already have).
@@ -132,8 +131,9 @@ it): `storePassword`, `keyPassword`, `keyAlias`, `storeFile`.
 - `lib/` — Flutter app (library, sandboxed runner, bridge, prompt kit)
 - `assets/pyodide/` — pinned Pyodide 314.0.8 minimal core (MPL-2.0,
   hashes in `SHA256SUMS.txt`)
-- `assets/samples/` — bundled first-use sample apps (Isekai Indexer
-  hybrid UI + CLI port), offered from the empty library
+- Example apps (incl. Isekai Indexer) live in the separate
+  [monofile-apps](https://github.com/jjjardev/monofile-apps)
+  depository; the empty library points there
 - `docs/screenshots/` — README screenshots (real device captures)
 - `examples/anime-organizer.html` — worked example app
 - `VERIFICATION.md` — on-device acceptance record and open loops

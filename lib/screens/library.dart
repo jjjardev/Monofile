@@ -196,14 +196,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  // First-use bundled sample (D83): installs through the standard
-  // confirm-and-run intake, including the network nutrition label.
-  Future<void> _installBundledSample() async {
-    final text =
-        await rootBundle.loadString('assets/samples/isekai_index.html');
-    await _importText(text, 'bundled sample');
-  }
-
   Future<void> _importText(String rawText, String source) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -1288,7 +1280,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             label: const Text('Paste AI output'),
                             onPressed: _importFromPaste,
                           ),
+                          TextButton.icon(
+                            icon: const Icon(Icons.folder_open),
+                            label: const Text('Open a file'),
+                            onPressed: _importFromFile,
+                          ),
                           const SizedBox(height: 16),
+                          // Example apps live in the depository, not in
+                          // the APK (D93): Monofile is offline-first, so
+                          // the card points at where to get a file and
+                          // how to bring it in (share, picker, paste).
                           Card(
                             child: Padding(
                               padding: const EdgeInsets.all(16),
@@ -1299,14 +1300,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 8),
                                   const Text(
-                                      'Isekai Indexer (bundled sample): browse 1000+ isekai anime synced from AniList into a private offline database. It asks to contact AniList (graphql.anilist.co for sync, s4.anilist.co for cover posters); everything else runs offline. It installs empty: the first sync downloads 1000+ records and may take a few minutes (it resumes if you close and reopen the app).',
+                                      'Example apps live in the Monofile Apps depository at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Download a file there, then open it here or share it into Monofile.',
                                       textAlign: TextAlign.center),
                                   const SizedBox(height: 12),
-                                  FilledButton.icon(
-                                    icon: const Icon(Icons.explore),
-                                    label: const Text(
-                                        'Install Isekai Indexer sample'),
-                                    onPressed: _installBundledSample,
+                                  TextButton.icon(
+                                    icon: const Icon(Icons.link),
+                                    label:
+                                        const Text('Copy depository link'),
+                                    onPressed: () async {
+                                      final messenger =
+                                          ScaffoldMessenger.of(context);
+                                      await Clipboard.setData(
+                                          const ClipboardData(
+                                              text:
+                                                  'https://github.com/jjjardev/monofile-apps'));
+                                      if (!mounted) return;
+                                      messenger.showSnackBar(const SnackBar(
+                                          content:
+                                              Text('Depository link copied.')));
+                                    },
                                   ),
                                 ],
                               ),

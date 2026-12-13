@@ -448,25 +448,6 @@ void main() {
       expect(p, contains('first screen IS the app'));
     });
   });
-  group('bundled first-use sample (D83)', () {
-    test('assets/samples/isekai_index.html parses as hybrid v1.1.4', () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final html =
-          await rootBundle.loadString('assets/samples/isekai_index.html');
-      expect(detectFormat(html), AppFormat.hybrid);
-      final m = parseManifest(html)!;
-      expect(m.id, 'com.jjjardev.isekaiindexer');
-      expect(m.version, '1.1.4');
-      expect(m.schemaVersion, 12);
-      expect(m.networkAllowlist, ['graphql.anilist.co', 's4.anilist.co']);
-      expect(m.migrations, hasLength(12));
-      final py = await rootBundle.loadString(
-          'assets/samples/isekai_indexer.py');
-      expect(detectFormat(py), AppFormat.python);
-      expect(parseManifest(py)!.id, 'com.jjjardev.isekaiindexer');
-    });
-  });
-
   group('pyodide integrity (D85)', () {
     test('parseSha256Sums + bundled assets match their hashes', () async {
       TestWidgetsFlutterBinding.ensureInitialized();

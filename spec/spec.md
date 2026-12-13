@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | FROZEN (revision 12) |
-| Decisions | 91 (D1 to D91), 1 OPEN |
+| Status | FROZEN (revision 13) |
+| Decisions | 92 (D1 to D92), 1 OPEN |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -145,7 +145,7 @@ Hybrid detection follows the canonical form: an HTML file embedding a Python scr
 3.40. The runner core MUST be licensed Apache-2.0 with the Pro/Play flavour kept separate from the open core. (D20)
 3.41. The host MUST NOT launch publicly under the name Monofile until trademark and collision clearance completes (see section 10). (D13)
 3.42. The console MUST offer two explicit copy-for-AI actions: full-context (Improve prompt with current file, header, manifest and real schema, plus the full console log) and context-light (short diagnose-and-fix prompt plus the full console log, for an AI that already has the file in context). Both MUST copy only on explicit user tap, MUST NOT include sample row data, and MUST NOT be sent anywhere automatically. (D78) (D79) (D80)
-  3.43. The host MUST ship one bundled first-use sample app in `assets/samples/` and the empty-library state MUST offer installing it; installation MUST go through the standard confirm-and-run intake with the nutrition label shown (explicit user tap plus host approval), never silently auto-installed or auto-approved. (D83)
+  3.43. The host MUST NOT bundle sample apps in the APK. The empty-library state MUST point the user at example apps in the Monofile Apps depository (jjjardev/monofile-apps) with working open/paste paths in-app; example files install only through the standard confirm-and-run intake with the nutrition label shown (explicit user tap plus host approval), never silently auto-installed or auto-approved. (D83, superseded by D92)
   3.44. The prompt kit MUST offer a Convert variant that turns an existing HTML, Python, or hybrid file into Monofile format: it embeds the user-pasted source file, requires header + manifest + migrations, translates localStorage/IndexedDB/file storage to the bridge database, declares exactly the source network hosts (remote scripts/styles inlined), restricts Python to stdlib with the one-shot CLI contract, preserves behaviour, and ends with a user conversion-notes slot. (D84)
 
 ## 4. Error-Handling Matrix
@@ -274,7 +274,8 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 
 - D81 [DECIDED] Python spike outcome recorded: TECNO KL6 / Android 14 / WebView 159; first-load 9.4s (reported separately per PT-2), warm steady-state run 0.2s; AC-14 CLI smoke passes end-to-end including one bridge DB row per run (3 rows verified in app.db). Pyodide 314.0.8 pinned (assets/pyodide/SHA256SUMS.txt) with run_sync relay; hybrid runtime remains phase-later
 - D82 [DECIDED] Python network via host-mediated monofile.net.post/sleep only, approved-host allowlist enforced host-side (no Python sockets); approved hosts may also serve images (CSP img-src follows the approved list)
-- D83 [DECIDED] Bundled first-use sample: Isekai Indexer (hybrid UI + CLI port) ships in assets/samples; empty-library state offers install through the standard intake confirm (tap + nutrition-label approval), never auto-installed
+- D83 [DECIDED] Bundled first-use sample: Isekai Indexer (hybrid UI + CLI port) ships in assets/samples; empty-library state offers install through the standard intake confirm (tap + nutrition-label approval), never auto-installed (superseded by D92)
+- D92 [DECIDED] Sample transfer (production-polish, owner-directed): the bundled Isekai Indexer sample is removed from the Monofile APK/repo and transferred byte-identical to the Monofile Apps depository (jjjardev/monofile-apps, apps/isekai-indexer/, paired hybrid UI + CLI sharing id/schema v12). §3.43 is rewritten: no bundled samples; the empty-library state points at the depository and offers in-app open/paste paths; depository files install only via the standard confirm intake. Supersedes D83
 - D84 [DECIDED] Builder Convert variant: paste an existing HTML/Python/hybrid file and get a prompt that converts it to Monofile format (header, manifest, bridge storage, declared hosts, stdlib-only Python), ending with a user notes slot
 - D85 [DECIDED] PT-4 deviation accepted for closed testing: Pyodide ships hash-pinned inside the AAB base and is SHA-256-verified at runtime before first serve (fail-closed), instead of Play Asset Delivery; PAD deferred to production packaging. Play dynamic-code policy review documented in PLAY_POLICY_REVIEW.md before production submission (D61). Console JS errors carry line numbers via shim error listeners; bridge log lines never include parameter values (D67 redaction)
 - D86 [DECIDED] Sandbox mechanism equivalence recorded (unique per-app origin + interception + token-validated handler + disabled shared storage, in lieu of the literal §3.2 mechanisms the plugin does not expose); 256 MB worker cap remains watchdog-enforced (deviation); PT-2 steady-state uses the reused-worker measurement with fresh-session boot recorded as first-use preparation
