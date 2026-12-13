@@ -27,7 +27,7 @@ are deliberate and attributed, never silent.
 
 - Analyze: `flutter analyze`
 - Test: `flutter test`
-- Build: `flutter build apk --debug` (Play AAB later at Stage 6)
+- Build: `flutter build apk --debug` · release: `flutter build apk --release` + AAB (see RELEASE.md)
 - Run/lint/format: `format: `dart format .` · run: `flutter run``
 
 ## Workflow expectations

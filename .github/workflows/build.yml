@@ -4,6 +4,13 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,7 +22,7 @@ jobs:
           channel: stable
           cache: true
       - name: Set up JDK 17 (matches local toolchain)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -24,7 +31,7 @@ jobs:
         with:
           packages: "platform-tools platforms;android-36 build-tools;36.1.0 ndk;28.2.13676358"
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
       - name: Analyze
         run: flutter analyze
       - name: Test
@@ -33,9 +40,12 @@ jobs:
         run: |
           flutter build appbundle --release
           flutter build apk --release --split-per-abi
+      # CI has no signing secrets: artifacts below are debug-signed
+      # verification builds only. Signed releases are cut locally per
+      # RELEASE.md and published with gh — never publish these.
       - uses: actions/upload-artifact@v4
         with:
-          name: monofile-release
+          name: monofile-ci-verify
           path: |
             build/app/outputs/bundle/release/app-release.aab
             build/app/outputs/flutter-apk/*.apk

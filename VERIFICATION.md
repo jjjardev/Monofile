@@ -3,6 +3,8 @@
 Device: TECNO KL6 · Android 14 · System WebView 159.0.8154.58 · 2026-12-12
 Build: debug APK (sideloaded), Flutter 3.41.7. Evidence screenshots were
 captured with uitap.py during the session (kept outside the repo).
+*(Historical header: counts below were superseded by dated addenda —
+latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
 
 ## Gate receipts
 
@@ -71,9 +73,32 @@ captured with uitap.py during the session (kept outside the repo).
   end-to-end (button=True, slider 42->66, chart bars, DB row read back,
   exit 0). Spec trio verifier PASS at revision 9 (85 entries).
 - Still open (not code defects): AC-2 20-tester beta, Play closed
-  testing + submission, PT-1/PT-5 formal metering, AC-8 device export
-  receipt (unit roundtrip verified), Pro/Billing (staged post-traction),
+  testing + submission, PT-1 formal metering (PT-5 measured 358ms,
+  see fix-all addendum), AC-8 device export receipt (unit roundtrip
+  verified), Pro/Billing (staged post-traction),
   trademark clearance OQ-3 (gates production launch).
+
+## Addendum 2026-12-13 (four-agent review fix-all, heading to 1.0.1)
+
+- `flutter analyze` — No issues found; `flutter test` — 34/34 passed
+  (incl. quoted-identifier SQL denies, WITH-write denies, IP-literal
+  host rejection, sanitizer code-preservation cases)
+- On-device SQL probe (throwaway app, deleted after): pre-fix,
+  double-quoted `"readfile"(...)` passed the bridge allowlist and
+  reached SQLite (failed only on missing function), and
+  `WITH … UPDATE` was allowed; post-fix all probes rejected at the
+  bridge ("Statement type not allowed")
+- PT-2 fresh-session measurement: CLI Smoke fresh run — runtime ready
+  in **9,550 ms** (17:44:58 asset serves → 17:45:07 ready), finished
+  exit=0 in 10.1s with DB INSERT; warm reused-worker steady-state
+  remains 0.2s per `spec/spike-python.md` (PT-2 first-use split, D86)
+- PT-5 measurement: export-with-data snapshot of the Isekai database
+  (16,527,360 bytes ≈ 15.8 MiB) in **358 ms** (logcat `monofile
+  snapshot … ms=358`), under the 2s target
+- AC-5 isolation evidence: throwaway Isekai test copy installed beside
+  the original ran at 0 worlds while the original held 1,018
+- Spec trio verifier PASS at rev 10 (D86: sandbox-mechanism
+  equivalence, watchdog-enforced memory deviation, PT-2 method)
 
 ## Open loops (honest)
 

@@ -108,7 +108,8 @@ Confirm sheet ── source, hash, permissions, network hosts
 
 ## Build
 
-Requires Flutter 3.41+ and the Android SDK (licenses accepted).
+Requires Flutter 3.41.7, JDK 17, and the Android SDK (platform
+android-36, build-tools 36.1.0, NDK 28.2.13676358; licenses accepted).
 
 ```sh
 flutter pub get

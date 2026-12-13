@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+- Builder screen now exposes the New HTML prompt (tile was missing; the
+  prompt existed but was unreachable in v1.0.0)
+- Security hardening: Python host fetch no longer follows redirects
+  automatically (HTTPS + approved-host + public-IP revalidation per
+  hop), quoted-identifier filesystem SQL functions denied, `WITH`
+  writes denied, intake size caps enforced while reading
+- Console sheet updates live while open; unified error classification;
+  load progress and load/http error logging; fullscreen Reload action
+- Manual signed-release checklist (`RELEASE.md`); CI pins JDK 17 + SDK
+  components, enforces pubspec.lock, and renames CI artifacts to
+  `monofile-ci-verify` (debug-signed verification builds only)
+
 ## 1.0.0 - 2026-12-13
 
 First packaged candidate. Highlights:

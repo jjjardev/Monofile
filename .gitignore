@@ -47,4 +47,11 @@ app.*.map.json
 .uitap/
 .webtap/
 *.keystore
+*.jks
+*.p12
+*.pem
+**/key.properties
 key.properties
+upload-keystore.*
+.env*.local
+android/build/

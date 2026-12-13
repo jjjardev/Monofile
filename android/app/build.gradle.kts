@@ -16,8 +16,11 @@ plugins {
 
 android {
     namespace = "com.jjjardev.monofile"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // Pinned explicitly (match CI SDK components) instead of delegating
+    // to flutter.* defaults, so a Flutter bump cannot silently shift
+    // compile/target SDK or NDK (B-05).
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,7 +37,7 @@ android {
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 26
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -42,10 +45,24 @@ android {
     signingConfigs {
         create("release") {
             if (keystorePropertiesFile.exists()) {
-                keyAlias = keystoreProperties["keyAlias"] as String?
-                keyPassword = keystoreProperties["keyPassword"] as String?
-                storeFile = file(keystoreProperties["storeFile"] as String?)
-                storePassword = keystoreProperties["storePassword"] as String?
+                // Fail with a named, actionable error (key NAMES only,
+                // never values) instead of a cryptic NPE on partial config.
+                val requiredKeys =
+                    listOf("keyAlias", "keyPassword", "storeFile", "storePassword")
+                val missing = requiredKeys.filter {
+                    keystoreProperties.getProperty(it).isNullOrBlank()
+                }
+                require(missing.isEmpty()) {
+                    "android/key.properties is missing required keys: ${missing.joinToString(", ")}"
+                }
+                val ksFile = file(keystoreProperties.getProperty("storeFile")!!)
+                require(ksFile.exists()) {
+                    "keystore file named by key.properties storeFile does not exist"
+                }
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = ksFile
+                storePassword = keystoreProperties.getProperty("storePassword")
             }
         }
     }
