@@ -10,6 +10,11 @@ published with `gh`. Never move a published tag, and never reuse a
 
 - `pubspec.yaml`: `version: X.Y.Z+<build>` — bump build number on every
   uploadable artifact (e.g. `1.0.1+2003` after `1.0.0+2002`).
+- `lib/models.dart`: `kHostVersion` must equal the pubspec X.Y.Z in the
+  same commit (it drives the minHost gate and the library banner).
+- Release builds without `key.properties` fail closed; CI sets
+  `MONOFILE_ALLOW_DEBUG_SIGNING=1` for its debug-signed verification
+  artifacts only. Never set it for a signed release.
 - `CHANGELOG.md`: move the `[Unreleased]` entries under a new
   `[X.Y.Z] - <date>` heading; open a fresh `[Unreleased]` stub.
 - `README.md` status line if the released version reference changes.

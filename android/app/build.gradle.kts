@@ -70,14 +70,30 @@ android {
     buildTypes {
         release {
             // Signed with the release keystore when key.properties is
-            // present; otherwise falls back to debug signing so local
-            // `--release` runs and CI without secrets still build.
+            // present; otherwise debug signing (CI verification builds
+            // only, gated below so a local release never silently
+            // debug-signs).
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
         }
+    }
+}
+
+// Fail closed (Stage-0): a release-type task graph without
+// key.properties requires the explicit MONOFILE_ALLOW_DEBUG_SIGNING=1
+// opt-in that CI sets for verification artifacts. Debug builds and
+// local signed releases are unaffected.
+gradle.taskGraph.whenReady {
+    val needsRelease = allTasks.any { it.name.contains("Release") }
+    val debugAllowed = System.getenv("MONOFILE_ALLOW_DEBUG_SIGNING") == "1"
+    if (needsRelease && !keystorePropertiesFile.exists() && !debugAllowed) {
+        throw GradleException(
+            "Release build without android/key.properties would be debug-signed. " +
+                "Create key.properties for a signed release, or set MONOFILE_ALLOW_DEBUG_SIGNING=1 for a CI verification build."
+        )
     }
 }
 

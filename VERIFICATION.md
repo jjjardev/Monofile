@@ -100,6 +100,29 @@ latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
 - Spec trio verifier PASS at rev 10 (D86: sandbox-mechanism
   equivalence, watchdog-enforced memory deviation, PT-2 method)
 
+## Addendum 2026-12-13 (production-polish Stage 0 security hotfix, v1.0.3)
+
+- `flutter analyze` — No issues found; `flutter test` — 42/42 passed
+  (8 new Stage-0 groups: comment-hid denied words, forged WITH targets,
+  pragma_* denial, legit comment reads, hex-IP hosts, capReadStatement,
+  logSafeLine, comment-seeing migration summaries)
+- Host probe (executed, Dart): pre-fix `statementAllowed` returned true
+  for `SELECT "readfile"/*x*/('/etc/passwd')`, the `--` line-comment
+  variant, `pragma_database_list`, and a comment-forged
+  `WITH ... DELETE ... RETURNING`
+- On-device probe (throwaway app, deleted after; uitap shot 84): plain
+  readfile, comment bypass, line-comment bypass, pragma_database_list
+  and WITH-delete all rejected ("Statement type not allowed through the
+  bridge"); legit `SELECT 1` returned `[{"one":1}]`. First probe run
+  caught a host regression (shim version interpolated as bare JS
+  identifier broke window.monofile injection); fixed and re-verified
+- In-place upgrade install preserved the full library (Isekai Indexer
+  v1.1.4 hybrid loads, mypass generates; banner reads Monofile 1.0.3
+  from single-sourced kHostVersion); shots 81-86 outside repo
+- Spec rev 11 (D87-D89): Stage-0 hardening (no normative change), Pro
+  one-time Play Billing confirmed for production (D88, per idea.md),
+  Pyodide stays in AAB base for production (D89, D85 extended)
+
 ## Open loops (honest)
 
 - First-run Pyodide load ~9.4s on this device; warm runs 0.2s (PT-2 split, D81)

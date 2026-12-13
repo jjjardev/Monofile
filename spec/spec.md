@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | FROZEN (revision 10) |
-| Decisions | 86 (D1 to D86), 1 OPEN |
+| Status | FROZEN (revision 11) |
+| Decisions | 89 (D1 to D89), 1 OPEN |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -278,6 +278,9 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D84 [DECIDED] Builder Convert variant: paste an existing HTML/Python/hybrid file and get a prompt that converts it to Monofile format (header, manifest, bridge storage, declared hosts, stdlib-only Python), ending with a user notes slot
 - D85 [DECIDED] PT-4 deviation accepted for closed testing: Pyodide ships hash-pinned inside the AAB base and is SHA-256-verified at runtime before first serve (fail-closed), instead of Play Asset Delivery; PAD deferred to production packaging. Play dynamic-code policy review documented in PLAY_POLICY_REVIEW.md before production submission (D61). Console JS errors carry line numbers via shim error listeners; bridge log lines never include parameter values (D67 redaction)
 - D86 [DECIDED] Sandbox mechanism equivalence recorded (unique per-app origin + interception + token-validated handler + disabled shared storage, in lieu of the literal §3.2 mechanisms the plugin does not expose); 256 MB worker cap remains watchdog-enforced (deviation); PT-2 steady-state uses the reused-worker measurement with fresh-session boot recorded as first-use preparation
+- D87 [DECIDED] Stage-0 security hotfix (production-polish program): bridge/migration SQL screening runs on comment-stripped text via one lexer handling all four SQLite quoting styles, closing the verified `"readfile"/*x*/(` bypass (allowlist returned true pre-fix; rejected on-device post-fix) and comment-forged WITH targets; `pragma_*` functions denied; hex-IP hosts rejected; host logs scrub bound-parameter values (D85), flatten app-supplied newlines, drop URL query strings; reads truncate at 10,000 rows, kv caps at 1 MB, SQL caps at 1 MB. Notification permission awaited before posting. Intake accepts content:// only. App data excluded from Auto Backup/device transfer (export is the sole backup path, D2). Release builds fail closed without key.properties absent the CI opt-in. Mechanism hardening under D54/D67, no normative change
+- D88 [DECIDED] Production monetization confirmed per idea.md and D10/D41: free core forever (running apps, data, snapshots, rollback, export never paywalled); Pro is a one-time Play Billing purchase ($19 launch to $29), offline-verified, no account, gating only Pro features (full version history, vault encryption, scheduled backup, encrypted device transfer, app diffing, widgets, theming). Billing implementation joins the pre-production program; free-only production launch rejected. Supporter tier deferred until traction (D41)
+- D89 [DECIDED] Pyodide delivery for production: hash-pinned payload stays in the AAB base (D85 deviation extended to production). Identical behavior for GitHub sideloads, no download step against the offline first-run promise, fail-closed SHA-256 serving retained; ~13.5 MB accepted. PAD revisited only on install-conversion evidence; any move re-runs the D61 policy review
 
 ## 7. Acceptance Criteria
 

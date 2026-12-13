@@ -18,8 +18,6 @@ import '../prompt_kit.dart';
 import '../python_host.dart';
 import '../storage.dart';
 
-const String hostVersion = '1.0';
-
 /// Sandboxed per-app runner (D30/D53/D57): unique per-app origin served by
 /// interception, strict CSP, per-instance bridge token, statement
 /// allowlist, watchdog. Phase-2 formats show an unavailable pane.
@@ -272,7 +270,17 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
   }
 
+  /// scheme://host/path only: query strings can carry tokens and must
+  /// never reach the exportable console log.
+  static String _urlForLog(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null || u.host.isEmpty) return '(unparseable url)';
+    return '${u.scheme}://${u.host}${u.path}';
+  }
+
   void _log(String line) {
+    // App-supplied lines must not forge host entries: flatten newlines.
+    line = line.replaceAll(RegExp(r'[\r\n]+'), ' ');
     final stamp = DateTime.now();
     final hh = stamp.hour.toString().padLeft(2, '0');
     final mm = stamp.minute.toString().padLeft(2, '0');
@@ -350,11 +358,15 @@ class _RunnerScreenState extends State<RunnerScreen>
         });
       case 'kv.set':
         return _serialized(() async {
+          final encoded = jsonEncode(args['value']);
+          if (encoded.length > kMaxKvValueChars) {
+            _log('kv.set rejected (value over 1 MB cap)');
+            return {'error': 'kv value too large (1 MB cap)'};
+          }
           final db = await widget.store.dbFor(app);
           await widget.store.ensureKvTable(db);
-          await db.insert(
-              '_monofile_kv',
-              {'k': args['key']?.toString(), 'v': jsonEncode(args['value'])},
+          await db.insert('_monofile_kv',
+              {'k': args['key']?.toString(), 'v': encoded},
               conflictAlgorithm: ConflictAlgorithm.replace);
           return {'ok': true};
         });
@@ -415,11 +427,21 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     final db = await widget.store.dbFor(app);
     await widget.store.ensureKvTable(db);
-    final first = sql.trim().split(RegExp(r'\s+')).first.toUpperCase();
+    final first = stripSqlComments(sql)
+        .trim()
+        .split(RegExp(r'\s+'))
+        .first
+        .toUpperCase();
     try {
       if (first == 'SELECT' || first == 'WITH') {
-        final rows = await db.rawQuery(sql, params.cast<dynamic>());
-        _log('db.query SELECT -> ${rows.length} row(s)');
+        var rows =
+            await db.rawQuery(capReadStatement(sql), params.cast<dynamic>());
+        if (rows.length > kMaxBridgeRows) {
+          rows = rows.sublist(0, kMaxBridgeRows);
+          _log('db.query SELECT -> truncated at $kMaxBridgeRows row(s)');
+        } else {
+          _log('db.query SELECT -> ${rows.length} row(s)');
+        }
         return rows
             .map((r) => r.map((k, v) => MapEntry(k, _jsonSafe(v))))
             .toList();
@@ -428,7 +450,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       _log('db.query $first -> $affected row(s) affected');
       return {'affected': affected};
     } catch (e) {
-      _log('db.query error: $e');
+      _log('db.query error: ${logSafeLine(e)}');
       return {'error': e.toString()};
     }
   }
@@ -443,18 +465,27 @@ class _RunnerScreenState extends State<RunnerScreen>
       _log('py db.query rejected (statement not allowed)');
       return {'error': 'Statement type not allowed through the bridge'};
     }
-    final first = sql.trim().split(RegExp(r'\s+')).first.toUpperCase();
+    final first = stripSqlComments(sql)
+        .trim()
+        .split(RegExp(r'\s+'))
+        .first
+        .toUpperCase();
     try {
       if (first == 'SELECT' || first == 'WITH') {
-        final rows = await txn.rawQuery(sql, params);
-        _log('py db.query SELECT -> ${rows.length} row(s)');
+        var rows = await txn.rawQuery(capReadStatement(sql), params);
+        if (rows.length > kMaxBridgeRows) {
+          rows = rows.sublist(0, kMaxBridgeRows);
+          _log('py db.query SELECT -> truncated at $kMaxBridgeRows row(s)');
+        } else {
+          _log('py db.query SELECT -> ${rows.length} row(s)');
+        }
         return rows.map((r) => r.map((k, v) => MapEntry(k, _jsonSafe(v)))).toList();
       }
       final affected = await txn.rawUpdate(sql, params);
       _log('py db.query $first -> $affected row(s) affected');
       return {'affected': affected};
     } catch (e) {
-      _log('py db.query error: $e');
+      _log('py db.query error: ${logSafeLine(e)}');
       return {'error': e.toString()};
     }
   }
@@ -464,7 +495,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     final sets = ((args['paramsList'] as List?) ?? []).cast<dynamic>();
     if (sets.length > 1000) return {'error': 'executemany capped at 1000 rows'};
     if (!statementAllowed(sql)) {
-      _log('py executemany rejected: sql=[${sql.length > 60 ? sql.substring(0, 60) : sql}] sets=${sets.length}');
+      _log('py executemany rejected (statement not allowed), sets=${sets.length}');
       return {'error': 'Statement type not allowed through the bridge'};
     }
     Future<int> run(dynamic exec) async {
@@ -488,7 +519,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       _log('py db.executemany -> $total row(s) affected');
       return {'affected': total};
     } catch (e) {
-      _log('py db.executemany error: $e');
+      _log('py db.executemany error: ${logSafeLine(e)}');
       return {'error': e.toString()};
     }
   }
@@ -522,7 +553,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       _pyTxn = null;
       _pyTxnCompleter = null;
       _pyTxnFuture = null;
-      _log('py db.begin error: $e');
+      _log('py db.begin error: ${logSafeLine(e)}');
       return {'error': 'could not begin transaction'};
     }
     _log('py db.begin');
@@ -666,7 +697,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       }
       return {'error': 'redirect rejected (max hops)'};
     } catch (e) {
-      _log('net error: $e');
+      _log('net error: ${logSafeLine(e)}');
       return {'error': e.toString()};
     } finally {
       client.close(force: true);
@@ -685,7 +716,18 @@ class _RunnerScreenState extends State<RunnerScreen>
     } catch (_) {}
     final title = (args['title'] ?? 'Monofile').toString();
     final body = (args['body'] ?? '').toString();
-    _log('notify: $title${body.isEmpty ? '' : ': $body'} (permission: $granted)');
+    if (!granted) {
+      // OS permission denied/not yet granted: do not post (Stage-0 fix;
+      // previously the denial was ignored and the post silently dropped).
+      _log('notify blocked: OS notification permission not granted');
+      return {
+        'ok': false,
+        'permission': false,
+        'error': 'OS notification permission not granted'
+      };
+    }
+    // Title/body are app content; logs record lengths only.
+    _log('notify: title ${title.length} chars, body ${body.length} chars');
     var posted = false;
     try {
       posted = await const MethodChannel('com.jjjardev.monofile/intake')
@@ -1091,7 +1133,7 @@ window.monofile = (() => {
     try { window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'ping', message: 'ping'}}); } catch (err) {}
   }, 1000);
   return {
-    version: '$hostVersion',
+    version: '$kHostVersion',
     _rawCall: call,
     db: { query: function(sql, params) { return call('db.query', {sql: String(sql), params: params || []}); } },
     kv: {
@@ -1209,11 +1251,11 @@ window.monofile = (() => {
                 if (mounted) setState(() => _loadProgress = progress);
               },
               onReceivedError: (_, request, error) {
-                _log('load error: ${error.description} (${request.url})');
+                _log('load error: ${error.description} (${_urlForLog(request.url.toString())})');
               },
               onReceivedHttpError: (_, request, response) {
                 _log(
-                    'http error ${response.statusCode}: ${request.url}');
+                    'http error ${response.statusCode}: ${_urlForLog(request.url.toString())}');
               },
               onLoadStart: (_, _) {
                 _loaded = false;
@@ -1263,7 +1305,7 @@ window.monofile = (() => {
                 if (parsed != null && _isOwnOrigin(parsed)) {
                   return NavigationActionPolicy.ALLOW;
                 }
-                _log('navigation blocked: $url');
+                _log('navigation blocked: ${_urlForLog(url)}');
                 return NavigationActionPolicy.CANCEL;
               },
               shouldInterceptRequest: (controller, request) async {

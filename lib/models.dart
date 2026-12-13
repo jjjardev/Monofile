@@ -219,43 +219,174 @@ bool minHostAllowed(String required, String host) {
   return true;
 }
 
+/// Host version for the minHost gate (D62) and user-facing banner.
+/// Bump together with pubspec.yaml on every release.
+const String kHostVersion = '1.0.3';
+
+/// Maximum rows materialized from one bridge read; larger results are
+/// truncated (Stage-0 DoS cap: an unbounded recursive CTE must not OOM
+/// the host process).
+const int kMaxBridgeRows = 10000;
+
+/// Maximum encoded size of one kv value (1 MB of JSON text).
+const int kMaxKvValueChars = 1000000;
+
 final _deniedSqlWords = RegExp(
-    r'\b(ATTACH|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE|READFILE|WRITEFILE|LOAD_EXTENSION)\b',
+    r'\b(ATTACH|PRAGMA_\w+|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE|READFILE|WRITEFILE|LOAD_EXTENSION)\b',
     caseSensitive: false);
 
-/// Strips single- AND double-quoted spans so delimiters/keywords inside
-/// literals or quoted identifiers cannot hide statement boundaries (F4).
+/// Removes SQL comments (`--` line, `/* */` block) that appear outside
+/// every quoted span ('...', "...", `...`, [...]), replacing each with
+/// one space. SQLite treats comments as whitespace, so any scanner that
+/// ignores them diverges from the engine: `"readfile"/*x*/(` is a
+/// function call to SQLite and must scan as one, and `DROP/**/TABLE`
+/// is two keywords. (Stage-0 security fix, verified by probe.)
+String stripSqlComments(String sql) {
+  final out = StringBuffer();
+  var i = 0;
+  final n = sql.length;
+  while (i < n) {
+    final c = sql[i];
+    if (c == "'" || c == '"' || c == '`') {
+      final q = c;
+      out.write(c);
+      i++;
+      while (i < n) {
+        out.write(sql[i]);
+        if (sql[i] == q) {
+          if (i + 1 < n && sql[i + 1] == q) {
+            out.write(sql[i + 1]);
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (c == '[') {
+      out.write(c);
+      i++;
+      while (i < n) {
+        out.write(sql[i]);
+        if (sql[i] == ']') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (c == '-' && i + 1 < n && sql[i + 1] == '-') {
+      while (i < n && sql[i] != '\n') {
+        i++;
+      }
+      out.write(' ');
+      continue;
+    }
+    if (c == '/' && i + 1 < n && sql[i + 1] == '*') {
+      i += 2;
+      while (i + 1 < n && !(sql[i] == '*' && sql[i + 1] == '/')) {
+        i++;
+      }
+      i = i + 1 < n ? i + 2 : n;
+      out.write(' ');
+      continue;
+    }
+    out.write(c);
+    i++;
+  }
+  return out.toString();
+}
+
+/// Strips comments, then every quoted span ('...', "...", `...`, [...])
+/// so delimiters/keywords inside literals or quoted identifiers cannot
+/// hide statement boundaries (F4).
 String stripSqlLiterals(String sql) {
-  var s = sql.replaceAll(RegExp(r"'([^']|'')*'"), "''");
+  var s = stripSqlComments(sql);
+  s = s.replaceAll(RegExp(r"'([^']|'')*'"), "''");
   s = s.replaceAll(RegExp(r'"([^"]|"")*"'), '""');
+  s = s.replaceAll(RegExp(r'`[^`]*`'), '``');
+  s = s.replaceAll(RegExp(r'\[[^\]]*\]'), '[]');
   return s;
 }
 
-/// Strips only single-quoted string literals. Double-quoted spans stay
-/// visible: in SQLite they can be identifiers (including function
-/// names like "readfile"(...)), so the denied-word scan must see them.
+/// Strips only single-quoted string literals. Quoted identifiers stay
+/// visible: in SQLite "x", `x` and [x] can be function names (including
+/// "readfile"(...)), so the denied-word scan must see them.
 String _stripSingleQuoted(String sql) =>
     sql.replaceAll(RegExp(r"'([^']|'')*'"), "''");
 
-/// Text for the denied-word scan: single-quoted literals stripped, and
-/// double-quoted spans stripped UNLESS in function-call position
-/// (immediately followed by `(`), where they are identifiers the scan
-/// must see (e.g. `"readfile"(`/`load_extension`(`). A double-quoted
-/// string literal containing e.g. DROP stays hidden (no false alarm).
+/// Text for the denied-word scan: comments removed, single-quoted
+/// literals stripped, and quoted identifiers stripped UNLESS in
+/// function-call position (followed by `(` after optional whitespace,
+/// comments already gone), where they are identifiers the scan must
+/// see (e.g. `"readfile"(`). A quoted span holding e.g. DROP in
+/// non-call position stays hidden (no false alarm).
 String _denyScanText(String sql) {
-  final noSingle = _stripSingleQuoted(sql);
-  return noSingle.replaceAllMapped(
+  var out = _stripSingleQuoted(stripSqlComments(sql));
+  out = out.replaceAllMapped(
     RegExp(r'"([^"]|"")*"(\s*\()?'),
     (m) => m.group(2) != null ? m.group(0)! : '""',
   );
+  out = out.replaceAllMapped(
+    RegExp(r'`(?:[^`])*`(\s*\()?'),
+    (m) => m.group(1) != null ? m.group(0)! : '``',
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'\[(?:[^\]])*\](\s*\()?'),
+    (m) => m.group(1) != null ? m.group(0)! : '[]',
+  );
+  return out;
 }
 
 /// Host-run migration SQL safety (F2): no filesystem-capable functions.
 bool migrationSqlAllowed(String sql) {
   final stripped = _denyScanText(sql);
-  return !RegExp(r'\b(READFILE|WRITEFILE|LOAD_EXTENSION|ATTACH)\b',
+  return !RegExp(r'\b(READFILE|WRITEFILE|LOAD_EXTENSION|ATTACH|PRAGMA_\w+|PRAGMA)\b',
           caseSensitive: false)
       .hasMatch(stripped);
+}
+
+/// Sanitizes an exception for host log lines. sqflite exception text
+/// embeds the SQL and bound parameter values; D85 forbids parameter
+/// values in logs (the console is exportable / copyable to an AI), so
+/// cut at the first statement marker, flatten whitespace, cap length.
+/// The full error still goes back to the calling app (its own data).
+String logSafeLine(Object e) {
+  var s = e.toString();
+  for (final marker in [' sql ', ' args ']) {
+    final cut = s.indexOf(marker);
+    if (cut > 0) s = s.substring(0, cut);
+  }
+  s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (s.length > 200) s = '${s.substring(0, 200)}...';
+  return s;
+}
+
+/// Caps a verified read statement at [kMaxBridgeRows]+1 rows by
+/// appending a top-level LIMIT when the statement has none. The +1 row
+/// lets the caller detect overflow. LIMIT inside literals, comments or
+/// subqueries does not count.
+String capReadStatement(String sql) {
+  var s = stripSqlComments(sql).trim();
+  if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
+  // Depth-0 LIMIT scan over the literal/comment-stripped text.
+  final stripped = stripSqlLiterals(s);
+  for (final m in RegExp(r'\bLIMIT\b', caseSensitive: false).allMatches(stripped)) {
+    var depth = 0;
+    for (var i = 0; i < m.start; i++) {
+      if (stripped[i] == '(') {
+        depth++;
+      } else if (stripped[i] == ')') {
+        depth--;
+      }
+    }
+    if (depth == 0) return s;
+  }
+  return '$s LIMIT ${kMaxBridgeRows + 1}';
 }
 
 /// Validates a network host from a manifest before it reaches CSP/DNS (F10).
@@ -264,6 +395,11 @@ bool isValidHost(String host) {
   // Reject IP literals (loopback/LAN addresses have no business in a
   // manifest allowlist; approval UI shows them verbatim, misleadingly).
   if (RegExp(r'^[\d.]+$').hasMatch(h)) return false;
+  // Reject hex/numeric label forms like 0x7f.0.0.1 that some resolvers
+  // accept as IP literals even though they look like hostnames.
+  if (h.split('.').every((l) => RegExp(r'^(0x[0-9a-f]+|\d+)$').hasMatch(l))) {
+    return false;
+  }
   return RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
       .hasMatch(h);
 }
@@ -317,8 +453,10 @@ bool _withTargetsSelect(String stripped) {
 /// Bridge statement allowlist (D54): single statement, first keyword in
 /// SELECT/INSERT/UPDATE/DELETE/WITH, no DDL/ATTACH/PRAGMA/VACUUM tokens.
 bool statementAllowed(String sql) {
-  var s = sql.trim();
-  if (s.isEmpty) return false;
+  // Comments are whitespace to SQLite; strip them before every shape
+  // check so the scan cannot diverge from the engine (Stage-0 fix).
+  var s = stripSqlComments(sql).trim();
+  if (s.isEmpty || s.length > 1 << 20) return false;
   if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
   // Ignore content inside quoted spans for shape checks (F4).
   final stripped = stripSqlLiterals(s);
@@ -365,8 +503,12 @@ List<String> migrationSummary(List<Migration> migrations) {
   final addColumn = RegExp(r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+ADD\s+COLUMN\s+["`\[]?(\w+)', caseSensitive: false);
   final dropTable = RegExp(r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
   final createIndex = RegExp(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
+  final createTrigger = RegExp(r'CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
+  final createView = RegExp(r'CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
   for (final mig in migrations) {
-    final sql = mig.sql;
+    // Summaries scan comment-stripped SQL so `DROP/**/TABLE` cannot
+    // hide a destructive statement from the consent text (Stage-0).
+    final sql = stripSqlComments(mig.sql);
     var matched = false;
     for (final m in createTable.allMatches(sql)) {
       out.add('Creates a new table: ${m.group(1)}'); matched = true;
@@ -379,6 +521,12 @@ List<String> migrationSummary(List<Migration> migrations) {
     }
     for (final m in createIndex.allMatches(sql)) {
       out.add('Adds an index: ${m.group(1)}'); matched = true;
+    }
+    for (final m in createTrigger.allMatches(sql)) {
+      out.add('Adds a trigger: ${m.group(1)}'); matched = true;
+    }
+    for (final m in createView.allMatches(sql)) {
+      out.add('Adds a view: ${m.group(1)}'); matched = true;
     }
     if (!matched) out.add('Changes the database (version ${mig.to})');
   }

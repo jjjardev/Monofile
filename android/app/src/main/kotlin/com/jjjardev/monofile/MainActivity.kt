@@ -13,12 +13,19 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var pendingText: String? = null
     private var pendingSource: String = "shared"
     private var eventSink: EventChannel.EventSink? = null
+    // Held MethodChannel results while an OS permission prompt is up;
+    // completed from onRequestPermissionsResult (Stage-0 fix: the old
+    // code answered success(false) immediately and posted anyway).
+    private var pendingRequestResult: MethodChannel.Result? = null
+    private var pendingNotifyResult: MethodChannel.Result? = null
+    private var pendingNotifyTitle: String = ""
+    private var pendingNotifyBody: String = ""
+    private var channelCreated = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,27 +34,24 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "notify") {
                     val title = call.argument<String>("title") ?: "Monofile"
                     val body = call.argument<String>("body") ?: ""
-                    try {
-                        val nm = getSystemService(NotificationManager::class.java)
-                        nm.createNotificationChannel(
-                            NotificationChannel("monofile_alerts", "App alerts", NotificationManager.IMPORTANCE_HIGH)
-                        )
-                        val n = Notification.Builder(this, "monofile_alerts")
-                            .setContentTitle(title)
-                            .setContentText(body)
-                            .setSmallIcon(android.R.drawable.ic_dialog_info)
-                            .setAutoCancel(true)
-                            .build()
-                        nm.notify(1001, n)
-                        result.success(true)
-                    } catch (e: Exception) {
+                    if (notificationsGranted()) {
+                        result.success(postNotification(title, body))
+                    } else if (pendingNotifyResult == null) {
+                        // Hold the result until the OS prompt answers.
+                        pendingNotifyResult = result
+                        pendingNotifyTitle = title
+                        pendingNotifyBody = body
+                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+                    } else {
                         result.success(false)
                     }
                 } else if (call.method == "requestNotifications") {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                    if (notificationsGranted()) {
                         result.success(true)
+                    } else if (pendingRequestResult == null) {
+                        pendingRequestResult = result
+                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_PERMISSION)
                     } else {
-                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4211)
                         result.success(false)
                     }
                 } else if (call.method == "takePayload") {
@@ -70,6 +74,49 @@ class MainActivity : FlutterActivity() {
                 }
             })
         handleIntent(intent)
+    }
+
+    private fun notificationsGranted(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun postNotification(title: String, body: String): Boolean {
+        return try {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (!channelCreated) {
+                nm.createNotificationChannel(
+                    NotificationChannel("monofile_alerts", "App alerts", NotificationManager.IMPORTANCE_HIGH)
+                )
+                channelCreated = true
+            }
+            val n = Notification.Builder(this, "monofile_alerts")
+                .setContentTitle(title)
+                .setContentText(body)
+                .setSmallIcon(R.drawable.ic_stat_monofile)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(1001, n)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        when (requestCode) {
+            REQ_PERMISSION -> {
+                pendingRequestResult?.success(granted)
+                pendingRequestResult = null
+            }
+            REQ_NOTIFY -> {
+                val res = pendingNotifyResult
+                pendingNotifyResult = null
+                if (res != null) {
+                    res.success(granted && postNotification(pendingNotifyTitle, pendingNotifyBody))
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -131,32 +178,21 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun readUri(uri: Uri, source: String) {
-        val scheme = uri.scheme
-        val text: String? = when (scheme) {
-            "content" -> contentResolver.openInputStream(uri)?.use { input ->
+        // content:// only (Stage-0 security fix): a file:// VIEW intent can
+        // name Monofile-private paths (library.json, other apps' files) and
+        // must never be readable through intake. The system picker covers
+        // local files on the Dart side.
+        if (uri.scheme != "content") return
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { input ->
                 input.readBounded(MAX_INTAKE_BYTES).toString(Charsets.UTF_8)
             }
-            else -> null
-        }
-        if (!text.isNullOrBlank()) {
-            pendingText = text
-            pendingSource = source
-            return
-        }
-        // Fall back to copying into cache and reading as malformed-tolerant UTF-8.
-        try {
-            val tmp = File(cacheDir, "intake-${System.currentTimeMillis()}.txt")
-            contentResolver.openInputStream(uri)?.use { input ->
-                tmp.outputStream().use { out -> out.write(input.readBounded(MAX_INTAKE_BYTES)) }
-            }
-            if (tmp.exists()) {
-                pendingText = tmp.inputStream().use {
-                    it.readBounded(MAX_INTAKE_BYTES)
-                }.toString(Charsets.UTF_8)
+            if (!text.isNullOrBlank()) {
+                pendingText = text
                 pendingSource = source
-                tmp.delete() // no leftover staging copies (F3)
             }
         } catch (_: Exception) {
+            // Oversized or unreadable payloads are dropped (bounded read).
         }
     }
 
@@ -164,5 +200,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.jjjardev.monofile/intake"
         private const val EVENTS_CHANNEL = "com.jjjardev.monofile/intake/events"
         private const val MAX_INTAKE_BYTES = 2_000_000
+        private const val REQ_PERMISSION = 4211
+        private const val REQ_NOTIFY = 4212
     }
 }

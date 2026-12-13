@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App data never leaves the device by platform backup/transfer (D2):
+     library metadata, per-app databases, snapshots and thumbnails live
+     under files/monofile/. Export-with-data is the only backup path. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="monofile/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="monofile/" />
+    </device-transfer>
+</data-extraction-rules>

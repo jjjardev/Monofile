@@ -226,11 +226,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final format = detected;
       final manifest = parseManifest(code);
       final header = parseHeader(code);
-      if (manifest != null && !minHostAllowed(manifest.minHost, hostVersion)) {
+      if (manifest != null && !minHostAllowed(manifest.minHost, kHostVersion)) {
         if (mounted) {
           Navigator.pop(context);
           await _errorDialog('This app needs a newer Monofile.',
-              'It requires host version ${manifest.minHost} or newer; you have $hostVersion. Update Monofile, then share the file again.');
+              'It requires host version ${manifest.minHost} or newer; you have $kHostVersion. Update Monofile, then share the file again.');
         }
         return;
       }
@@ -1089,7 +1089,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Monofile 1.0.2 · works fully offline',
+                child: Text('Monofile $kHostVersion · works fully offline',
                     style: TextStyle(
                         fontSize: 12,
                         color: Theme.of(context).colorScheme.onSurfaceVariant)),

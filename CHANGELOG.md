@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-13
+
+### Fixed
+- Security hotfix (Stage 0 of the production-polish program): SQL
+  comments can no longer hide filesystem functions from the bridge
+  allowlist (`"readfile"/*x*/(...)` executed pre-fix; now rejected,
+  verified on-device). One comment/quoting lexer now feeds the
+  allowlist, migration check, CTE target scan and summary text;
+  `pragma_*` table functions denied; hex-IP hosts rejected
+- Host logs no longer leak SQL parameter values (sqflite exception
+  text is scrubbed before logging), app-supplied log lines are
+  newline-flattened, URLs are logged without query strings
+- Bridge reads capped (10,000-row truncation), kv values capped at
+  1 MB, SQL text capped at 1 MB: a runaway query can no longer OOM
+  the host process
+- Notification permission is now awaited properly (the OS answer is
+  delivered to Dart; posting proceeds only when granted) with a
+  proper notification icon and a once-created channel
+- Share intake accepts content:// only (file:// intents can no
+  longer stage Monofile-private files); temp staging removed
+- App data excluded from Android Auto Backup / device transfer
+  (dataExtractionRules + fullBackupContent); export-with-data is
+  the only backup path, matching the offline promise
+- Release builds without key.properties now fail closed unless the
+  explicit CI verification opt-in is set (no silent debug-signed
+  releases); host version is single-sourced (kHostVersion)
+
 ## [1.0.2] - 2026-12-13
 
 ### Fixed

@@ -148,6 +148,75 @@ void main() {
       expect(statementAllowed('SELECT 1; DROP TABLE t'), isFalse);
       expect(statementAllowed('BEGIN'), isFalse);
     });
+    test('Stage-0: comments cannot hide denied words from the scan', () {
+      // Probe-verified bypass: SQLite treats comments as whitespace
+      // between a quoted function name and its argument list.
+      expect(statementAllowed('SELECT "readfile"/*x*/(\'/etc/passwd\')'), isFalse);
+      expect(statementAllowed('SELECT "readfile"--x\n(\'/etc/passwd\')'), isFalse);
+      expect(statementAllowed('SELECT "writefile"/*x*/(\'/tmp/x\',\'a\')'), isFalse);
+      expect(statementAllowed("SELECT `readfile`/*x*/('/etc/passwd')"), isFalse);
+      expect(statementAllowed("SELECT [readfile]/*x*/('/etc/passwd')"), isFalse);
+      expect(statementAllowed('SELECT "load_extension"/*x*/(\'x\')'), isFalse);
+      expect(statementAllowed('/*x*/DROP/**/TABLE t'), isFalse);
+      expect(migrationSqlAllowed("SELECT \"readfile\"/*x*/('x')"), isFalse);
+      expect(migrationSqlAllowed("SELECT readfile/*x*/('x')"), isFalse);
+    });
+    test('Stage-0: comments cannot forge a WITH...SELECT target', () {
+      expect(
+          statementAllowed(
+              'WITH x AS (SELECT 1 /* ) SELECT 1 ( */ ) DELETE FROM t RETURNING *'),
+          isFalse);
+      expect(
+          statementAllowed(
+              'WITH x AS (SELECT [a) SELECT 1 (b] FROM t) INSERT INTO t SELECT * FROM x'),
+          isFalse);
+    });
+    test('Stage-0: pragma_* table-valued functions denied', () {
+      expect(statementAllowed('SELECT * FROM pragma_database_list'), isFalse);
+      expect(statementAllowed('SELECT * FROM pragma_table_info(\'t\')'), isFalse);
+    });
+    test('Stage-0: legitimate comment-bearing reads still allowed', () {
+      expect(statementAllowed('SELECT /* hint */ * FROM t -- trailing'), isTrue);
+      expect(statementAllowed('-- lead\nSELECT * FROM t'), isTrue);
+      expect(statementAllowed('SELECT "name" FROM t'), isTrue);
+      expect(statementAllowed("SELECT '-- not a comment' FROM t"), isTrue);
+      expect(statementAllowed("SELECT '/* not a comment */' FROM t"), isTrue);
+    });
+    test('Stage-0: hex-IP hosts rejected', () {
+      expect(isValidHost('0x7f.0.0.1'), isFalse);
+      expect(isValidHost('deadbeef.com'), isTrue);
+    });
+    test('Stage-0: capReadStatement appends a depth-0 LIMIT only', () {
+      expect(capReadStatement('SELECT * FROM t'),
+          'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}');
+      expect(capReadStatement('SELECT * FROM t;'),
+          'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}');
+      expect(capReadStatement('SELECT * FROM t LIMIT 5'),
+          'SELECT * FROM t LIMIT 5');
+      expect(capReadStatement("SELECT 'LIMIT' FROM t"),
+          "SELECT 'LIMIT' FROM t LIMIT ${kMaxBridgeRows + 1}");
+      expect(capReadStatement('SELECT * FROM (SELECT * FROM t LIMIT 3)'),
+          'SELECT * FROM (SELECT * FROM t LIMIT 3) LIMIT ${kMaxBridgeRows + 1}');
+      expect(capReadStatement('WITH c AS (SELECT 1) SELECT * FROM c'),
+          'WITH c AS (SELECT 1) SELECT * FROM c LIMIT ${kMaxBridgeRows + 1}');
+    });
+    test('Stage-0: logSafeLine strips SQL params and flattens', () {
+      final s = logSafeLine(
+          "DatabaseException(UNIQUE constraint failed (code 206 SQLITE_CONSTRAINT) sql 'INSERT INTO t VALUES(?,?)' args ['secret-key-123'])\nnext");
+      expect(s, isNot(contains('secret-key-123')));
+      expect(s, isNot(contains('\n')));
+      expect(s.length, lessThanOrEqualTo(203));
+    });
+    test('Stage-0: migration summary sees through comments', () {
+      final s = migrationSummary([
+        const Migration(2, 'DROP/**/TABLE users;'),
+        const Migration(3, 'CREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT 1; END;'),
+        const Migration(4, 'CREATE VIEW v AS SELECT * FROM t;'),
+      ]).join(' ');
+      expect(s, contains('WARNING: drops table users'));
+      expect(s, contains('Adds a trigger: trg'));
+      expect(s, contains('Adds a view: v'));
+    });
   });
 
   group('migration chain (D59)', () {

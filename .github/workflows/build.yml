@@ -37,6 +37,11 @@ jobs:
       - name: Test
         run: flutter test
       - name: Build release AAB + split APKs
+        env:
+          # Explicit opt-in: without key.properties these artifacts are
+          # debug-signed verification builds (fail-closed guard in
+          # android/app/build.gradle.kts otherwise blocks the build).
+          MONOFILE_ALLOW_DEBUG_SIGNING: "1"
         run: |
           flutter build appbundle --release
           flutter build apk --release --split-per-abi
