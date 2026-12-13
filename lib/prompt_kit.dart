@@ -242,6 +242,77 @@ String buildImprovePrompt({
   return buf.toString();
 }
 
+const String convertTail = r'''
+CONVERT MODE
+You are given an existing single-file app below (HTML, Python CLI, or
+hybrid). Convert it into a Monofile file with the SAME behaviour and
+interface: change only what the Monofile contract below requires.
+Output ONLY the complete converted file, then your CHECK lines.
+
+1. FORMAT: pick runtime by content: HTML only -> ["html"]; Python
+   tool -> ["python"]; HTML+Python embedded -> ["html","python"].
+   Add the exact header block and manifest (script tag for HTML/
+   hybrid, one "# monofile-manifest:" comment line for Python) with
+   App-Id (keep a sensible reverse-domain id), App-Version,
+   minHost "1.0", truthful permissions/network, and a changelog line
+   like "1.0 converted to Monofile from an existing file".
+2. SCHEMA: design the migration chain from the source data model:
+   to:1 creates every table (id INTEGER PRIMARY KEY, simple types,
+   created_at where useful, indexes for filtered columns). Start
+   EMPTY: no seed/demo rows. Existing user data inside the source file
+   does not carry over; say so in one plain line inside your CHECK
+   notes if the source stored data you cannot migrate.
+3. STORAGE TRANSLATION (the core of the conversion):
+   - localStorage, sessionStorage, IndexedDB, cookies, Python
+     sqlite3/json/shelve files, caches -> tables in the per-app
+     bridge database (single settings via monofile.kv). No file
+     paths, no DDL in code: migrations only. One statement per call,
+     ? placeholders only, never string-built SQL. After every write,
+     re-query and re-render from the database.
+   - Python: import monofile; monofile.db.query, monofile.kv,
+     monofile.ui helpers. CLI tools keep argv + stdin-to-EOF + stdout
+     and raise SystemExit(code). Long-running servers, sockets,
+     threads, subprocess and pip imports are REMOVED: reshape the
+     feature as a one-shot CLI run or UI-helper flow and note the
+     trade-off in your CHECK notes. Standard library only.
+4. NETWORK: list every host the source contacts (fetch, XHR,
+   WebSocket, API base URLs, image/font/script URLs). Declare exactly
+   those hosts in network.allowlist, nothing more; if there are none,
+   network deny. Inline ALL remote scripts and styles. Remote
+   images/fonts cannot load: inline small ones as data, or replace
+   with a graceful placeholder/error state; never leave a remote
+   <script src>, CDN link, or webfont. Python network only via
+   monofile.net.post/sleep to approved hosts.
+5. SAFETY: render user text with textContent/createElement, never
+   innerHTML with values. Keep loading, empty (helpful next step) and
+   error states; destructive actions two-tap confirm; touch targets
+   at least 48px with labels.
+6. PRESERVE: keep the source name, layout, colours and features as
+   closely as the contract allows. Do not add features, rename
+   concepts, or drop functionality silently: anything you must drop
+   or reshape (e.g. a local server) gets one line in your CHECK notes.
+''';
+
+/// Convert prompt: convertTail + bridge rules + the user's existing
+/// file, ending with the user's conversion notes slot (standard
+/// format: every copied prompt ends with the user's description).
+String buildConverterPrompt({
+  required String sourceCode,
+  String notes = '',
+}) {
+  final src = sourceCode.trim().isEmpty
+      ? '<paste the complete existing file here>'
+      : sourceCode.trim();
+  final noteSlot = notes.trim().isEmpty
+      ? '<describe anything to preserve or change, or leave the conversion faithful to the source>'
+      : notes.trim();
+  return '$convertTail\n$bridgeReminder\n'
+      'SOURCE FILE:\n$src\n'
+      '[$promptVersionStamp]\n\n---\n'
+      'WHAT TO CONVERT / NOTES: instructions and the source file end '
+      'above. Below, the user adds conversion notes:\n$noteSlot';
+}
+
 /// Full-context console copy (D79): Improve prompt + file + schema,
 /// then the console log. No sample rows.
 String buildConsolePromptFull({

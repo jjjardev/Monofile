@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:monofile/export_block.dart';
 import 'package:monofile/models.dart';
@@ -210,6 +210,25 @@ void main() {
       expect(light, contains('console: boom'));
       expect(light, isNot(contains('CURRENT FILE')));
     });
+    test('converter prompt: embeds source, translates storage, ends with notes slot (D84)',
+        () {
+      final def = buildConverterPrompt(sourceCode: '<html>old app</html>');
+      expect(def, contains('CONVERT MODE'));
+      expect(def, contains('SOURCE FILE:'));
+      expect(def, contains('<html>old app</html>'));
+      expect(def, contains('localStorage'));
+      expect(def, contains('sqlite3'));
+      expect(def, contains('monofile.net.post'));
+      expect(def.contains('TAM'), isFalse);
+      expect(
+          def.trim().endsWith(
+              '<describe anything to preserve or change, or leave the conversion faithful to the source>'),
+          isTrue);
+      final filled = buildConverterPrompt(
+          sourceCode: 'print(1)', notes: 'Keep the CLI flags');
+      expect(filled.trim().endsWith('Keep the CLI flags'), isTrue);
+      expect(wordCount(filled), lessThanOrEqualTo(1650));
+    });
     test('every prompt ends with the user description slot', () {
       for (final p in [
         variantNewHtml(),
@@ -251,6 +270,25 @@ void main() {
       expect(p, contains('first screen IS the app'));
     });
   });
+  group('bundled first-use sample (D83)', () {
+    test('assets/samples/isekai_index.html parses as hybrid v1.1.4', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final html =
+          await rootBundle.loadString('assets/samples/isekai_index.html');
+      expect(detectFormat(html), AppFormat.hybrid);
+      final m = parseManifest(html)!;
+      expect(m.id, 'com.jjjardev.isekaiindexer');
+      expect(m.version, '1.1.4');
+      expect(m.schemaVersion, 12);
+      expect(m.networkAllowlist, ['graphql.anilist.co', 's4.anilist.co']);
+      expect(m.migrations, hasLength(12));
+      final py = await rootBundle.loadString(
+          'assets/samples/isekai_indexer.py');
+      expect(detectFormat(py), AppFormat.python);
+      expect(parseManifest(py)!.id, 'com.jjjardev.isekaiindexer');
+    });
+  });
+
   group('sanitizeHtmlDocument (Stage 3 fix)', () {
     test('strips CHECK preamble before header', () {
       const dirty = 'CHECK parses: PASS\n<!-- Monofile-Builder: 1 -->\n<!doctype html><html><body>x</body></html>\nthanks!';

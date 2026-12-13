@@ -17,3 +17,12 @@ First packaged candidate. Highlights:
   transactions/executemany; hybrid HTML+Python via py.call/js.call relay
 - Stage 4/5 audit + design fix round integrated (traversal hardening,
   atomic metadata, permission revocation UI, error badge)
+- Python host fetch bridge: `monofile.net.post/sleep`, approved-host
+  allowlist enforced host-side (D82); hybrid worker calls serialized
+  (concurrent py.call race fix); runner reloads after host approval
+- Bundled first-use sample: Isekai Indexer hybrid UI + CLI port in
+  `assets/samples/`, offered from the empty library through the standard
+  intake confirm (D83); mobile-native catalogue grid (6-9 posters per
+  screen) in the sample UI
+- Builder Convert variant: paste an existing HTML/Python/hybrid file to
+  get a prompt that converts it to Monofile format (D84)

@@ -69,6 +69,7 @@ flutter:
     # Pinned Pyodide 314.0.8 minimal core (MPL-2.0), D17/D18.
     # SHA-256 per file in assets/pyodide/SHA256SUMS.txt.
     - assets/pyodide/
+    - assets/samples/
     - assets/icon.png
 
   # To add assets to your application, add an assets section, like this:

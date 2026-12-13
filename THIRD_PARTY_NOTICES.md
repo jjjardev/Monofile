@@ -11,6 +11,14 @@ Monofile is licensed under Apache-2.0 (see LICENSE). Bundled components:
 - Files: pyodide.mjs, pyodide.asm.mjs, pyodide.asm.wasm,
   python_stdlib.zip, pyodide-lock.json (SHA-256 in SHA256SUMS.txt)
 
+## AniList API (bundled sample app, assets/samples/)
+
+- The Isekai Indexer sample syncs anime metadata at runtime from the
+  AniList GraphQL API (graphql.anilist.co); cover images are served from
+  s4.anilist.co at runtime. No AniList data is bundled with Monofile;
+  API use is subject to AniList's terms. The sample source itself is
+  part of this repository (Apache-2.0, see LICENSE).
+
 ## Flutter packages (pubspec.yaml)
 
 - flutter_inappwebview — MIT

@@ -33,7 +33,8 @@ captured with uitap.py during the session (kept outside the repo).
 
 ## Addendum 2026-12-13 (isekai hybrid UI + host bridge fixes)
 
-- `flutter analyze` — No issues found; `flutter test` — 27/27 passed
+- `flutter analyze` — No issues found; `flutter test` — 29/29 passed
+  (incl. bundled-sample asset parse + converter prompt tests)
 - Hybrid worker calls serialized in `lib/python_host.dart` (concurrent
   `py.call` invocations clobbered shared globals: startup stats/state race)
 - Runner reloads the page after host approval (`lib/screens/runner.dart`)
@@ -45,6 +46,19 @@ captured with uitap.py during the session (kept outside the repo).
   posters load from s4.anilist.co after host approval; detail view,
   bookmark star, and theme persist across reload; SYNC INDEX smoke
   completes ("INDEX UP TO DATE")
+- Bundled first-use sample (D83): `assets/samples/isekai_index.html`
+  (v1.1.4 mobile grid: 6 posters + titles per screen, full-width View
+  segment) + `isekai_indexer.py` ship in the APK (verified in the
+  release APK asset listing); empty-library CTA installs through the
+  standard intake confirm. The CTA button itself was not re-screenshotted
+  on the test phone because its library is non-empty (clearing it would
+  destroy existing app data); the install path it calls is the same
+  VIEW-intake path verified above, and the asset parse is unit-tested.
+- Builder Convert variant (D84): prompt embeds the pasted source file,
+  translates storage/network per contract, ends with the notes slot;
+  covered by unit tests (content, slot ending, word budget) and verified
+  on device (Builder tile, paste-source dialog, generated prompt).
+  Spec trio verifier PASS at revision 8 (84 entries).
 
 ## Open loops (honest)
 

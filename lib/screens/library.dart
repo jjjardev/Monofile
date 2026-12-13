@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../export_block.dart';
@@ -158,6 +159,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (text != null && text.trim().isNotEmpty && mounted) {
       await _importText(text, 'pasted');
     }
+  }
+
+  // First-use bundled sample (D83): installs through the standard
+  // confirm-and-run intake, including the network nutrition label.
+  Future<void> _installBundledSample() async {
+    final text =
+        await rootBundle.loadString('assets/samples/isekai_index.html');
+    await _importText(text, 'bundled sample');
   }
 
   Future<void> _importText(String rawText, String source) async {
@@ -959,6 +968,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             icon: const Icon(Icons.paste),
                             label: const Text('Paste AI output'),
                             onPressed: _importFromPaste,
+                          ),
+                          const SizedBox(height: 16),
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                children: [
+                                  const Text('Or try a real app first',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 8),
+                                  const Text(
+                                      'Isekai Indexer (bundled sample): browse 1000+ isekai anime synced from AniList into a private offline database. It asks to contact AniList (graphql.anilist.co for sync, s4.anilist.co for cover posters); everything else runs offline.',
+                                      textAlign: TextAlign.center),
+                                  const SizedBox(height: 12),
+                                  FilledButton.icon(
+                                    icon: const Icon(Icons.explore),
+                                    label: const Text(
+                                        'Install Isekai Indexer sample'),
+                                    onPressed: _installBundledSample,
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       ),

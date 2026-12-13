@@ -131,6 +131,69 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     await _showPrompt('Improve ${app.name}', prompt);
   }
 
+  Future<void> _convert() async {
+    if (!mounted) return;
+    final sourceController = TextEditingController();
+    final notesController = TextEditingController();
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Convert a file to Monofile'),
+        content: SizedBox(
+          width: 520,
+          height: MediaQuery.of(context).size.height * 0.65,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                    'Paste the complete existing .html, .py or hybrid file. It goes into the prompt for the AI, which rewrites it in Monofile format.'),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 190,
+                  child: TextField(
+                    controller: sourceController,
+                    maxLines: null,
+                    expands: true,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                        hintText: 'Paste the existing file here...',
+                        border: OutlineInputBorder()),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: notesController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                      labelText: 'Notes for the AI (optional)',
+                      hintText:
+                          'e.g. Keep the dark theme; the sync button must stay',
+                      border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Create prompt')),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+    await _showPrompt(
+      'Convert to Monofile',
+      buildConverterPrompt(
+          sourceCode: sourceController.text,
+          notes: notesController.text),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -191,6 +254,12 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             title: 'Improve this app',
             subtitle: 'Fix, extend or redesign an installed app. Sends its real code and database schema, with your requested change at the end. Sample rows are included only if you opted in above.',
             onTap: _improve,
+          ),
+          _tile(
+            icon: Icons.transform,
+            title: 'Convert a file to Monofile',
+            subtitle: 'Turn an existing .html, .py or hybrid file into Monofile format: header and manifest added, localStorage or file storage moved to the private database, network hosts declared, remote scripts inlined. Paste the source file and we build the prompt.',
+            onTap: _convert,
           ),
           _tile(
             icon: Icons.terminal,

@@ -5,7 +5,7 @@ Started: 2026-12-12
 Skill version: 0.6.14
 Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options), 93% (round 8: revision 5 records Python spike outcome, no normative change)
 Status: FROZEN
-Decisions: 82 total, 1 OPEN (D52 waived at freeze gate)
+Decisions: 84 total, 1 OPEN (D52 waived at freeze gate)
 
 ## Setup (round 0)
 
@@ -106,3 +106,11 @@ Decisions: 82 total, 1 OPEN (D52 waived at freeze gate)
 ## Amendment revision 6 (Python host fetch bridge)
 
 - D82 [DECIDED] Python reaches the network only through host-mediated monofile.net.post(url, body, headers, timeout, method) returning {status, headers, text}, plus monofile.net.sleep(seconds); the host enforces the per-app approved-host allowlist (D29) before any request, Python itself still has no sockets/threads (D70 stands), and response bodies are capped host-side. Ported CLI tools that poll an approved API (e.g. an AniList indexer) and any future Builder-generated Python/hybrid app may use it; the Builder prompt tails document it. Approved hosts may also serve images to HTML/hybrid pages (CSP img-src follows the same approved list). — source: isekai port + generalization review, round 9
+
+## Amendment revision 7 (bundled first-use sample)
+
+- D83 [DECIDED] Monofile ships one bundled first-use sample app, the Isekai Indexer (hybrid UI at assets/samples/isekai_index.html plus its CLI port isekai_indexer.py, same manifest id/schema so either upgrades the other in place preserving data), and the empty-library state offers installing it. Installation goes through the standard confirm-and-run intake (D36) with the nutrition label and explicit host approval (D8/D29) — never auto-installed, never auto-approved. The sample syncs its catalogue from the AniList GraphQL API (approved hosts graphql.anilist.co + s4.anilist.co for covers) into the app private database and then runs fully offline. — source: first-use-case wrap-up, round 10
+
+## Amendment revision 8 (Builder Convert variant)
+
+- D84 [DECIDED] The Monofile Builder gains a Convert variant (prompt kit screen tile with paste-source dialog): the generated prompt embeds the user's existing HTML/Python/hybrid file and instructs the external AI to convert it to Monofile format — header block and manifest with complete migration chain, storage translated from localStorage/IndexedDB/files/sqlite3-file to the per-app bridge database (kv for single settings), exactly the source network hosts declared in the allowlist with all remote scripts/styles inlined (no remote assets left), Python restricted to stdlib one-shot CLI/UI-helper contracts (servers, sockets, threads, subprocess and pip imports removed and noted), behaviour and interface preserved, and any forced trade-off stated in the CHECK notes. Like every copied prompt it ends with a user-description slot (conversion notes, collected in the dialog; placeholder when left empty). — source: converter request, round 11
