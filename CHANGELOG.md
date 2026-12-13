@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+## [1.0.2] - 2026-12-13
+
+### Fixed
+- Python watchdog: first Pyodide load now gets a 30-second grace window
+  before the 10-second no-progress stop applies (found by a JWT Tool
+  device run: fresh loads take ~9.5s with the worker thread blocked in
+  WASM compilation, racing the old 10s stop)
+
+## [1.0.1] - 2026-12-13
 
 ### Fixed
 - Builder screen now exposes the New HTML prompt (tile was missing; the
