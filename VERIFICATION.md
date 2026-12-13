@@ -33,8 +33,8 @@ captured with uitap.py during the session (kept outside the repo).
 
 ## Addendum 2026-12-13 (isekai hybrid UI + host bridge fixes)
 
-- `flutter analyze` — No issues found; `flutter test` — 29/29 passed
-  (incl. bundled-sample asset parse + converter prompt tests)
+- `flutter analyze` — No issues found; `flutter test` — 30/30 passed
+  (incl. bundled-sample asset parse, converter prompt, Pyodide hash tests)
 - Hybrid worker calls serialized in `lib/python_host.dart` (concurrent
   `py.call` invocations clobbered shared globals: startup stats/state race)
 - Runner reloads the page after host approval (`lib/screens/runner.dart`)
@@ -58,16 +58,32 @@ captured with uitap.py during the session (kept outside the repo).
   translates storage/network per contract, ends with the notes slot;
   covered by unit tests (content, slot ending, word budget) and verified
   on device (Builder tile, paste-source dialog, generated prompt).
-  Spec trio verifier PASS at revision 8 (84 entries).
+- Spec-gap closure (D85): Pyodide runtime SHA-256 verification wired in
+  the runner (asset-hash unit test over all 5 bundled files), JS error
+  line numbers via shim listeners, bridge log lines no longer include
+  parameter values; `PLAY_POLICY_REVIEW.md` added (D61). PT-4 deviation
+  recorded (AAB-bundled payload for closed testing, PAD deferred).
+- Device tests on the gap-closure build (throwaway test-copy apps,
+  deleted afterward): AC-11 minHost 9.9 blocked with plain-language
+  dialog; AC-13 upgrade adding notifications re-asks on open;
+  AC-4 FK-violating migration refused in dry-run ("nothing changed"),
+  old version still runs; Python `ui.button/slider/chart` verified
+  end-to-end (button=True, slider 42->66, chart bars, DB row read back,
+  exit 0). Spec trio verifier PASS at revision 9 (85 entries).
+- Still open (not code defects): AC-2 20-tester beta, Play closed
+  testing + submission, PT-1/PT-5 formal metering, AC-8 device export
+  receipt (unit roundtrip verified), Pro/Billing (staged post-traction),
+  trademark clearance OQ-3 (gates production launch).
 
 ## Open loops (honest)
 
 - First-run Pyodide load ~9.4s on this device; warm runs 0.2s (PT-2 split, D81)
-- Python `ui.slider/button/chart` implemented via same relay, device-verified
-  only for text_input/table; chart/slider/button share the identical path
+- Python `ui.button/slider/chart` device-verified 2026-12-13 (button tap,
+  slider drag 42->66, chart bars, DB row read back); text_input/table earlier
 - Hybrid Python blocks exec once at load; long-running Python background
   tasks and Python->JS streaming are not supported
 - Scratch FS wipe is best-effort (one directory level) on the reused worker
 - 256MB worker cap enforced via watchdog terminate, not RSS measurement
-- Pro/Billing, signed release, Play listing, F-Droid: Stage 6/9, not yet built
+- Pro/Billing and Play listing: not yet built/submitted (signed release
+  AAB/APK built and installed; closed testing is the next gate)
 - Trademark clearance for "Monofile": pending (OQ-3, waived for testing)

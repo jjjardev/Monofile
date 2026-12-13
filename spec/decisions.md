@@ -5,7 +5,7 @@ Started: 2026-12-12
 Skill version: 0.6.14
 Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options), 93% (round 8: revision 5 records Python spike outcome, no normative change)
 Status: FROZEN
-Decisions: 84 total, 1 OPEN (D52 waived at freeze gate)
+Decisions: 85 total, 1 OPEN (D52 waived at freeze gate)
 
 ## Setup (round 0)
 
@@ -114,3 +114,7 @@ Decisions: 84 total, 1 OPEN (D52 waived at freeze gate)
 ## Amendment revision 8 (Builder Convert variant)
 
 - D84 [DECIDED] The Monofile Builder gains a Convert variant (prompt kit screen tile with paste-source dialog): the generated prompt embeds the user's existing HTML/Python/hybrid file and instructs the external AI to convert it to Monofile format — header block and manifest with complete migration chain, storage translated from localStorage/IndexedDB/files/sqlite3-file to the per-app bridge database (kv for single settings), exactly the source network hosts declared in the allowlist with all remote scripts/styles inlined (no remote assets left), Python restricted to stdlib one-shot CLI/UI-helper contracts (servers, sockets, threads, subprocess and pip imports removed and noted), behaviour and interface preserved, and any forced trade-off stated in the CHECK notes. Like every copied prompt it ends with a user-description slot (conversion notes, collected in the dialog; placeholder when left empty). — source: converter request, round 11
+
+## Amendment revision 9 (spec-gap closure)
+
+- D85 [DECIDED] PT-4 deviation accepted for closed testing: the Pyodide payload ships hash-pinned inside the AAB base (not Play Asset Delivery, deferred to the production packaging decision) and is now SHA-256-verified at runtime against assets/pyodide/SHA256SUMS.txt before first serve, failing closed on mismatch (completing §3.32). The Play dynamic-code policy review required by D61 is recorded in PLAY_POLICY_REVIEW.md (interpreter/VM analysis, no downloaded executable code, bridge-only indirect API access) and must be re-run before any bridge or delivery change. Console completeness: uncaught JS errors and unhandled rejections carry line numbers where the WebView provides them (shim listeners; this plugin version exposes none on ConsoleMessage), and bridge log lines never include parameter values, completing the D67 log-redaction rule for row data. — source: spec-completeness audit, round 12

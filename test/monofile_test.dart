@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:monofile/python_host.dart';
 import 'package:monofile/export_block.dart';
 import 'package:monofile/models.dart';
 import 'package:monofile/prompt_kit.dart';
@@ -286,6 +288,25 @@ void main() {
           'assets/samples/isekai_indexer.py');
       expect(detectFormat(py), AppFormat.python);
       expect(parseManifest(py)!.id, 'com.jjjardev.isekaiindexer');
+    });
+  });
+
+  group('pyodide integrity (D85)', () {
+    test('parseSha256Sums + bundled assets match their hashes', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final sums = parseSha256Sums(
+          await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'));
+      expect(sums, hasLength(5));
+      expect(sums['pyodide.asm.wasm']!.length, 64);
+      for (final entry in sums.entries) {
+        final data =
+            await rootBundle.load('assets/pyodide/${entry.key}');
+        expect(sha256.convert(data.buffer.asUint8List()).toString(),
+            entry.value,
+            reason: 'asset ${entry.key} must match SHA256SUMS.txt');
+      }
+      final parsed = parseSha256Sums('AB12  x.bin\n\nzz yy\n');
+      expect(parsed, isEmpty);
     });
   });
 

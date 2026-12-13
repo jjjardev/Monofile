@@ -2,6 +2,18 @@
 // The page is trusted host code served on the per-app origin; user Python
 // runs only inside the worker and reaches storage via the relay shim.
 
+/// Parses assets/pyodide/SHA256SUMS.txt (hex hash plus filename lines).
+Map<String, String> parseSha256Sums(String text) {
+  final out = <String, String>{};
+  for (final line in text.split('\n')) {
+    final parts = line.trim().split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].length == 64) {
+      out[parts[1].replaceAll('*', '')] = parts[0].toLowerCase();
+    }
+  }
+  return out;
+}
+
 String _esc(String s) => s
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -29,7 +41,7 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
       if(d.t==='bridge.req'){
         var method=d.method, args=d.args||{};
         var p;
-        try{ monofile._rawCall('log',{level:'info',message:'bridge.req '+method+' args='+JSON.stringify(args).slice(0,180)}); }catch(e){}
+        try{ var safe=method; if(args&&args.sql) safe+=' sql='+String(args.sql).replace(/'([^']|'')*'/g,"''").slice(0,120); else if(args) safe+=' keys='+Object.keys(args).join(','); monofile._rawCall('log',{level:'info',message:'bridge.req '+safe}); }catch(e){}
         if(method==='js.call'){
           var fn=handlers[args.name];
           p = fn ? Promise.resolve().then(function(){ return fn.apply(null, args.args||[]); })

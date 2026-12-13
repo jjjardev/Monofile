@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -124,11 +125,25 @@ class _RunnerScreenState extends State<RunnerScreen>
         "img-src data: blob:$extra; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
   }
 
+  Map<String, String>? _pySums;
+
+  // Runtime integrity check for the bundled Pyodide payload (D18/D85):
+  // bytes are SHA-256-verified against assets/pyodide/SHA256SUMS.txt
+  // before first serve in this session; a mismatch fails closed.
   Future<Uint8List> _pyAsset(String name) async {
     final cached = _pyAssets[name];
     if (cached != null) return cached;
     final data = await rootBundle.load('assets/pyodide/$name');
     final bytes = data.buffer.asUint8List();
+    _pySums ??= parseSha256Sums(
+        await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'));
+    final expected = _pySums![name];
+    if (expected != null && sha256.convert(bytes).toString() != expected) {
+      _log('py asset integrity FAILED: $name (refusing to serve)');
+      // Fail closed: an empty body makes the worker load fail visibly in
+      // the console instead of executing unverified runtime code.
+      return Uint8List(0);
+    }
     _pyAssets[name] = bytes;
     return bytes;
   }
@@ -918,7 +933,10 @@ window.monofile = (() => {
     return r;
   }
   window.addEventListener('error', function(e) {
-    try { window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'error', message: String(e.message || 'script error')}}); } catch (err) {}
+    try { var m = String(e.message || 'script error'); if (e.lineno) m += ' (line ' + e.lineno + (e.colno ? ':' + e.colno : '') + ')'; window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'error', message: m}}); } catch (err) {}
+  });
+  window.addEventListener('unhandledrejection', function(e) {
+    try { var r = e.reason; window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'error', message: 'unhandled rejection: ' + String(r && r.message || r)}}); } catch (err) {}
   });
   setInterval(function() {
     try { window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'ping', message: 'ping'}}); } catch (err) {}
@@ -1051,6 +1069,9 @@ window.monofile = (() => {
                 }
               },
               onConsoleMessage: (_, msg) {
+                // This plugin's ConsoleMessage carries no line number;
+                // uncaught-error line numbers come via the shim's
+                // window error listener (e.lineno) below.
                 if (msg.message.isNotEmpty) _log('console: ${msg.message}');
               },
               onRenderProcessGone: (_, _) {

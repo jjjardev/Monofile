@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | FROZEN (revision 8) |
-| Decisions | 84 (D1 to D84), 1 OPEN |
+| Status | FROZEN (revision 9) |
+| Decisions | 85 (D1 to D85), 1 OPEN |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -276,6 +276,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D82 [DECIDED] Python network via host-mediated monofile.net.post/sleep only, approved-host allowlist enforced host-side (no Python sockets); approved hosts may also serve images (CSP img-src follows the approved list)
 - D83 [DECIDED] Bundled first-use sample: Isekai Indexer (hybrid UI + CLI port) ships in assets/samples; empty-library state offers install through the standard intake confirm (tap + nutrition-label approval), never auto-installed
 - D84 [DECIDED] Builder Convert variant: paste an existing HTML/Python/hybrid file and get a prompt that converts it to Monofile format (header, manifest, bridge storage, declared hosts, stdlib-only Python), ending with a user notes slot
+- D85 [DECIDED] PT-4 deviation accepted for closed testing: Pyodide ships hash-pinned inside the AAB base and is SHA-256-verified at runtime before first serve (fail-closed), instead of Play Asset Delivery; PAD deferred to production packaging. Play dynamic-code policy review documented in PLAY_POLICY_REVIEW.md before production submission (D61). Console JS errors carry line numbers via shim error listeners; bridge log lines never include parameter values (D67 redaction)
 
 ## 7. Acceptance Criteria
 
@@ -301,7 +302,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - PT-2. Python steady-state cold-start (worker boot, payload already unpacked) MUST be under 5 seconds on the spike-recorded device, or the spike gate defers Python; first-use payload preparation MUST be measured and reported with no gate value until the spike records a baseline. (D39) (D16) (D61)
 - PT-5. A snapshot of a 10 MB app database MUST complete in under 2 seconds on the spike-recorded device without blocking the UI. (D60) (D67)
 - PT-3. The Monofile Builder core-plus-tail prompt text SHOULD stay at about 1500 whitespace-separated words or fewer per variant block, counted mechanically over the shipped prompt asset. (D46) (D65)
-- PT-4. The Python payload MUST ship via AAB asset delivery rather than inflating the base install beyond the bundled core. (D18)
+- PT-4. The Python payload MUST ship via AAB asset delivery rather than inflating the base install beyond the bundled core. (D18) Amended by D85: for closed testing the payload ships hash-pinned in the AAB base with runtime SHA-256 verification; asset delivery is deferred to the production packaging decision.
 
 ## 9. Design Conventions
 
