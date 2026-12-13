@@ -3,13 +3,13 @@
 <!-- Monofile-Builder: 1
 Intent: Browse the offline isekai anime catalogue synced from AniList, with bookmarks and themes
 App-Id: com.jjjardev.isekaiindexer
-App-Version: 1.0
+App-Version: 1.1.4
 Schema-Version: 12
 Permissions: none
 Network: allowlist: graphql.anilist.co, s4.anilist.co
-Changelog: 1.0 hybrid UI over the CLI port database
+Changelog: 1.0 hybrid UI over the CLI port database; 1.1 mobile-native layout (3-column poster grid, collapsed filters, tap poster to open)
 -->
-<script type="application/json" id="monofile-manifest">{"id":"com.jjjardev.isekaiindexer","name":"Isekai Index","version":"1.0","minHost":"1.0","runtime":["html","python"],"permissions":[],"network":{"mode":"allowlist","allowlist":["graphql.anilist.co","s4.anilist.co"]},"schema":{"version":12,"migrations":[{"to":1,"sql":"CREATE TABLE anime (id INTEGER PRIMARY KEY, id_mal INTEGER, title_romaji TEXT, title_english TEXT, title_native TEXT, title_preferred TEXT, synonyms TEXT, description TEXT, type TEXT, format TEXT, status TEXT, season TEXT, season_year INTEGER, season_int INTEGER, episodes INTEGER, duration INTEGER, country TEXT, is_licensed INTEGER, source TEXT, hashtag TEXT, average_score INTEGER, mean_score INTEGER, popularity INTEGER, favourites INTEGER, trending INTEGER, is_adult INTEGER, start_date TEXT, end_date TEXT, site_url TEXT, cover_image TEXT, banner_image TEXT, isekai_tag_rank INTEGER, genres TEXT, tags TEXT, rankings TEXT, external_links TEXT, streaming_episodes TEXT, studios TEXT, characters TEXT, staff TEXT, raw_json TEXT, content_hash TEXT, fetched_at TEXT, source_updated_at INTEGER);"},{"to":2,"sql":"CREATE INDEX idx_anime_rank ON anime(isekai_tag_rank);"},{"to":3,"sql":"CREATE INDEX idx_anime_pop ON anime(popularity);"},{"to":4,"sql":"CREATE INDEX idx_anime_year ON anime(season_year);"},{"to":5,"sql":"CREATE INDEX idx_anime_start_date ON anime(start_date);"},{"to":6,"sql":"CREATE INDEX idx_anime_hash ON anime(content_hash);"},{"to":7,"sql":"CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT);"},{"to":8,"sql":"CREATE TABLE user_state (key TEXT PRIMARY KEY, value TEXT);"},{"to":9,"sql":"CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);"},{"to":10,"sql":"CREATE TABLE anime_fts (rowid INTEGER PRIMARY KEY, title TEXT, description TEXT, genres TEXT, synonyms TEXT);"},{"to":11,"sql":"INSERT INTO meta(key, value) VALUES ('schema', '1');"},{"to":12,"sql":"INSERT INTO meta(key, value) VALUES ('fts', 'like');"}]}}</script>
+<script type="application/json" id="monofile-manifest">{"id":"com.jjjardev.isekaiindexer","name":"Isekai Index","version":"1.1.4","minHost":"1.0","runtime":["html","python"],"permissions":[],"network":{"mode":"allowlist","allowlist":["graphql.anilist.co","s4.anilist.co"]},"schema":{"version":12,"migrations":[{"to":1,"sql":"CREATE TABLE anime (id INTEGER PRIMARY KEY, id_mal INTEGER, title_romaji TEXT, title_english TEXT, title_native TEXT, title_preferred TEXT, synonyms TEXT, description TEXT, type TEXT, format TEXT, status TEXT, season TEXT, season_year INTEGER, season_int INTEGER, episodes INTEGER, duration INTEGER, country TEXT, is_licensed INTEGER, source TEXT, hashtag TEXT, average_score INTEGER, mean_score INTEGER, popularity INTEGER, favourites INTEGER, trending INTEGER, is_adult INTEGER, start_date TEXT, end_date TEXT, site_url TEXT, cover_image TEXT, banner_image TEXT, isekai_tag_rank INTEGER, genres TEXT, tags TEXT, rankings TEXT, external_links TEXT, streaming_episodes TEXT, studios TEXT, characters TEXT, staff TEXT, raw_json TEXT, content_hash TEXT, fetched_at TEXT, source_updated_at INTEGER);"},{"to":2,"sql":"CREATE INDEX idx_anime_rank ON anime(isekai_tag_rank);"},{"to":3,"sql":"CREATE INDEX idx_anime_pop ON anime(popularity);"},{"to":4,"sql":"CREATE INDEX idx_anime_year ON anime(season_year);"},{"to":5,"sql":"CREATE INDEX idx_anime_start_date ON anime(start_date);"},{"to":6,"sql":"CREATE INDEX idx_anime_hash ON anime(content_hash);"},{"to":7,"sql":"CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT);"},{"to":8,"sql":"CREATE TABLE user_state (key TEXT PRIMARY KEY, value TEXT);"},{"to":9,"sql":"CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);"},{"to":10,"sql":"CREATE TABLE anime_fts (rowid INTEGER PRIMARY KEY, title TEXT, description TEXT, genres TEXT, synonyms TEXT);"},{"to":11,"sql":"INSERT INTO meta(key, value) VALUES ('schema', '1');"},{"to":12,"sql":"INSERT INTO meta(key, value) VALUES ('fts', 'like');"}]}}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Isekai Index — A Catalogue of Another Worlds</title>
@@ -111,6 +111,58 @@ body:has(.detail.open)::before{content:"";position:fixed;inset:0;background:rgba
 .empty{font:13px var(--serif);color:var(--sub)}
 @media(max-width:900px){.layout{display:flex;flex-direction:column}.sidebar{order:-1;border-left:0;border-top:0;border-bottom:1px solid var(--ink);min-height:auto;padding:10px 18px;display:grid;grid-template-columns:auto minmax(60px,1fr) auto;align-items:center;column-gap:12px}.sidebar h2{grid-column:1;grid-row:1;margin:0}.sidebar #watchedcount{grid-column:3;grid-row:1;white-space:nowrap}.sidebar .kicker{display:none}.sidebar .threshold{grid-column:2;grid-row:1;margin:0}.saved{display:none}.toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.cell:first-child{grid-column:1/-1}.cell:last-child .seg{max-width:320px}.masthead,.browse,.detail{padding-left:18px;padding-right:18px}}
 @media(max-width:600px){.masthead{padding:20px 18px 16px}.mast-top{display:block}h1{font-size:clamp(34px,10vw,44px);white-space:nowrap}.dek{max-width:none}.syndex{margin-top:16px;min-width:0;text-align:left;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;row-gap:2px;align-items:center}.syndex .syncbtn{grid-row:1 / span 2}.themebar{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}.themebar::-webkit-scrollbar{height:3px}.themebar::-webkit-scrollbar-thumb{background:var(--line)}.themebar button{flex:0 0 auto}.saved .star{width:44px;height:44px;line-height:42px}}
+/* Mobile-native layout (<=900px): compact chrome, 3 poster columns so
+   6-9 series are visible per screen. Desktop newspaper layout above is
+   unchanged. Details/summary collapses advanced filters (no JS needed);
+   on desktop display:contents lets the cells rejoin the toolbar grid. */
+@media(min-width:901px){.morefilters{display:contents}.morefilters>summary{display:none}}
+@media(max-width:900px){
+ .masthead{padding:10px 14px 6px}
+ .mast-top{display:block}
+ .syndex{display:flex;align-items:center;gap:8px;margin-top:8px;text-align:left}
+ #stamp{margin-left:auto;white-space:nowrap;font-size:10px}
+ #syncmsg{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .seg{gap:2px}
+ .seg button{text-align:center}
+ .toolbar>.cell:has(#viewFilter){grid-row:3;grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:6px 12px}
+ .toolbar>.cell:has(#viewFilter) .lbl{display:inline;margin:0}
+ .toolbar>.cell:has(#viewFilter) .seg{flex:1}
+ .kicker,.dek{display:none}
+ h1{font-size:24px;margin:0;white-space:nowrap}
+ .syndex{margin-left:auto;text-align:right;min-width:0;gap:2px}
+ .syncbtn{padding:8px 10px}
+ #stamp{font-size:10px}
+ #syncmsg{font-size:9px}
+ .themebar{margin-top:6px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px}
+ .themebar button{flex:0 0 auto;font-size:9px;padding:4px 2px}
+ .toolbar{grid-template-columns:repeat(3,minmax(0,1fr));position:sticky;top:0;z-index:6;background:var(--paper)}
+ .toolbar .cell{padding:6px 8px}
+ .toolbar .cell:first-child{grid-column:1/-1}
+ .cell input,.cell select{font-size:13px;height:30px}
+ .seg button{font-size:9px;letter-spacing:.04em;text-align:center}
+ .seg button::after{content:none}
+ .morefilters{grid-column:1/-1;grid-row:4;border-top:1px solid var(--line)}
+ .morefilters>summary{padding:7px 12px;font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:var(--sub);cursor:pointer;list-style:none}
+ .morefilters>summary::-webkit-details-marker{display:none}
+ .moregrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .moregrid .cell:first-child{grid-column:auto}
+ .layout{display:block}
+ .sidebar{display:none}
+ .browse{padding:10px 10px 48px}
+ .count-line{margin-bottom:8px}
+ #grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 8px;border:0}
+ .entry{padding:0;border:0;background:transparent;cursor:pointer}
+ .entry:hover,.entry:focus-within{background:transparent;box-shadow:none}
+ .plate{border-radius:6px}
+ .no{display:none}
+ .name{font-size:12px;line-height:1.25;min-height:2.5em;margin-top:5px}
+ .meta{display:none}
+ .star{top:5px;right:5px;width:34px;height:34px;line-height:32px;font-size:17px;border-radius:6px}
+ #sentinel{padding:16px}
+ .detail{padding:18px 16px 60px}
+ .detail h2{font-size:26px}
+ #dbody>.plate{width:140px}
+}
 </style></head><body data-theme="newsprint"><div id="srStatus" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 <header class="masthead">
  <div class="mast-top">
@@ -126,10 +178,12 @@ body:has(.detail.open)::before{content:"";position:fixed;inset:0;background:rgba
  <div class="cell"><label for="q">Search the index</label><div class="qwrap"><input id="q" placeholder="title, synopsis, genre…" autocomplete="off"><button id="qclear" type="button" aria-label="Clear search" hidden>×</button></div></div>
  <div class="cell"><label for="sort">Order</label><select id="sort"><option value="popularity" selected>popularity</option><option value="relevance">relevance</option><option value="score">score</option><option value="favourites">favourites</option><option value="newest">newest</option><option value="id">accession</option></select></div>
  <div class="cell"><label for="format">Format</label><select id="format"><option value="">all</option><option>TV</option><option>MOVIE</option><option>ONA</option><option>OVA</option><option>SPECIAL</option></select></div>
+ <details class="morefilters"><summary>More filters · year · rank · score</summary><div class="moregrid">
  <div class="cell"><label for="year">Year</label><input id="year" type="number" min="1900" max="2100" placeholder="—"></div>
  <div class="cell"><label for="min_rank">Isekai rank</label><input id="min_rank" type="number" min="0" max="100" placeholder="—"></div>
  <div class="cell"><label for="min_score">Score ≥</label><input id="min_score" type="number" min="0" max="100" placeholder="—"></div>
- <div class="cell"><span class="lbl" id="viewlbl">View</span><div class="seg" id="viewFilter" role="radiogroup" aria-labelledby="viewlbl"><button type="button" data-view="unentered" class="on" role="radio" aria-checked="true" tabindex="0">Unentered</button><button type="button" data-view="entered" role="radio" aria-checked="false" tabindex="-1">Entered</button><button type="button" data-view="all" role="radio" aria-checked="false" tabindex="-1">All</button></div></div>
+ </div></details>
+ <div class="cell"><span class="lbl" id="viewlbl">View</span><div class="seg" id="viewFilter" role="radiogroup" aria-labelledby="viewlbl"><button type="button" data-view="unentered" data-short="Unent." class="on" role="radio" aria-checked="true" tabindex="0">Unentered</button><button type="button" data-view="entered" data-short="Entered" role="radio" aria-checked="false" tabindex="-1">Entered</button><button type="button" data-view="all" data-short="All" role="radio" aria-checked="false" tabindex="-1">All</button></div></div>
 </div>
 <div class="layout">
  <main class="browse">
@@ -296,6 +350,7 @@ function leavesViewFor(add){return (add&&view==='unentered')||(!add&&view==='ent
 function star(a){return makeStar(a,(add,b)=>afterToggle(a,add,b));}
 function card(a){
   const c=el('article','entry');c.dataset.id=String(a.id);c.append(plate(a));
+  c.onclick=e=>{if(!e.target.closest('.star,.openrec'))openDetail(a.id);};
   const title=a.title_preferred||a.title_romaji||a.title_english||'untitled';
   const open=el('button','openrec');open.type='button';
   open.setAttribute('aria-label','Open record: '+title);
