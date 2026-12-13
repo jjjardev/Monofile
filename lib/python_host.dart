@@ -39,6 +39,8 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
         }
         p.then(function(res){ worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res}); })
          .catch(function(err){ worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)}); });
+      } else if(d.t==='out'||d.t==='err'){
+        try{ monofile._rawCall('log',{level:d.t==='err'?'error':'info',message:'python: '+d.s}); }catch(e){}
       } else if(d.t==='callres'){
         var pr=pending.get(d.id);
         if(pr){ pending.delete(d.id); if(d.ok) pr.res(d.result); else pr.rej(new Error(d.error||'python call failed')); }
@@ -109,6 +111,7 @@ let py = null;
 let loadPromise = null;
 const pending = new Map();
 let seq = 0;
+let callChain = Promise.resolve();
 function relay(method, args) {
   const id = ++seq;
   // Python sends args as a JSON string (see _call in the bootstrap):
@@ -175,11 +178,17 @@ const BOOTSTRAP = [
   "class _JS:",
   "    def call(self, name, args=None):",
   "        return _call('js.call', {'name': name, 'args': list(args or [])})",
+  "class _Net:",
+  "    def post(self, url, body='', headers=None, timeout=30, method='POST'):",
+  "        return _call('net.post', {'url': url, 'method': method, 'headers': headers or {}, 'body': body, 'timeout': timeout})",
+  "    def sleep(self, seconds):",
+  "        return _call('net.sleep', {'seconds': float(seconds)})",
   "class _Monofile:",
   "    db = _DB()",
   "    kv = _KV()",
   "    ui = _UI()",
   "    js = _JS()",
+  "    net = _Net()",
   "    def notify(self, title, body=''):",
   "        return _call('notify', {'title': title, 'body': body})",
   "    def transaction(self): return _Tx()",
@@ -207,6 +216,9 @@ self.onmessage = async function (e) {
     return;
   }
   if (d.t === "call") {
+    // Serialize calls: concurrent runPythonAsync invocations share globals
+    // (_call_name/_r/_err) and clobber each other (startup stats+state race).
+    callChain = callChain.then(async function () {
     try {
       py.globals.set("_call_name", d.name);
       py.globals.set("_call_args", py.toPy(d.args || []));
@@ -215,15 +227,23 @@ self.onmessage = async function (e) {
       if (err) {
         self.postMessage({ t: "callres", id: d.id, ok: false, error: String(err) });
       } else {
-        let plain = out;
-        if (out !== null && typeof out === "object") {
-          try { plain = py.toJs(out, { dict_converter: Object.fromEntries }); } catch (e) { plain = null; }
+        // Pyodide hands back JS Maps/Arrays for Python dicts/lists;
+        // deep-convert to plain objects so postMessage + page code see
+        // ordinary JSON shapes (py.toJs nulls JS-native values).
+        function plainify(v) {
+          if (v instanceof Map) { const o = {}; v.forEach(function (val, k) { o[k] = plainify(val); }); return o; }
+          if (Array.isArray(v)) return v.map(plainify);
+          if (v !== null && typeof v === "object" && typeof v.toJs === "function") {
+            try { return plainify(v.toJs({ dict_converter: Object.fromEntries })); } catch (e) { return null; }
+          }
+          return v === undefined ? null : v;
         }
-        self.postMessage({ t: "callres", id: d.id, ok: true, result: plain === undefined ? null : plain });
+        self.postMessage({ t: "callres", id: d.id, ok: true, result: plainify(out) });
       }
     } catch (err) {
       self.postMessage({ t: "callres", id: d.id, ok: false, error: String(err && err.message || err) });
     }
+    });
     return;
   }
   if (d.t !== "init") return;

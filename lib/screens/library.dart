@@ -450,6 +450,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ..version = manifest?.version ?? meta.version
       ..schemaVersion = newSchema
       ..manifestId = manifest?.id ?? meta.manifestId
+      ..format = detectFormat(code).name
       ..lastOpenedAt = DateTime.now();
     await store.save();
     if (mounted) {

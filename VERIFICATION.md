@@ -31,6 +31,21 @@ captured with uitap.py during the session (kept outside the repo).
 | Hybrid JS <-> Python (py.call, js.call, transaction+executemany) | ✅ Hybrid Calc (`TOTAL 42!`, 2 rows/run) |
 | Notifications (system permission prompt, shade entry id 1001) | ✅ |
 
+## Addendum 2026-12-13 (isekai hybrid UI + host bridge fixes)
+
+- `flutter analyze` — No issues found; `flutter test` — 27/27 passed
+- Hybrid worker calls serialized in `lib/python_host.dart` (concurrent
+  `py.call` invocations clobbered shared globals: startup stats/state race)
+- Runner reloads the page after host approval (`lib/screens/runner.dart`)
+  and gates WebView creation until preparation finishes (blank-page race)
+- Python host fetch `monofile.net.post/sleep` (allowlist-enforced, D82)
+  documented in the Python/Hybrid Builder prompt tails
+- Device (same TECNO KL6): Isekai Index hybrid UI upgraded in place,
+  synced DB preserved (1018 worlds); stats stamp real counts; cover
+  posters load from s4.anilist.co after host approval; detail view,
+  bookmark star, and theme persist across reload; SYNC INDEX smoke
+  completes ("INDEX UP TO DATE")
+
 ## Open loops (honest)
 
 - First-run Pyodide load ~9.4s on this device; warm runs 0.2s (PT-2 split, D81)

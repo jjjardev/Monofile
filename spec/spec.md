@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | FROZEN (revision 5) |
-| Decisions | 81 (D1 to D81), 1 OPEN |
+| Status | FROZEN (revision 6) |
+| Decisions | 82 (D1 to D82), 1 OPEN |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -130,7 +130,7 @@ Hybrid detection follows the canonical form: an HTML file embedding a Python scr
 3.30. v1 ships the New-HTML and Improve variants; New-Python and Hybrid tails MUST ship with the gated Python phase and MUST NOT be offered while that runtime is absent. (D15) (D46)
 
 ### 3.8 Python phase (gated)
-3.31. Python MUST execute as Pyodide (CPython-to-WASM) inside a module worker, stdlib subset only, with threading/sockets/ssl-class limitations documented in the prompt tail. Stdlib CLI tools are supported in one-shot mode (section 3.8 CLI rules below); curses/TTY programs, subprocess, and network sockets remain unsupported. (D17) (D5) (D70) (D71)
+3.31. Python MUST execute as Pyodide (CPython-to-WASM) inside a module worker, stdlib subset only, with threading/sockets/ssl-class limitations documented in the prompt tail. Stdlib CLI tools are supported in one-shot mode (section 3.8 CLI rules below); curses/TTY programs, subprocess, and network sockets remain unsupported. (D17) (D5) (D70) (D71) Host-mediated fetch for Python is provided by D82 (`monofile.net.post`/`sleep`, approved-hosts only); Python itself still has no sockets.
 3.32. The Pyodide payload MUST be bundled hash-pinned in the AAB or delivered via Play Asset Delivery, unpacked once per payload version and integrity-verified (SHA-256 manifest) before first use per host version; the host MUST NOT fetch runtime code from a private CDN. (D18) (D67)
 3.33. Python MUST be feature-gated on WebView WASM/module-worker support; on unsupported WebViews the file MUST fail with a plain-language console message, never a crash. (D21) (D16)
 3.34. Python ships only if the spike records steady-state cold-start under 5 seconds and acceptable memory on a named mid-range Android device, with the exact device model, Android version, and WebView version recorded in the evidence bundle; first-use payload preparation time MUST be measured and reported separately. The spike MUST additionally pass a CLI smoke test (stdlib argparse tool reading stdin, writing stdout, and writing one row through the bridge) on the same device. Otherwise Python (including CLI support) defers to a later release. (D16) (D39) (D61) (D65) (D77)
@@ -271,6 +271,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D80 [DELEGATED] Context-light copy = short diagnose-and-fix prompt (app name/version/schema line only, assumes the AI already has the file in context) plus the full console log, copied on explicit user tap only
 
 - D81 [DECIDED] Python spike outcome recorded: TECNO KL6 / Android 14 / WebView 159; first-load 9.4s (reported separately per PT-2), warm steady-state run 0.2s; AC-14 CLI smoke passes end-to-end including one bridge DB row per run (3 rows verified in app.db). Pyodide 314.0.8 pinned (assets/pyodide/SHA256SUMS.txt) with run_sync relay; hybrid runtime remains phase-later
+- D82 [DECIDED] Python network via host-mediated monofile.net.post/sleep only, approved-host allowlist enforced host-side (no Python sockets); approved hosts may also serve images (CSP img-src follows the approved list)
 
 ## 7. Acceptance Criteria
 

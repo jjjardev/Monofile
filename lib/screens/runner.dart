@@ -44,6 +44,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   final ScrollController _consoleScroll = ScrollController();
   DateTime _lastPing = DateTime.now();
   bool _loaded = false;
+  bool _prepared = false;
   bool _killDialogOpen = false;
   bool _permissionsChecked = false;
   bool _thumbDone = false;
@@ -92,7 +93,11 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     app.lastOpenedAt = DateTime.now();
     await widget.store.save();
-    if (mounted) setState(() {});
+    // Gate WebView creation on preparation: creating it earlier serves an
+    // empty document (blank page race on reopen).
+    if (mounted) {
+      setState(() => _prepared = true);
+    }
     _checkPermissions();
   }
 
@@ -102,16 +107,22 @@ class _RunnerScreenState extends State<RunnerScreen>
     final connect = hosts.isEmpty
         ? "'none'"
         : hosts.map((h) => 'https://$h wss://$h').join(' ');
+    final imgs = hosts.map((h) => 'https://$h').join(' ');
     return "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; "
+        "img-src data: blob: $imgs; font-src data:; media-src data: blob:; worker-src blob:; "
         "connect-src $connect; object-src 'none'; base-uri 'none'; form-action 'self'";
   }
 
   // CSP for the host-generated Python page (trusted code, worker + wasm).
-  String _pyCsp() =>
-      "default-src 'none'; script-src 'self' monofile: 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
-      "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net; "
-      "img-src data:; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+  String _pyCsp() {
+    final hosts = app.approvedHosts.where(isValidHost).toList();
+    final extra = hosts.isEmpty
+        ? ''
+        : ' ${hosts.map((h) => 'https://$h').join(' ')}';
+    return "default-src 'none'; script-src 'self' monofile: 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
+        "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net$extra; "
+        "img-src data: blob:$extra; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+  }
 
   Future<Uint8List> _pyAsset(String name) async {
     final cached = _pyAssets[name];
@@ -200,10 +211,13 @@ class _RunnerScreenState extends State<RunnerScreen>
       app.deniedHosts =
           app.deniedHosts.where((h) => !missingHosts.contains(h)).toList();
       await widget.store.save();
-      // Rebuild served HTML so CSP connect-src reflects approvals.
+      // Rebuild served HTML so CSP connect-src reflects approvals, then
+      // reload: the running page still carries the pre-approval CSP
+      // (approved image hosts stay blocked until a reload).
       final code = await widget.store.codeFile(app).readAsString();
       _servedHtml = _buildServed(stripExportBlock(code));
       if (mounted) setState(() {});
+      _controller?.reload();
     } else if (ok == false) {
       app.deniedPermissions = {...app.deniedPermissions, ...missingPerms}.toList();
       app.deniedHosts = {...app.deniedHosts, ...missingHosts}.toList();
@@ -319,6 +333,12 @@ class _RunnerScreenState extends State<RunnerScreen>
           'method': method.substring(3),
           'args': args,
         });
+      case 'py.net.post':
+        return _netPost(args);
+      case 'py.net.sleep':
+        final secs = ((args['seconds'] as num?)?.toDouble() ?? 0).clamp(0, 120);
+        await Future<void>.delayed(Duration(milliseconds: (secs * 1000).round()));
+        return {'ok': true};
       case 'py.notify':
         return _notify(args);
       case 'notify':
@@ -465,6 +485,52 @@ class _RunnerScreenState extends State<RunnerScreen>
     _pyTxnFuture = null;
     _log('py db.rollback');
     return {'ok': true};
+  }
+
+  /// Host-side HTTP for Python (`monofile.net.post`): only hosts the user
+  /// approved in the manifest nutrition label may be contacted (D29/D57).
+  Future<dynamic> _netPost(Map<String, dynamic> args) async {
+    final uri = Uri.tryParse((args['url'] ?? '').toString());
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return {'error': 'bad url'};
+    }
+    if (!app.approvedHosts.contains(uri.host)) {
+      _log('network blocked: ${uri.host}');
+      return {'error': 'host not approved: ${uri.host}'};
+    }
+    final method = ((args['method'] ?? 'POST') as String).toUpperCase();
+    final body = (args['body'] ?? '').toString();
+    final headersIn =
+        (args['headers'] as Map?)?.cast<String, dynamic>() ?? {};
+    final timeoutSecs = ((args['timeout'] as num?)?.toInt() ?? 30).clamp(1, 120);
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.openUrl(method, uri);
+      headersIn.forEach((k, v) => req.headers.set(k, v.toString()));
+      if (body.isNotEmpty) req.write(body);
+      final resp = await req
+          .close()
+          .timeout(Duration(seconds: timeoutSecs));
+      final bytes = <int>[];
+      await for (final chunk in resp) {
+        bytes.addAll(chunk);
+        if (bytes.length > 2 * 1024 * 1024) break;
+      }
+      final headers = <String, String>{};
+      resp.headers.forEach((k, vs) => headers[k.toLowerCase()] = vs.join(','));
+      _log('net $method ${uri.host} -> ${resp.statusCode}');
+      return {
+        'status': resp.statusCode,
+        'headers': headers,
+        'text': utf8.decode(bytes, allowMalformed: true),
+      };
+    } catch (e) {
+      _log('net error: $e');
+      return {'error': e.toString()};
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<dynamic> _notify(Map<String, dynamic> args) async {
@@ -927,7 +993,9 @@ window.monofile = (() => {
           ),
         ],
       ),
-      body: Semantics(
+      body: !_prepared
+          ? const Center(child: CircularProgressIndicator())
+          : Semantics(
               label: '${app.name} app content',
               child: InAppWebView(
               initialSettings: InAppWebViewSettings(

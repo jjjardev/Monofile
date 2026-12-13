@@ -145,7 +145,11 @@ monofile.ui.text_input(label), .button(label), .slider(label,min,max),
 the value. CLI mode: read sys.argv, read sys.stdin.read() to EOF,
 print results to stdout, raise SystemExit(0) on success (non-zero on
 error); the host shows a console pane + finished banner. Never write
-files directly; persistent data goes through monofile.db only.
+files directly; persistent data goes through monofile.db only. Network
+only via monofile.net.post(url, body, headers, timeout, method), which
+returns {status, headers, text} and works solely to hosts the user
+approved in the manifest allowlist; monofile.net.sleep(seconds) waits
+between calls (slow, respectful polling). Python has no sockets.
 ''';
 
 const String hybridTail = r'''
@@ -154,8 +158,10 @@ HYBRID TAIL: one .html file; Python logic in
 be ["html","python"] in the manifest. JS calls Python:
 await monofile.py.call("function_name", argsObject); Python calls JS:
 monofile.js.call("function_name", argsObject). Both sides use the same
-monofile.db / monofile.kv bridge. Keep cross-language functions small
-and JSON-only (strings, numbers, booleans, lists, dicts).
+monofile.db / monofile.kv bridge. Python may also fetch via
+monofile.net.post(url, body, headers) to manifest-approved hosts only;
+monofile.net.sleep(seconds) waits between calls. Keep cross-language
+functions small and JSON-only (strings, numbers, booleans, lists, dicts).
 ''';
 
 const String bridgeReminder = r'''
