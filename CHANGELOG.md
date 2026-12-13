@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-13
+
 First packaged candidate. Highlights:
 
 - Library with search, tags, captured thumbnails, and last-opened sorting
