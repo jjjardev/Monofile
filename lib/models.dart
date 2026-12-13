@@ -134,6 +134,25 @@ class Manifest {
     this.schemaVersion = 0,
     this.migrations = const [],
   });
+
+  /// Canonical manifest JSON — the ONE serialization used by every
+  /// prompt builder (Stage-2: replaces two divergent hand-built maps,
+  /// one of which fabricated a stub manifest for Improve prompts).
+  Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
+        'name': name,
+        'version': version,
+        'minHost': minHost,
+        'runtime': runtime,
+        'permissions': permissions,
+        'network': {'mode': 'allowlist', 'allowlist': networkAllowlist},
+        'schema': {
+          'version': schemaVersion,
+          'migrations': [
+            for (final m in migrations) {'to': m.to, 'sql': m.sql},
+          ],
+        },
+      };
 }
 
 Manifest manifestFromMap(Map<String, dynamic> j) {
@@ -251,7 +270,20 @@ bool minHostAllowed(String required, String host) {
 
 /// Host version for the minHost gate (D62) and user-facing banner.
 /// Bump together with pubspec.yaml on every release.
-const String kHostVersion = '1.1.0';
+const String kHostVersion = '1.2.0';
+
+/// Plain-language label for a stored format string (DC-2 glossary).
+String formatLabel(String format) => switch (format) {
+      'python' => 'Python app',
+      'hybrid' => 'Hybrid app',
+      _ => 'HTML app',
+    };
+
+/// Plain-language label for a permission string (DC-2 glossary).
+String permissionLabel(String permission) => switch (permission) {
+      'notifications' => 'Notifications',
+      _ => permission,
+    };
 
 /// Maximum rows materialized from one bridge read; larger results are
 /// truncated (Stage-0 DoS cap: an unbounded recursive CTE must not OOM
@@ -584,6 +616,10 @@ class AppMeta {
   List<String> deniedPermissions; // explicitly denied at install/first run (U1)
   List<String> deniedHosts;
 
+  /// Epoch ms of the last "Ask later" permission snooze (Stage-2):
+  /// zero = never snoozed. The runner re-asks after 7 days.
+  int permissionsAskedAtMs;
+
   AppMeta({
     required this.uuid,
     this.manifestId,
@@ -601,6 +637,7 @@ class AppMeta {
     this.approvedHosts = const [],
     this.deniedPermissions = const [],
     this.deniedHosts = const [],
+    this.permissionsAskedAtMs = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -619,6 +656,7 @@ class AppMeta {
         'approvedHosts': approvedHosts,
         'deniedPermissions': deniedPermissions,
         'deniedHosts': deniedHosts,
+        'permissionsAskedAtMs': permissionsAskedAtMs,
       };
 
   factory AppMeta.fromJson(Map<String, dynamic> j) => AppMeta(
@@ -641,5 +679,8 @@ class AppMeta {
             (((j['deniedPermissions'] as List?) ?? []).map((e) => e.toString()).toList()),
         deniedHosts:
             (((j['deniedHosts'] as List?) ?? []).map((e) => e.toString()).toList()),
+        permissionsAskedAtMs: j['permissionsAskedAtMs'] is num
+            ? (j['permissionsAskedAtMs'] as num).toInt()
+            : int.tryParse(j['permissionsAskedAtMs']?.toString() ?? '') ?? 0,
       );
 }

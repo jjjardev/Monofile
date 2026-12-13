@@ -15,6 +15,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../export_block.dart';
 import '../models.dart';
+import '../theme/app_tokens.dart';
 import '../prompt_kit.dart';
 import '../python_host.dart';
 import '../storage.dart';
@@ -241,26 +242,63 @@ class _RunnerScreenState extends State<RunnerScreen>
         .where((h) =>
             !app.approvedHosts.contains(h) && !app.deniedHosts.contains(h))
         .toList();
+    // "Ask later" snoozes for 7 days instead of re-nagging every open.
+    final snoozed = app.permissionsAskedAtMs > 0 &&
+        DateTime.now().millisecondsSinceEpoch - app.permissionsAskedAtMs <
+            const Duration(days: 7).inMilliseconds;
+    if (snoozed) return;
     if (missingPerms.isEmpty && missingHosts.isEmpty) return;
     if (!mounted) return;
-    final ok = await showDialog<bool>(
+    final ok = await showDialog<dynamic>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${app.name} asks for:'),
-        content: Text([
-          if (missingPerms.isNotEmpty)
-            'Permissions: ${missingPerms.join(', ')}',
-          if (missingHosts.isNotEmpty)
-            'Network hosts: ${missingHosts.join(', ')}',
-          '',
-          'Approving reloads the app so the new access takes effect.',
-          'You can change this anytime from the ⋮ menu beside the app in your library. Denying is safe: the app still runs offline.',
-        ].join('\n')),
+        title: Text('${app.name} would like to:'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final p in missingPerms)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.notifications_outlined, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Text(
+                              '${permissionLabel(p)}: show system notifications')),
+                    ],
+                  ),
+                ),
+              if (missingHosts.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.language, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Text(
+                              'Contact ${missingHosts.join(', ')} over the network')),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 4),
+              const Text(
+                  'Approving reloads the app so the new access takes effect. You can change this anytime beside the app in your library. Denying is safe: the app still runs offline, with network features limited.'),
+            ],
+          ),
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () => Navigator.pop(ctx, 'later'),
               child: const Text('Ask later')),
           TextButton(
+              style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(ctx).colorScheme.error),
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Deny')),
           FilledButton(
@@ -269,7 +307,13 @@ class _RunnerScreenState extends State<RunnerScreen>
         ],
       ),
     );
+    if (ok == 'later') {
+      app.permissionsAskedAtMs = DateTime.now().millisecondsSinceEpoch;
+      await widget.store.save();
+      return;
+    }
     if (ok == true) {
+      app.permissionsAskedAtMs = 0;
       app.approvedPermissions = {...app.approvedPermissions, ...missingPerms}.toList();
       app.approvedHosts = {...app.approvedHosts, ...missingHosts}.toList();
       app.deniedPermissions =
@@ -917,16 +961,33 @@ class _RunnerScreenState extends State<RunnerScreen>
     });
   }
 
+  bool _fsChromeVisible = true;
+  Timer? _fsHideTimer;
+
+  /// Fullscreen chrome auto-hides after 3s idle and reappears on tap
+  /// (Stage-2: permanent pills occluded app content forever).
+  void _fsPoke() {
+    if (!_fullscreen) return;
+    setState(() => _fsChromeVisible = true);
+    _fsHideTimer?.cancel();
+    _fsHideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _fsChromeVisible = false);
+    });
+  }
+
   Future<void> _setFullscreen(bool value) async {
     setState(() => _fullscreen = value);
     if (value) {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      _fsPoke();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text(
-                'Full screen. Tap Exit (bottom-right) or press Back to leave.')));
+                'Full screen. Tap the screen for controls; Back exits.')));
       }
     } else {
+      _fsHideTimer?.cancel();
+      _fsChromeVisible = true;
       await SystemChrome.setEnabledSystemUIMode(
           SystemUiMode.edgeToEdge);
     }
@@ -943,9 +1004,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       builder: (ctx) => AlertDialog(
         title: Text(full ? 'Copy: file + prompt + log' : 'Copy: prompt + log'),
         content: SizedBox(
-          width: MediaQuery.of(ctx).size.width > 492
-              ? 460
-              : MediaQuery.of(ctx).size.width - 48,
+          width: dialogWidth(ctx),
           height: 170,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -984,6 +1043,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (full) {
       final code = await widget.store.codeFile(app).readAsString();
       final m = _manifest;
+      // ONE canonical serialization (Stage-2): the runner path used to
+      // hand-build this map while the Builder path fabricated a stub.
       final manifestJson = m == null
           ? jsonEncode({
               'name': app.name,
@@ -991,31 +1052,20 @@ class _RunnerScreenState extends State<RunnerScreen>
               'schemaVersion': app.schemaVersion,
               'manifestId': app.manifestId,
             })
-          : jsonEncode({
-              'id': m.id,
-              'name': m.name,
-              'version': m.version,
-              'minHost': m.minHost,
-              'runtime': m.runtime,
-              'permissions': m.permissions,
-              'network': {'allowlist': m.networkAllowlist},
-              'schema': {
-                'version': m.schemaVersion,
-                'migrations': m.migrations
-                    .map((x) => {'to': x.to, 'sql': x.sql})
-                    .toList(),
-              },
-            });
+          : jsonEncode(m.toJson());
       final schemaText = await widget.store.sampleSchemaAndRows(app);
+      // The user's message fills the Improve slot (single slot, ending
+      // the prompt body); the console log follows it (Stage-2 F-3:
+      // previously two competing slots shipped in one copy).
       text = buildConsolePromptFull(
         improvePrompt: buildImprovePrompt(
           code: code,
           manifestJson: manifestJson,
           schemaVersion: app.schemaVersion,
           schemaText: schemaText,
+          changeRequest: userMessage,
         ),
         consoleLog: log,
-        userMessage: userMessage,
       );
     } else {
       text = buildConsolePromptLight(
@@ -1123,13 +1173,61 @@ class _RunnerScreenState extends State<RunnerScreen>
                   TextButton.icon(
                     icon: const Icon(Icons.clear_all),
                     label: const Text('Clear'),
-                    onPressed: () {
+                    onPressed: () async {
+                      final confirm = await showDialog<bool>(
+                        context: ctx,
+                        builder: (dctx) => AlertDialog(
+                          title: const Text('Clear the console?'),
+                          content: const Text(
+                              'This deletes the log lines shown for this run. Copy-for-AI afterwards will only include newer lines.'),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(dctx, false),
+                                child: const Text('Keep log')),
+                            FilledButton(
+                                onPressed: () => Navigator.pop(dctx, true),
+                                child: const Text('Clear')),
+                          ],
+                        ),
+                      );
+                      if (confirm != true) return;
                       setState(() => _console.clear());
                       setSheet(() {});
                     },
                   ),
                 ],
               ),
+            ),
+            Expanded(
+              child: ValueListenableBuilder<int>(
+                valueListenable: _consoleRev,
+                builder: (context, value, child) {
+                final lines = errorsOnly
+                    ? _console.where(_isErrorLine).toList()
+                    : _console;
+                if (lines.isEmpty) {
+                  return Center(
+                      child: Text(
+                          errorsOnly ? 'No errors.' : 'No console output yet.'));
+                }
+                return SelectionArea(
+                  child: ListView.builder(
+                    controller: _consoleScroll,
+                    itemCount: lines.length,
+                    itemBuilder: (itemCtx, i) => Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 3),
+                      child: SelectableText(lines[i],
+                          style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 13,
+                              color: _isErrorLine(lines[i])
+                                  ? Theme.of(itemCtx).colorScheme.error
+                                  : null)),
+                    ),
+                  ),
+                );
+              }),
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
@@ -1155,9 +1253,7 @@ class _RunnerScreenState extends State<RunnerScreen>
                         if (mounted) {
                           _copyForAi(
                               full: true,
-                              logOverride: errorsOnly
-                                  ? _console.where(_isErrorLine).join('\n')
-                                  : null);
+                              logOverride: null);
                         }
                       },
                     ),
@@ -1174,42 +1270,13 @@ class _RunnerScreenState extends State<RunnerScreen>
                         if (mounted) {
                           _copyForAi(
                               full: false,
-                              logOverride: errorsOnly
-                                  ? _console.where(_isErrorLine).join('\n')
-                                  : null);
+                              logOverride: null);
                         }
                       },
                     ),
                   ),
                 ],
               ),
-            ),
-            Expanded(
-              child: ValueListenableBuilder<int>(
-                valueListenable: _consoleRev,
-                builder: (context, value, child) {
-                final lines = errorsOnly
-                    ? _console.where(_isErrorLine).toList()
-                    : _console;
-                if (lines.isEmpty) {
-                  return Center(
-                      child: Text(
-                          errorsOnly ? 'No errors.' : 'No console output yet.'));
-                }
-                return SelectionArea(
-                  child: ListView.builder(
-                    controller: _consoleScroll,
-                    itemCount: lines.length,
-                    itemBuilder: (_, i) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 2),
-                      child: SelectableText(lines[i],
-                          style: const TextStyle(
-                              fontFamily: 'monospace', fontSize: 13)),
-                    ),
-                  ),
-                );
-              }),
             ),
           ],
         ),
@@ -1267,6 +1334,7 @@ window.monofile = (() => {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     _watchdog?.cancel();
+    _fsHideTimer?.cancel();
     _progress.dispose();
     _consoleRev.dispose();
     _consoleScroll.dispose();
@@ -1325,10 +1393,29 @@ window.monofile = (() => {
         ),
       ),
       body: !_prepared
-          ? const Center(child: CircularProgressIndicator())
-          : Semantics(
-              label: '${app.name} app content',
-              child: InAppWebView(
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text('Preparing ${app.name}…'),
+                  if (app.format != 'html') ...[
+                    const SizedBox(height: 8),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        'Python apps load the bundled runtime on first run (a few seconds).',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            )
+          // No Semantics wrapper (Stage-2): the WebView exposes its own
+          // node tree; wrapping collapsed the app into one TalkBack node.
+          : InAppWebView(
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 allowFileAccess: false,
@@ -1531,34 +1618,59 @@ window.monofile = (() => {
                     data: Uint8List(0));
               },
             ),
-          ),
     );
+    // Back: exit fullscreen first, then walk the WebView's own history,
+    // and only leave the app when there is nowhere to go back to
+    // (Stage-2: previously Back always quit the runner).
     return PopScope(
-      canPop: !_fullscreen,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _fullscreen) _setFullscreen(false);
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (_fullscreen) {
+          _setFullscreen(false);
+          return;
+        }
+        final navigator = Navigator.of(context);
+        final c = _controller;
+        if (c != null && await c.canGoBack()) {
+          await c.goBack();
+          return;
+        }
+        if (mounted) navigator.pop();
       },
       child: _fullscreen
           ? Stack(
               children: [
-                scaffold,
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _fsPoke,
+                  child: scaffold,
+                ),
                 Positioned(
                   right: 12,
                   bottom: 12,
                   child: SafeArea(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _floatBtn(Icons.terminal, 'Console', _showConsole),
-                        const SizedBox(width: 8),
-                        _floatBtn(Icons.refresh, 'Reload', () {
-                          _lastPing = DateTime.now();
-                          _controller?.reload();
-                        }),
-                        const SizedBox(width: 8),
-                        _floatBtn(Icons.fullscreen_exit, 'Exit full screen',
-                            () => _setFullscreen(false)),
-                      ],
+                    child: AnimatedOpacity(
+                      opacity: _fsChromeVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 250),
+                      child: IgnorePointer(
+                        ignoring: !_fsChromeVisible,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _floatBtn(
+                                Icons.terminal, 'Console', _showConsole),
+                            const SizedBox(width: 8),
+                            _floatBtn(Icons.refresh, 'Reload', () {
+                              _lastPing = DateTime.now();
+                              _controller?.reload();
+                            }),
+                            const SizedBox(width: 8),
+                            _floatBtn(Icons.fullscreen_exit, 'Exit full screen',
+                                () => _setFullscreen(false)),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

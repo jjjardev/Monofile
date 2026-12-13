@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../export_block.dart';
 import '../models.dart';
 import '../storage.dart';
+import '../theme/app_tokens.dart';
 import 'prompt_kit_screen.dart';
 import 'runner.dart';
 
@@ -147,7 +148,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Paste AI output'),
         content: SizedBox(
-          width: 520,
+          width: dialogWidth(ctx),
           height: MediaQuery.of(context).size.height * 0.55,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -323,37 +324,87 @@ class _LibraryScreenState extends State<LibraryScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('Install $name?'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Source: $source'),
-              Text('Type: ${format.name} · Version ${manifest?.version ?? '1.0'}'),
-              if (embedded != null)
-                const Text('Includes saved data from the sender.'),
-              const SizedBox(height: 12),
-              const Text('Permissions',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              if (perms.isEmpty)
-                const Text('• None')
-              else
-                for (final p in perms) Text('• $p'),
-              const SizedBox(height: 8),
-              const Text('Network',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              if (hosts.isEmpty)
-                const Text('• Denied (fully offline)')
-              else
-                for (final h in hosts)
-                  Text(
-                      '• $h (needed to fetch this app\'s data and images; denying keeps it offline with those features limited)'),
-              const SizedBox(height: 12),
-              const Text(
-                  'Runs offline in its own sandbox with a private database. You can change permissions later in the app\'s ⋮ menu.'),
-              const SizedBox(height: 8),
-              Text('File fingerprint: ${hash.substring(0, 16)}…',
-                  style: Theme.of(ctx).textTheme.bodySmall),
-            ],
+          // Nutrition label as readable icon rows (Stage-2), scrollable
+          // at large font scales; provenance tucked into File details.
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${formatLabel(format.name)} · version ${manifest?.version ?? '1.0'}'),
+                if (embedded != null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text('Includes saved data from the sender.'),
+                  ),
+                const SizedBox(height: 14),
+                if (perms.isEmpty)
+                  const Row(children: [
+                    Icon(Icons.shield_outlined, size: 20),
+                    SizedBox(width: 10),
+                    Expanded(child: Text('No permissions requested')),
+                  ])
+                else
+                  for (final p in perms)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.notifications_outlined, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                              child: Text(
+                                  '${permissionLabel(p)}: this app may show system notifications')),
+                        ],
+                      ),
+                    ),
+                if (hosts.isEmpty)
+                  const Row(children: [
+                    Icon(Icons.wifi_off_outlined, size: 20),
+                    SizedBox(width: 10),
+                    Expanded(child: Text('No network access (fully offline)')),
+                  ])
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.language, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: Text(
+                                'Contact ${hosts.join(', ')} to fetch this app\'s data and images')),
+                      ],
+                    ),
+                  ),
+                if (hosts.isNotEmpty)
+                  const Text(
+                      'Denying network keeps the app offline; features that fetch data will be limited.'),
+                const SizedBox(height: 12),
+                const Text(
+                    'Runs in its own sandbox with a private database. You can change permissions later beside the app in your library.'),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  title: const Text('File details'),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Source: $source',
+                          style: Theme.of(ctx).textTheme.bodySmall),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                          'File ID (tells versions of this app apart): ${hash.substring(0, 16)}…',
+                          style: Theme.of(ctx).textTheme.bodySmall),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -362,7 +413,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (perms.isNotEmpty || hosts.isNotEmpty)
               TextButton(
                   onPressed: () => Navigator.pop(ctx, 'deny'),
-                  child: const Text('Install offline only')),
+                  child: const Text('Install without permissions')),
             FilledButton(
                 onPressed: () => Navigator.pop(ctx, 'approve'),
                 child: const Text('Install')),
@@ -634,11 +685,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _errorDialog(String title, String body) async {
     if (!mounted) return;
+    // Plain-language headline first; raw details collapsed behind an
+    // expander (DC-2: stack-ish text never leads the dialog).
+    final split = body.indexOf('\n\nDetails: ');
+    final lead = split >= 0 ? body.substring(0, split) : body;
+    final details = split >= 0 ? body.substring(split + 12) : null;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
-        content: Text(body),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(lead),
+              if (details != null)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  title: const Text('Details'),
+                  children: [
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: SelectableText(details)),
+                  ],
+                ),
+            ],
+          ),
+        ),
         actions: [
           FilledButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('OK'))
@@ -790,7 +865,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       builder: (ctx) => AlertDialog(
         title: Text('Roll back ${meta.name}?'),
         content: Text(
-            'This restores the snapshot from $whenText (database schema v${store.snapshotSchema(snap)}), taken before the last upgrade. Both app code and data return to that point; changes since then will be lost.'),
+            'This restores the snapshot from $whenText (saved-data version ${store.snapshotSchema(snap)}), taken before the last upgrade. Both app code and data return to that point; changes since then will be lost.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -902,9 +977,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (ctx, setLocal) => AlertDialog(
           title: Text('${meta.name} permissions'),
           content: SizedBox(
-            width: MediaQuery.of(ctx).size.width > 452
-                ? 420
-                : MediaQuery.of(ctx).size.width - 48,
+            width: dialogWidth(ctx),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -979,6 +1052,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _delete(AppMeta meta) async {
+    final messenger = ScaffoldMessenger.of(context);
     final scheme = Theme.of(context).colorScheme;
     final action = await showDialog<String>(
       context: context,
@@ -1019,12 +1093,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     if (action != 'delete') return;
-    await store.deleteApp(meta);
-    if (mounted) {
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Deleted ${meta.name}.')));
-    }
+    // Staged delete with Undo (Stage-2): metadata goes now, files are
+    // purged only after the undo window closes.
+    await store.stageDelete(meta);
+    if (!mounted) return;
+    setState(() {});
+    var restored = false;
+    messenger.showSnackBar(SnackBar(
+      content: Text('Deleted ${meta.name}.'),
+      duration: const Duration(seconds: 5),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () {
+          restored = true;
+          unawaited(store.unstageDelete(meta).then((_) {
+            if (mounted) setState(() {});
+          }));
+        },
+      ),
+    ));
+    unawaited(Future<void>.delayed(const Duration(seconds: 6), () async {
+      if (!restored) await store.purgeAppDir(meta.uuid);
+    }));
   }
 
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
@@ -1081,6 +1171,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
     return 'opened ${d.day} ${months[d.month - 1]}';
+  }
+
+  /// One numbered step row for the empty-library state, merged into a
+  /// single TalkBack stop (Stage-2).
+  Widget _emptyStep(int n, String text) {
+    final scheme = Theme.of(context).colorScheme;
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 12,
+              backgroundColor: scheme.primaryContainer,
+              foregroundColor: scheme.onPrimaryContainer,
+              child: Text('$n', style: const TextStyle(fontSize: 12)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(text)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _thumb(AppMeta a) {
@@ -1161,6 +1275,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       body: Column(
         children: [
+          if (store.apps.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: SearchBar(
@@ -1181,10 +1296,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   tooltip: 'Sort apps',
                   initialValue: _sortMode,
                   onSelected: (v) => setState(() => _sortMode = v),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 0, child: Text('Recently opened')),
-                    PopupMenuItem(value: 1, child: Text('Name A-Z')),
-                    PopupMenuItem(value: 2, child: Text('Recently added')),
+                  itemBuilder: (_) => [
+                    for (final (value, label) in const [
+                      (0, 'Recently opened'),
+                      (1, 'Name A-Z'),
+                      (2, 'Recently added'),
+                    ])
+                      PopupMenuItem(
+                        value: value,
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 24,
+                              child: value == _sortMode
+                                  ? const Icon(Icons.check, size: 18)
+                                  : null,
+                            ),
+                            Text(label),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ],
@@ -1192,20 +1323,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onChanged: (v) => setState(() => _query = v),
             ),
           ),
-          if (store.apps.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Monofile $kHostVersion · works fully offline',
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
-              ),
+          // Version/offline reassurance shows in both states (Stage-2:
+          // previously hidden exactly on first run).
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Monofile $kHostVersion · works fully offline',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ),
+          ),
           if (store.apps.any((a) => a.tags.isNotEmpty))
             SizedBox(
-              height: 44,
+              height: 48,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1215,11 +1347,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   })
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: ActionChip(
+                      child: FilterChip(
                         label: Text(tag),
-                        onPressed: () {
-                          _search.text = tag;
-                          setState(() => _query = tag);
+                        selected: _query == tag,
+                        onSelected: (selected) {
+                          if (selected) {
+                            _search.text = tag;
+                            setState(() => _query = tag);
+                          } else {
+                            _search.clear();
+                            setState(() => _query = '');
+                          }
                         },
                       ),
                     ),
@@ -1256,17 +1394,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   .headlineSmall
                                   ?.copyWith(fontWeight: FontWeight.w600)),
                           const SizedBox(height: 8),
-                          const Text(
-                              '1. Copy a Monofile Builder prompt and replace '
-                              'the idea placeholder at its end.\n'
-                              '2. Paste it into any AI and send.\n'
-                              '3. Paste the AI\'s reply back here: Monofile '
-                              'cleans it and installs only the app file.',
-                              textAlign: TextAlign.center),
+                          _emptyStep(1,
+                              'Copy a Monofile Builder prompt and describe your app idea right in the setup.'),
+                          _emptyStep(2,
+                              'Paste the prompt into any AI and send it.'),
+                          _emptyStep(3,
+                              'Paste the AI\'s reply back here: Monofile cleans it and installs only the app file.'),
                           const SizedBox(height: 16),
                           FilledButton.icon(
                             icon: const Icon(Icons.auto_fix_high),
-                            label: const Text('Copy a Builder prompt'),
+                            label: const Text('Build my first app'),
                             onPressed: () => Navigator.push(
                               context,
                               MaterialPageRoute(
@@ -1358,7 +1495,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             leading: ExcludeSemantics(child: _thumb(a)),
                             title: Text(a.name),
                             subtitle: Text(
-                                'v${a.version} · ${a.format == 'python' ? 'Python app' : a.format == 'hybrid' ? 'Hybrid app' : 'HTML app'} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
+                                'v${a.version} · ${formatLabel(a.format)} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis),
                             trailing: PopupMenuButton<String>(

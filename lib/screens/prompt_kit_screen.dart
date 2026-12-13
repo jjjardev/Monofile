@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../models.dart';
 import '../prompt_kit.dart';
 import '../storage.dart';
+import '../theme/app_tokens.dart';
 
 class PromptKitScreen extends StatefulWidget {
   final MonofileStore store;
@@ -25,12 +27,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: SizedBox(
-          width: MediaQuery.of(ctx).size.width > 592
-              ? 560
-              : MediaQuery.of(ctx).size.width - 48,
+          width: dialogWidth(ctx),
           child: SingleChildScrollView(
             child: SelectableText(text,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
           ),
         ),
         actions: [
@@ -48,8 +48,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               if (!ctx.mounted) return;
               Navigator.pop(ctx);
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Prompt copied.')));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text(
+                        'Prompt copied. Paste it into any AI chat and send.')));
               }
             },
             child: const Text('Copy prompt'),
@@ -83,7 +84,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                             children: [
                               Text(a.name),
                               Text(
-                                '${a.format} · v${a.version} · schema ${a.schemaVersion}',
+                                '${formatLabel(a.format)} · v${a.version} · saved-data version ${a.schemaVersion}',
                                 style: Theme.of(ctx).textTheme.bodySmall,
                               ),
                             ],
@@ -97,6 +98,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       ),
     );
     if (app == null || !mounted) return;
+    // Sample-rows opt-in never carries across apps (Stage-2 F-12).
+    _includeRows = false;
     // Ask what should change BEFORE generating, so the prompt ends with
     // the user's own description (standard format for every prompt).
     final changeController = TextEditingController();
@@ -106,9 +109,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       builder: (ctx) => AlertDialog(
         title: Text('Improve ${app.name}'),
         content: SizedBox(
-          width: MediaQuery.of(ctx).size.width > 492
-              ? 460
-              : MediaQuery.of(ctx).size.width - 48,
+          width: dialogWidth(ctx),
           height: 300,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -186,12 +187,17 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     final rowsText = _includeRows
         ? await widget.store.sampleSchemaAndRows(app, includeRows: true)
         : '';
-    final manifestJson = jsonEncode({
-      'name': app.name,
-      'version': app.version,
-      'schemaVersion': app.schemaVersion,
-      'manifestId': app.manifestId,
-    });
+    // The REAL manifest (Stage-2 F-4): parse the stored file and use
+    // the one canonical serialization, so Improve embeds id/minHost/
+    // permissions/network/migrations exactly as the runner path does.
+    final parsed = parseManifest(code);
+    final manifestJson = jsonEncode(parsed?.toJson() ??
+        {
+          'name': app.name,
+          'version': app.version,
+          'schemaVersion': app.schemaVersion,
+          'manifestId': app.manifestId,
+        });
     final prompt = buildImprovePrompt(
       code: code,
       manifestJson: manifestJson,
@@ -214,9 +220,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Convert a file to Monofile'),
         content: SizedBox(
-          width: MediaQuery.of(ctx).size.width > 552
-              ? 520
-              : MediaQuery.of(ctx).size.width - 48,
+          width: dialogWidth(ctx),
           height: MediaQuery.of(context).size.height * 0.65,
           child: SingleChildScrollView(
             child: Column(
@@ -316,6 +320,64 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     );
   }
 
+  /// New-app flow (Stage-2 F-1): describe the app HERE, in Monofile,
+  /// so the copied prompt already ends with the user's idea instead
+  /// of a placeholder to edit inside the AI chat.
+  Future<void> _newApp(
+      String title, String Function({String idea}) build) async {
+    final ideaController = TextEditingController();
+    final idea = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          // Scrollable so the actions row can never be squeezed over
+          // the field when the keyboard is up (Stage-2 device find).
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                    'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ideaController,
+                  maxLines: 4,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                      hintText:
+                          'e.g. A checklist for my workshop inspections, with photos notes saved per job',
+                      border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, ''),
+              child: const Text('Write it in the AI instead')),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: ideaController,
+            builder: (context, val, child) => FilledButton(
+              onPressed: val.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, ideaController.text),
+              child: const Text('Create prompt'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (idea == null || !mounted) return;
+    await _showPrompt(title, build(idea: idea));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -331,46 +393,44 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           const SizedBox(height: 12),
           _step(1, 'Tap a prompt below and copy it.'),
           _step(2,
-              'Replace the <describe your app here> placeholder at the end with your app idea.'),
+              'Describe your app right in the prompt setup; it goes at the end of the copied prompt for the AI.'),
           _step(3, 'Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.'),
           _step(4,
               'Copy the AI\'s file back into Monofile (paste or share): it runs offline with its own private database.'),
-          const SizedBox(height: 8),
-          Text('Prompt stamp: $promptVersionStamp',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
           const SizedBox(height: 16),
-          // Sample-rows opt-in lives inside the Improve dialog now
-          // (scoped to that prompt, with its privacy warning). UX-30.
-          _tile(
-            icon: Icons.upgrade,
-            title: 'Improve this app',
-            subtitle: 'Fix, extend or redesign an installed app. Sends its real code and database schema, with your requested change at the end. Sample rows only if you opt in during setup.',
-            onTap: _improve,
-          ),
-          _tile(
-            icon: Icons.transform,
-            title: 'Convert a file to Monofile',
-            subtitle: 'Turn an existing .html, .py or hybrid file into Monofile format: header and manifest added, localStorage or file storage moved to the private database, network hosts declared, remote scripts inlined. Paste the source file and we build the prompt.',
-            onTap: _convert,
-          ),
+          // Start-here first (Stage-2 F-2): the first-run path is New;
+          // Improve/Convert need an existing file and come last.
           _tile(
             icon: Icons.web,
             title: 'New HTML app',
-            subtitle: 'Create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
-            onTap: () => _showPrompt('New HTML app', variantNewHtml()),
+            subtitle: 'Start here — create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
+            onTap: () => _newApp('New HTML app', variantNewHtml),
           ),
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
-            subtitle: 'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in',
-            onTap: () => _showPrompt('New Python app', variantNewPython()),
+            subtitle: 'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in. First run loads the Python runtime (a few seconds), then it is instant',
+            onTap: () => _newApp('New Python app', variantNewPython),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
             subtitle: 'Create one file with an HTML interface and Python logic: the page and the Python code can call each other',
-            onTap: () => _showPrompt('New hybrid app', variantHybrid()),
+            onTap: () => _newApp('New hybrid app', variantHybrid),
+          ),
+          _tile(
+            icon: Icons.transform,
+            title: 'Convert a file to Monofile',
+            subtitle: 'Turn an existing .html, .py or hybrid file into Monofile format: Monofile header added, browser storage moved to the private database, network hosts declared, remote scripts inlined. Paste the source file and we build the prompt.',
+            onTap: _convert,
+          ),
+          _tile(
+            icon: Icons.upgrade,
+            title: 'Improve this app',
+            subtitle: widget.store.apps.isEmpty
+                ? 'Fix, extend or redesign an installed app. Install or build an app first, then Improve appears here.'
+                : 'Fix, extend or redesign an installed app. Sends its real code and saved-data layout, with your requested change at the end. Sample rows only if you opt in during setup.',
+            onTap: widget.store.apps.isEmpty ? null : _improve,
           ),
         ],
       ),
@@ -379,20 +439,22 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
 
   Widget _step(int n, String text) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 12,
-            backgroundColor: scheme.primaryContainer,
-            foregroundColor: scheme.onPrimaryContainer,
-            child: Text('$n', style: const TextStyle(fontSize: 12)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text)),
-        ],
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 12,
+              backgroundColor: scheme.primaryContainer,
+              foregroundColor: scheme.onPrimaryContainer,
+              child: Text('$n', style: const TextStyle(fontSize: 12)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(text)),
+          ],
+        ),
       ),
     );
   }
@@ -401,11 +463,21 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     required IconData icon,
     required String title,
     required String subtitle,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
+    final scheme = Theme.of(context).colorScheme;
     return Card(
       child: ListTile(
-        leading: Icon(icon),
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
+          child: Icon(icon,
+              size: 20, color: scheme.onPrimaryContainer),
+        ),
         title: Text(title),
         subtitle: Text(subtitle),
         trailing: const Icon(Icons.chevron_right),

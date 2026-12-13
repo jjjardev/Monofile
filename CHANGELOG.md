@@ -2,12 +2,43 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
 ### Changed
 - The bundled Isekai Indexer sample is removed from the app (APK
   shrinks by ~128 KB of sample code) and now lives in the Monofile
   Apps depository (jjjardev/monofile-apps, apps/isekai-indexer/).
   The empty-library state points there with a copy-link action and
   gains an Open a file path (D92, supersedes D83)
+- Design system (Stage 2): one extracted theme with tokens and
+  Material You dynamic colour (branded-seed fallback); every button
+  type meets 48dp (DC-7); splash shows the launcher icon
+- Nutrition label rewritten as plain icon rows (human permission and
+  host sentences, one network caveat, provenance under File details,
+  scrollable at large fonts); "Install without permissions" replaces
+  the ambiguous offline-only wording
+- One permission conversation: runner re-ask uses human labels and an
+  "Ask later" that snoozes 7 days instead of nagging every open;
+  error dialogs lead with plain language and collapse raw details
+- Builder restructured: New apps first ("Start here"), Improve last
+  and disabled on an empty library; New prompts collect your app
+  idea inside Monofile so the copied prompt ends with your words,
+  not a placeholder; Improve embeds the real manifest (one canonical
+  serialization shared with console copy); sample-rows opt-in resets
+  per app; every added prompt variant now carries the enumerated
+  self-check list and the hybrid contract gained a worked snippet
+- Console sheet is log-first (filters, log, then copy actions);
+  Copy-for-AI always sends the full log (the Errors-only filter no
+  longer silently truncates it) with a single user slot; error lines
+  are coloured; Clear asks first
+- Back walks the WebView's own history before leaving the app;
+  the WebView semantics wrapper that collapsed app content into one
+  TalkBack node is removed; fullscreen controls auto-hide after 3s
+  idle and reappear on tap; Python first-load explains itself on the
+  preparing screen
+- Library: sort menu shows the current mode, tag chips are toggleable
+  FilterChips at 48dp, delete is staged with a 5-second Undo, version
+  line shows on the empty state too, search bar hides when empty
 
 ## [1.1.0] - 2026-12-13
 

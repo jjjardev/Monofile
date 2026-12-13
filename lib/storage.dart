@@ -600,10 +600,26 @@ class MonofileStore {
   }
 
   Future<void> deleteApp(AppMeta a) async {
-    await closeDb(a.uuid);
     apps.remove(a);
-    final dir = appDir(a.uuid);
-    if (await dir.exists()) await dir.delete(recursive: true);
+    await purgeAppDir(a.uuid);
     await save();
+  }
+
+  /// Staged delete (Stage-2 undo): metadata removed now, files kept
+  /// until [purgeAppDir] runs, so Undo is a plain re-add.
+  Future<void> stageDelete(AppMeta a) async {
+    apps.remove(a);
+    await save();
+  }
+
+  Future<void> unstageDelete(AppMeta a) async {
+    if (!apps.contains(a)) apps.add(a);
+    await save();
+  }
+
+  Future<void> purgeAppDir(String uuid) async {
+    await closeDb(uuid);
+    final dir = appDir(uuid);
+    if (await dir.exists()) await dir.delete(recursive: true);
   }
 }

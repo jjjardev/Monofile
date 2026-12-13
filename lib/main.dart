@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'screens/library.dart';
 import 'storage.dart';
+import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -82,81 +84,19 @@ class _MonofileAppState extends State<MonofileApp>
     }
   }
 
-  ThemeData _theme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-        seedColor: const Color(0xFF0F766E), brightness: brightness);
-    final base = ThemeData(
-      colorScheme: scheme,
-      useMaterial3: true,
-      brightness: brightness,
-    );
-    return base.copyWith(
-      appBarTheme: AppBarTheme(
-        elevation: 0,
-        scrolledUnderElevation: 0.5,
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
-        titleTextStyle: base.textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      ),
-      dialogTheme: DialogThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      ),
-      searchBarTheme: SearchBarThemeData(
-        elevation: const WidgetStatePropertyAll(0),
-        backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        ),
-        padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 16)),
-        constraints: const BoxConstraints(minHeight: 52),
-      ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-      ),
-      listTileTheme: ListTileThemeData(
-        subtitleTextStyle: base.textTheme.bodySmall?.copyWith(
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
-      chipTheme: base.chipTheme.copyWith(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-      dividerTheme: DividerThemeData(color: scheme.outlineVariant),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 48),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Monofile',
-      debugShowCheckedModeBanner: false,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      home: LibraryScreen(store: widget.store, intake: _intakePayload),
+    // Material You dynamic colour when the OS offers it, branded seed
+    // fallback otherwise (Stage-2 design system).
+    return DynamicColorBuilder(
+      builder: (lightDynamic, darkDynamic) => MaterialApp(
+        title: 'Monofile',
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(Brightness.light, dynamicScheme: lightDynamic),
+        darkTheme: buildAppTheme(Brightness.dark, dynamicScheme: darkDynamic),
+        themeMode: ThemeMode.system,
+        home: LibraryScreen(store: widget.store, intake: _intakePayload),
+      ),
     );
   }
 }

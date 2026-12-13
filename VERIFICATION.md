@@ -168,6 +168,38 @@ latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
   itself not device-screenshotted this change (phone library is
   non-empty; receipt deferred to the Stage-2 empty-state pass)
 
+## Addendum 2026-12-14 (production-polish Stage 2: UX design system, v1.2.0)
+
+- `flutter analyze` — No issues found; `flutter test` — 53/53 passed
+  (new theme_test.dart: glossary labels, 48dp button heights, empty
+  library first-run paths widget test, idea-filled prompt endings;
+  slot-contract test updated to the single-slot console-full shape)
+- Device (uitap flows + shots 106-112 outside repo, audit log kept):
+  Builder opens New-first with container icons and new step copy;
+  idea dialog typed flow produces a prompt ending
+  "...YOUR APP IDEA ... A workshop checklist app with saved jobs"
+  (flow-20261213-235441, 11/11 steps — after fixing a real defect the
+  flow exposed: dialog actions overlapped the field with the keyboard
+  up; content is now scrollable); nutrition sheet shows icon rows,
+  human labels, one caveat, File details expander and "Install
+  without permissions" (shot 110); delete-with-Undo restored the
+  probe app from the snackbar (shot 111); console sheet is log-first
+  with copy actions at the bottom (shot 112); Material You dynamic
+  colour active on device (wallpaper blue theme)
+- Honest incidents: during delete-undo cleanup the throwaway CLI
+  Smoke fixture was deleted by mistake (wrong-row tap after sort
+  reorder) and restored as a functionally equivalent fixture rebuilt
+  from the spike record (same name/version/argv/stdin/DB-row
+  behaviour); Perm Probe removed for good. Back-history walking is
+  code-verified only (single-page fixtures have no history to walk);
+  empty-state widget coverage is by widget test, not device shot
+  (phone library non-empty by design)
+- Build notes: dynamic_color pinned exactly 1.7.0 (1.9.0 build script
+  fails under this Kotlin DSL/AGP pairing); API-31 SplashScreen
+  styles reverted after resource-link failure (Theme.SplashScreen
+  not found at compileSdk 36 under this AGP), splash now draws the
+  centred launcher icon via launch backgrounds
+
 ## Open loops (honest)
 
 - First-run Pyodide load ~9.4s on this device; warm runs 0.2s (PT-2 split, D81)

@@ -190,6 +190,11 @@ Host limits: a Python call with no progress for 10 seconds is stopped
 and the worker memory cap is 256 MB, so keep Python functions chunked
 and resumable. Keep cross-language functions small and JSON-only
 (strings, numbers, booleans, lists, dicts).
+Example: a JS button runs
+await monofile.py.call("add_item", {name: box.value}); and Python
+defines def add_item(name): monofile.db.query("INSERT INTO
+items(name) VALUES(?)", (name,)); return {"ok": True} (define the
+function at top level so the page can call it by name).
 ''';
 
 const String bridgeReminder = r'''
@@ -199,6 +204,18 @@ statement, SELECT/INSERT/UPDATE/DELETE only. DDL only in migrations.
 Never localStorage for app data. User text via textContent, never
 innerHTML with values. Network deny unless manifest allowlist + user
 approval; no remote scripts. Render from the database after writes.
+''';
+
+/// The enumerated self-gate (D44), shared by every variant that asks
+/// for CHECK lines so Improve/Convert/console-fix always carry the
+/// same five items (Stage-2: previously only New variants defined them).
+const String selfCheckList = r'''
+SELF-CHECK — after the file, print one PASS or FAIL line for each:
+- Parses as one complete file
+- No undeclared network or permissions
+- Parameterized SQL only (? placeholders, no string-built SQL)
+- Migration preserves existing data (no dropped columns or rows)
+- Loading, empty and error states handled
 ''';
 
 const String improveTail = r'''
@@ -225,14 +242,25 @@ what it must save or show):
 <describe your app here>
 ''';
 
-String variantNewHtml() =>
-    '$builderCore\n$htmlTail\n[$promptVersionStamp]$ideaSlot';
+/// New-app prompts end with the user's own description slot. When the
+/// user describes the app in Monofile first (Stage-2 idea dialog), the
+/// idea replaces the placeholder so nothing is copied verbatim into
+/// the external AI; the prompt still ends with the user's text.
+String _ideaEnding(String idea) {
+  final trimmed = idea.trim();
+  if (trimmed.isEmpty) return ideaSlot;
+  return '\n\n---\nYOUR APP IDEA: instructions end above. What to '
+      'build (1-3 sentences from the user):\n$trimmed';
+}
 
-String variantNewPython() =>
-    '$builderCore\n$pythonTail\n[$promptVersionStamp]$ideaSlot';
+String variantNewHtml({String idea = ''}) =>
+    '$builderCore\n$htmlTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
-String variantHybrid() =>
-    '$builderCore\n$htmlTail\n$hybridTail\n[$promptVersionStamp]$ideaSlot';
+String variantNewPython({String idea = ''}) =>
+    '$builderCore\n$pythonTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
+
+String variantHybrid({String idea = ''}) =>
+    '$builderCore\n$htmlTail\n$hybridTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
 String buildImprovePrompt({
   required String code,
@@ -246,6 +274,7 @@ String buildImprovePrompt({
   final buf = StringBuffer()
     ..writeln(improveTail)
     ..writeln(bridgeReminder)
+    ..writeln(selfCheckList)
     ..writeln('CURRENT SCHEMA VERSION: $schemaVersion')
     ..writeln('CURRENT MANIFEST:')
     ..writeln(manifestJson)
@@ -339,7 +368,7 @@ String buildConverterPrompt({
   final noteSlot = notes.trim().isEmpty
       ? '<describe anything to preserve or change, or leave the conversion faithful to the source>'
       : notes.trim();
-  return '$convertTail\n$bridgeReminder\n'
+  return '$convertTail\n$bridgeReminder\n$selfCheckList\n'
       'SOURCE FILE:\n$src\n'
       '[$promptVersionStamp]\n\n---\n'
       'WHAT TO CONVERT / NOTES: instructions and the source file end '
@@ -347,20 +376,17 @@ String buildConverterPrompt({
 }
 
 /// Full-context console copy (D79): Improve prompt + file + schema,
-/// then the console log. No sample rows.
+/// then the console log. No sample rows. The Improve prompt must be
+/// built with the user's message as its change request, so the copy
+/// carries exactly ONE user slot (Stage-2 fix for the former
+/// double-slot ending); the log is the final block.
 String buildConsolePromptFull({
   required String improvePrompt,
   required String consoleLog,
-  String userMessage = '',
 }) {
   final log =
       consoleLog.trim().isEmpty ? '(console empty)' : consoleLog.trim();
-  final msg = userMessage.trim().isEmpty
-      ? '<describe what you were doing when this happened, and what you want fixed>'
-      : userMessage.trim();
-  return '$improvePrompt\n\nCONSOLE LOG FROM THE PHONE:\n$log\n\n---\n'
-      'YOUR MESSAGE TO THE AI: the log ends above. Below, the user adds '
-      'what happened and what they want:\n$msg';
+  return '$improvePrompt\n\nCONSOLE LOG FROM THE PHONE:\n$log';
 }
 
 /// Context-light console copy (D80): short diagnose prompt + log,
@@ -383,7 +409,9 @@ String buildConsolePromptLight({
       'structural). Do not change the schema unless the log proves it '
       'necessary; if you must, append a migration per our contract and '
       'bump the version. Keep everything else unchanged. After the '
-      'file, print your CHECK lines.\n\n'
+      'file, print your CHECK lines (parses; no undeclared network or '
+      'permissions; parameterized SQL only; migration preserves '
+      'existing data; error states handled).\n\n'
       'CONSOLE LOG:\n$log\n\n---\n'
       'YOUR MESSAGE TO THE AI: the log ends above. Below, the user adds '
       'what happened and what they want:\n'

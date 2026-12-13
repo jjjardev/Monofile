@@ -425,12 +425,22 @@ void main() {
           schemaVersion: 1,
           changeRequest: 'Add a search box');
       expect(improveFilled.trim().endsWith('Add a search box'), isTrue);
+      // Stage-2 single-slot contract: the user's message fills the
+      // Improve slot; the full copy then ends with the console log and
+      // carries exactly one user slot (no second competing slot).
       final fullDefault = buildConsolePromptFull(
-          improvePrompt: 'P', consoleLog: 'L');
+          improvePrompt: buildImprovePrompt(
+              code: 'C',
+              manifestJson: '{}',
+              schemaVersion: 1,
+              changeRequest: 'It crashes on save'),
+          consoleLog: 'L');
+      expect(fullDefault.trim().endsWith('L'), isTrue);
+      expect(fullDefault, contains('It crashes on save'));
       expect(
-          fullDefault.trim().endsWith(
-              '<describe what you were doing when this happened, and what you want fixed>'),
-          isTrue);
+          RegExp('<describe the change you want here>')
+              .allMatches(fullDefault),
+          isEmpty);
       final lightFilled = buildConsolePromptLight(
           appName: 'A',
           version: '1',
