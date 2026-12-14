@@ -134,6 +134,29 @@ void main() {
     }
   });
 
+  test('renameApp persists name only; appSizes buckets (lens 8)', () async {
+    final a = meta('dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+    store.apps.add(a);
+    await seed(store, a);
+    await store.codeFile(a).writeAsString('<html></html>');
+    await store.renameApp(a, 'Renamed App');
+    final sizes = await store.appSizes(a);
+    expect(sizes.codeBytes, greaterThan(0));
+    expect(sizes.dbBytes, greaterThan(0));
+    expect(
+      sizes.totalBytes,
+      sizes.codeBytes +
+          sizes.dbBytes +
+          sizes.walBytes +
+          sizes.shmBytes +
+          sizes.thumbBytes +
+          sizes.snapshotsBytes +
+          sizes.historyBytes,
+    );
+    final j = await File('${tmp.path}/library.json').readAsString();
+    expect(j, contains('Renamed App'));
+  });
+
   test(
     'schema dump is typed (FK/index/view) and excludes _monofile_kv (P6-01)',
     () async {

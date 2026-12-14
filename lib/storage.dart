@@ -437,6 +437,111 @@ class MonofileStore {
   Directory snapshotsDir(AppMeta a) =>
       Directory('${appDir(a.uuid).path}/snapshots');
 
+  /// Per-app Visual Git history dir (Step 4): inside the uuid dir so
+  /// _sweepOrphans' kept-app recursion covers *.tmp cleanup and
+  /// staged delete purges it with the app.
+  Directory historyDir(AppMeta a) =>
+      Directory('${appDir(a.uuid).path}/history');
+
+  Directory exportsDir() => Directory('${root.path}/exports');
+
+  /// Point-in-time sizes for the details sheet (lens 8): async length
+  /// reads only, missing files count 0, never throws. Exports are
+  /// estimated by sanitized-name prefix in the shared exports dir
+  /// and EXCLUDED from the total (shared folder, may duplicate
+  /// user-harvested copies).
+  Future<
+    ({
+      int codeBytes,
+      int dbBytes,
+      int walBytes,
+      int shmBytes,
+      int thumbBytes,
+      int snapshotsBytes,
+      int snapshotCount,
+      int historyBytes,
+      int exportsBytes,
+      int totalBytes,
+    })
+  >
+  appSizes(AppMeta a) async {
+    Future<int> len(File f) async {
+      try {
+        return await f.exists() ? await f.length() : 0;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    final codeBytes = await len(codeFile(a));
+    final dbBytes = await len(dbFile(a));
+    final walBytes = await len(File('${dbFile(a).path}-wal'));
+    final shmBytes = await len(File('${dbFile(a).path}-shm'));
+    final thumbBytes = await len(thumbFile(a));
+    var snapshotsBytes = 0;
+    var snapshotCount = 0;
+    final sdir = snapshotsDir(a);
+    if (await sdir.exists()) {
+      await for (final e in sdir.list()) {
+        if (e is File) {
+          snapshotsBytes += await len(e);
+          if (e.path.endsWith('.db')) snapshotCount++;
+        }
+      }
+    }
+    var historyBytes = 0;
+    final hdir = historyDir(a);
+    if (await hdir.exists()) {
+      await for (final e in hdir.list()) {
+        if (e is File) historyBytes += await len(e);
+      }
+    }
+    var exportsBytes = 0;
+    final edir = exportsDir();
+    if (await edir.exists()) {
+      final prefix = '${a.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_')}-';
+      await for (final e in edir.list()) {
+        if (e is File && e.path.split('/').last.startsWith(prefix)) {
+          exportsBytes += await len(e);
+        }
+      }
+    }
+    final total =
+        codeBytes +
+        dbBytes +
+        walBytes +
+        shmBytes +
+        thumbBytes +
+        snapshotsBytes +
+        historyBytes;
+    return (
+      codeBytes: codeBytes,
+      dbBytes: dbBytes,
+      walBytes: walBytes,
+      shmBytes: shmBytes,
+      thumbBytes: thumbBytes,
+      snapshotsBytes: snapshotsBytes,
+      snapshotCount: snapshotCount,
+      historyBytes: historyBytes,
+      exportsBytes: exportsBytes,
+      totalBytes: total,
+    );
+  }
+
+  /// Display-name only rename (lens 8): no file moves (everything is
+  /// uuid-keyed), no quiesce. On save failure the in-memory name is
+  /// restored so meta never diverges from disk (DS7-03 pattern).
+  Future<void> renameApp(AppMeta a, String newName) async {
+    final old = a.name;
+    a.name = newName;
+    try {
+      await save();
+    } catch (_) {
+      a.name = old;
+      rethrow;
+    }
+  }
+
   Future<Database> dbFor(AppMeta a) {
     return _withDbLock(a.uuid, () async {
       final existing = _openDbs[a.uuid];

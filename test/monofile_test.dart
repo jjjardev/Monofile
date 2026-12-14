@@ -685,6 +685,52 @@ void main() {
         expect(p, contains('Monofile Builder'));
       }
     });
+    test('Stage-8: rename/copy-name/formatBytes helpers (lens 8)', () {
+      AppMeta app(String uuid, String name, {String? manifestId}) => AppMeta(
+        uuid: uuid,
+        name: name,
+        manifestId: manifestId,
+        format: 'html',
+        source: 't',
+        contentHash: 'h',
+        createdAt: DateTime(2026),
+        lastOpenedAt: DateTime(2026),
+      );
+      final a = app('u1', 'Todo', manifestId: 'com.x.todo');
+      final b = app('u2', 'Notes');
+      expect(formatBytes(0), '0 B');
+      expect(formatBytes(1023), '1023 B');
+      expect(formatBytes(1024), '1 KB');
+      expect(formatBytes(1536), '1.5 KB');
+      expect(normalizeAppName('  My   App\n Name '), 'My App Name');
+      expect(appNameError('', self: a, apps: [a, b]), contains('Enter a name'));
+      expect(
+        appNameError('notes', self: a, apps: [a, b]),
+        contains('already named'),
+      );
+      expect(
+        appNameError('Untitled app', self: a, apps: [a, b]),
+        contains('reserved'),
+      );
+      expect(
+        appNameError('todo', self: a, apps: [a, b]),
+        isNull,
+      ); // case-only own
+      expect(appNameError('Renamed', self: a, apps: [a, b]), isNull);
+      expect(copyNameFor(a, [a]), 'Todo (copy)');
+      expect(copyNameFor(a, [a, app('u3', 'Todo (copy)')]), 'Todo (copy 2)');
+      // Identity: id match wins over name; rename does not break id match.
+      a.name = 'Renamed';
+      final byId = findImportMatch(
+        [a, b],
+        manifestId: 'COM.X.TODO',
+        name: 'Notes',
+      );
+      expect(byId.match?.uuid, 'u1');
+      expect(byId.byId, isTrue);
+      final byName = findImportMatch([a, b], name: 'notes');
+      expect(byName.match?.uuid, 'u2');
+    });
     test('Stage-8: python CHECK-line strip + manifest contract (P5/P7)', () {
       // Trailing CHECK lines (bare or #-comments) strip on paste;
       // exact file endings otherwise preserved (R-05 test above).

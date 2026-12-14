@@ -23,6 +23,98 @@ String formatLabel(String format) => switch (format) {
 /// and in copied AI prompts only.
 String schemaLabel(int version) => 'saved-data version $version';
 
+/// Binary-unit size for the details sheet (0 B / 1.5 KB / 2.3 MB).
+String formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  const units = ['KB', 'MB', 'GB'];
+  var v = bytes / 1024;
+  var u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  final s = v.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+  return '$s ${units[u]}';
+}
+
+/// Trims and collapses whitespace runs (incl. newlines/tabs) to single
+/// spaces - the one normalization rename/import names share.
+String normalizeAppName(String raw) =>
+    raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+/// Rename validation (lens 8): null when valid. [self] is the app
+/// being renamed (identity short-circuit lets existing legacy names
+/// pass); collisions with a DIFFERENT app hard-block because the
+/// display name is the fallback identity key for manifest-less apps.
+String? appNameError(
+  String normalized, {
+  required AppMeta self,
+  required List<AppMeta> apps,
+}) {
+  if (normalized.toLowerCase() == self.name.trim().toLowerCase()) {
+    return null;
+  }
+  if (normalized.isEmpty) return 'Enter a name for this app.';
+  if (normalized.runes.length > 80) {
+    return 'Keep the name to 80 characters or fewer (currently ${normalized.runes.length}).';
+  }
+  if (RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]').hasMatch(normalized)) {
+    return 'Names cannot include control characters.';
+  }
+  if (normalized.toLowerCase() == 'untitled app') {
+    return 'Untitled app is reserved for apps whose file did not give a name. Choose a different name.';
+  }
+  for (final a in apps) {
+    if (a.uuid != self.uuid &&
+        a.name.toLowerCase() == normalized.toLowerCase()) {
+      return 'Another app is already named "${a.name}". Names must be different so updates go to the right app. Try adding a distinguishing word.';
+    }
+  }
+  return null;
+}
+
+/// Default name for a duplicate: "{name} (copy)", then "(copy 2)"...
+/// first case-insensitively free; total capped at 80 characters.
+String copyNameFor(AppMeta source, List<AppMeta> apps) {
+  final taken = {for (final a in apps) a.name.toLowerCase()};
+  String candidate(int n) {
+    final suffix = n <= 1 ? ' (copy)' : ' (copy $n)';
+    final base = source.name.runes.length + suffix.length > 80
+        ? String.fromCharCodes(source.name.runes.take(80 - suffix.length))
+        : source.name;
+    return '$base$suffix';
+  }
+
+  var n = 1;
+  while (taken.contains(candidate(n).toLowerCase())) {
+    n++;
+  }
+  return candidate(n);
+}
+
+/// Two-pass import identity (extracted pure, lens 8 AM-13): an
+/// id match is authoritative and wins over name-only matches.
+({AppMeta? match, bool byId}) findImportMatch(
+  List<AppMeta> apps, {
+  String? manifestId,
+  required String name,
+}) {
+  if (manifestId != null && manifestId.isNotEmpty) {
+    for (final a in apps) {
+      if (a.manifestId != null &&
+          a.manifestId!.toLowerCase() == manifestId.toLowerCase()) {
+        return (match: a, byId: true);
+      }
+    }
+  }
+  for (final a in apps) {
+    if (a.name.toLowerCase() == name.toLowerCase()) {
+      return (match: a, byId: false);
+    }
+  }
+  return (match: null, byId: false);
+}
+
 /// Unified intake cap (D91): the SAME byte value on every path and in
 /// MainActivity.kt (33,554,432 = 32 MiB; the native side previously
 /// used decimal 32,000,000, so some files imported via one path and

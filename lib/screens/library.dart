@@ -401,22 +401,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       final hash = sha256.convert(utf8.encode(code)).toString();
       AppMeta? existing;
-      var existingById = false;
-      // Two-pass identity (Stage-1 F16): an id match is authoritative
-      // and must win over an earlier-listed name-only match.
-      if (manifest?.id != null && manifest!.id!.isNotEmpty) {
-        for (final a in store.apps) {
-          if (a.manifestId != null &&
-              a.manifestId!.toLowerCase() == manifest.id!.toLowerCase()) {
-            existing = a;
-            existingById = true;
-            break;
-          }
-        }
-      }
-      existing ??= store.apps
-          .where((a) => a.name.toLowerCase() == name.toLowerCase())
-          .firstOrNull;
+      // Two-pass identity via the pure matcher (Stage-1 F16, lens 8):
+      // an id match is authoritative and wins over name-only matches.
+      final found = findImportMatch(
+        store.apps,
+        manifestId: manifest?.id,
+        name: name,
+      );
+      existing = found.match;
+      var existingById = found.byId;
       if (!mounted) return;
       Navigator.pop(context); // progress
       if (existing != null) {
@@ -1618,6 +1611,221 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Future<void> _showAppDetails(AppMeta a) async {
+    final sizesF = store.appSizes(a);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        Widget row(String label, String value) => Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 130,
+                child: Text(label, style: theme.textTheme.bodySmall),
+              ),
+              Expanded(child: Text(value)),
+            ],
+          ),
+        );
+        String dt(DateTime d) =>
+            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+        return AlertDialog(
+          title: const Text('App details'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  row('Name', a.name),
+                  row('Version', 'v${a.version}'),
+                  row('Format', formatLabel(a.format)),
+                  row('Saved data', schemaLabel(a.schemaVersion)),
+                  row('Created', dt(a.createdAt)),
+                  row('Last opened', dt(a.lastOpenedAt)),
+                  row('First imported from', a.source),
+                  row(
+                    'App ID in file',
+                    a.manifestId ??
+                        'None - this copy is identified by its install, not by an app ID in its file',
+                  ),
+                  row('Tags', a.tags.isEmpty ? 'None' : a.tags.join(', ')),
+                  row(
+                    'First file hash',
+                    a.contentHash.length > 16
+                        ? '${a.contentHash.substring(0, 16)}...'
+                        : (a.contentHash.isEmpty
+                              ? 'None recorded'
+                              : a.contentHash),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    'Storage on this device',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  FutureBuilder(
+                    future: sizesF,
+                    builder: (context, snap) {
+                      if (!snap.hasData) {
+                        return const Text('Calculating...');
+                      }
+                      final s = snap.data!;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          row('Code', formatBytes(s.codeBytes)),
+                          row(
+                            'Database',
+                            formatBytes(s.dbBytes + s.walBytes + s.shmBytes),
+                          ),
+                          if (s.walBytes > 0)
+                            row('  including journal', formatBytes(s.walBytes)),
+                          row(
+                            'Thumbnail',
+                            s.thumbBytes > 0
+                                ? formatBytes(s.thumbBytes)
+                                : 'No thumbnail yet',
+                          ),
+                          row(
+                            'Snapshots',
+                            s.snapshotCount == 0
+                                ? 'None yet'
+                                : '${formatBytes(s.snapshotsBytes)} - ${s.snapshotCount} saved',
+                          ),
+                          if (s.historyBytes > 0)
+                            row('Version history', formatBytes(s.historyBytes)),
+                          row(
+                            'Exports matching this name',
+                            formatBytes(s.exportsBytes),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          row(
+                            'Total on this device',
+                            formatBytes(s.totalBytes),
+                          ),
+                          Text(
+                            'Exports matching this name is an estimate by file name and is not counted in the total. Sizes are measured when this sheet opens and can change while an app runs.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _renameApp(AppMeta a) async {
+    final controller = TextEditingController(text: a.name);
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: controller.text.length,
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename app'),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, v, child) {
+                  final normalized = normalizeAppName(v.text);
+                  final err = appNameError(
+                    normalized,
+                    self: a,
+                    apps: store.apps,
+                  );
+                  return TextField(
+                    controller: controller,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: 'App name',
+                      helperText:
+                          'Shown in your library. This does not change the app file itself.',
+                      errorText: err,
+                      border: const OutlineInputBorder(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                a.manifestId == null
+                    ? 'Heads up: this app has no app ID in its file, so future updates are matched by this name. After renaming, a future update may install as a separate copy instead of upgrading this app and its saved data.'
+                    : 'Future updates with the same app ID will still match this app.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, v, child) {
+              final normalized = normalizeAppName(v.text);
+              final ok =
+                  appNameError(normalized, self: a, apps: store.apps) == null &&
+                  normalized != a.name;
+              return FilledButton(
+                onPressed: ok ? () => Navigator.pop(ctx, true) : null,
+                child: const Text('Save name'),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) {
+      controller.dispose();
+      return;
+    }
+    final newName = normalizeAppName(controller.text);
+    controller.dispose();
+    try {
+      await store.renameApp(a, newName);
+    } catch (e) {
+      if (mounted) {
+        await _errorDialog(
+          'Rename failed',
+          'The name was not changed.\n\nDetails: ${logSafeLine(e)}',
+        );
+      }
+      return;
+    }
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Renamed to "$newName".')));
+    }
+  }
+
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
     final scheme = Theme.of(context).colorScheme;
     // Cached flag (PERF6-11): no sync directory IO while building a menu.
@@ -1638,6 +1846,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         value: 'export_code',
         child: item(Icons.code, 'Export code only'),
       ),
+      const PopupMenuDivider(),
       PopupMenuItem(
         value: 'permissions',
         child: item(Icons.shield_outlined, 'Permissions'),
@@ -1645,6 +1854,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       PopupMenuItem(
         value: 'tags',
         child: item(Icons.sell_outlined, 'Edit tags'),
+      ),
+      PopupMenuItem(
+        value: 'details',
+        child: item(Icons.info_outline, 'App details'),
+      ),
+      PopupMenuItem(
+        value: 'rename',
+        child: item(Icons.drive_file_rename_outline, 'Rename'),
       ),
       PopupMenuItem(
         value: 'rollback',
@@ -1671,6 +1888,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _permissions(a);
       case 'tags':
         await _editTags(a);
+      case 'details':
+        await _showAppDetails(a);
+      case 'rename':
+        await _renameApp(a);
       case 'rollback':
         await _rollback(a);
       case 'delete':
