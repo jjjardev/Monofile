@@ -141,9 +141,10 @@ it): `storePassword`, `keyPassword`, `keyAlias`, `storeFile`.
 
 Verified on a real device (TECNO KL6, Android 14): HTML, Python
 CLI/UI, and hybrid apps all run offline with private databases and safe
-upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.2.0);
-the Stage-8 swarm hardening round is in the development tree, not yet
-tagged. Example apps live in the separate Monofile Apps depository
+upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.3.0);
+v1.3.0 carries the Stage-8 swarm hardening round (data-safety/sandbox
+fixes, coherence refactor, debloat, design/UX/a11y polish, off-isolate
+perf). Example apps live in the separate Monofile Apps depository
 (jjjardev/monofile-apps) — nothing is bundled in the APK (D92). Not yet
 on Google Play: name clearance (OQ-3), Play closed testing, and the
 one-time Pro billing (D88) are the remaining launch gates. See

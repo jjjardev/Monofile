@@ -2,6 +2,71 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
+Stage-8 fix round from a 10-agent TAM swarm (architecture, debloat,
+design, UX, accessibility, performance, data, sandbox/security,
+tests, spec/gates), device-verified on TECNO KL6.
+
+### Fixed (data safety & sandbox)
+- Quiesce now drains in-flight bridge work before snapshot/swap
+  (queued writes can no longer land after the snapshot); Python
+  non-transaction calls serialize with JS queries
+- Migrations execute statement-by-statement (trigger/string-aware
+  splitter): multi-statement migrations no longer silently truncate
+  after the first statement on Android
+- Failed upgrades/rollbacks restore pre-upgrade metadata, not just
+  files; the upgrade journal is written atomically with sync and
+  kept (not deleted) when rollback cannot complete
+- Snapshots fail instead of stale-copying when the WAL checkpoint is
+  busy; temp-file cleanup and a startup orphan sweep
+- Export-with-data refuses outputs too large to ever re-import
+  (32 MB intake cap), instead of producing a dead backup file
+- WebView storage pinned off (DOM/WebSQL were plugin-defaulted ON,
+  outside the bridge DB/export/delete lifecycle); Safe Browsing
+  pinned on; Pyodide payload served only to the owning origin /
+  asset prefix with echoed CORS origin (Chromium sends bare
+  `monofile://` for worker imports — handled)
+- Bridge read cap is a clamping LIMIT rewrite: `LIMIT -1`, huge
+  limits, bare OFFSET fixed, and parameterized `LIMIT ?` substituted
+  with the clamped literal (real apps page this way)
+- Watchdogs: armed from WebView creation (head-blocking scripts),
+  hybrid hung-call watchdog, net.* exemption; per-run Python session
+  tokens; worker fetch/XHR/WebSocket stubbed; scratch-wipe failure
+  fails the run closed
+
+### Changed (UX, design, accessibility)
+- "Install and run": the confirm sheet now opens the app on success
+  (was install-then-find-the-tile); granular per-capability consent
+  at install, and upgrade decides new permissions/hosts in the
+  upgrade sheet itself (no third ask at next open)
+- Plain-language upgrade/error wording (no "host version",
+  "migration chain gaps", raw permission slugs); schema diff
+  warnings for DROP COLUMN / DELETE
+- Design tokens actually adopted (spacing codemod), real FAB
+  geometry, harmonized Material You colour, seed-tinted splash,
+  Python host page in the brand palette (light + dark)
+- Accessibility: 15-second delete Undo, 48dp chips, live-region
+  busy/preparing states, persistent field labels, textual "Error:"
+  console prefixes, fullscreen controls never auto-hide for
+  accessibility users, reduce-motion honoured
+- About surface; sort choice persisted and announced as checked;
+  example-apps depository opens in the browser on explicit tap
+
+### Performance
+- Export/import/Pyodide hashing off the UI isolate; export payload
+  wrapping in the isolate; console badge via ValueNotifier (no
+  scaffold rebuild per log flush); startup thumb checks parallel,
+  exports pruning deferred; split-stamp cold-start instrumentation
+  (prepared / webview-created / interactive): HTML tap→interactive
+  measured 1432ms on the test device
+
+### Removed (debloat)
+- `cupertino_icons` and `uuid` dependencies (zero imports)
+- iOS/web/linux/macOS/Windows scaffold (Android-only product)
+- Dead code: unused store helpers, synchronous export encoder;
+  runtime icon shipped at 144px instead of 1024px
+
 ## [1.2.0] - 2026-12-14
 
 ### Changed
