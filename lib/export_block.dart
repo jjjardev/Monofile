@@ -16,11 +16,13 @@ class ExportData {
 // production callers; tests now roundtrip via encodeExportIsolated).
 
 final _htmlBlock = RegExp(
-    r'<!--\s*monofile:data v1 sha256:([0-9a-f]+) bytes:(\d+) schema:(\d+)\s*-->(.*?)<!--\s*/monofile:data\s*-->',
-    dotAll: true);
+  r'<!--\s*monofile:data v1 sha256:([0-9a-f]+) bytes:(\d+) schema:(\d+)\s*-->(.*?)<!--\s*/monofile:data\s*-->',
+  dotAll: true,
+);
 final _textBlock = RegExp(
-    r'#\s*monofile:data v1 sha256:([0-9a-f]+) bytes:(\d+) schema:(\d+)\s*\n(.*?)#\s*/monofile:data',
-    dotAll: true);
+  r'#\s*monofile:data v1 sha256:([0-9a-f]+) bytes:(\d+) schema:(\d+)\s*\n(.*?)#\s*/monofile:data',
+  dotAll: true,
+);
 
 final _htmlOpen = RegExp(r'<!--\s*monofile:data');
 final _textOpen = RegExp(r'#\s*monofile:data');
@@ -34,7 +36,9 @@ ExportData? decodeExport(String content) {
   final m = _htmlBlock.firstMatch(content) ?? _textBlock.firstMatch(content);
   if (m == null) {
     if (_htmlOpen.hasMatch(content) || _textOpen.hasMatch(content)) {
-      throw const FormatException('Corrupt embedded data (incomplete data block)');
+      throw const FormatException(
+        'Corrupt embedded data (incomplete data block)',
+      );
     }
     return null;
   }
@@ -57,12 +61,22 @@ ExportData? decodeExport(String content) {
   return ExportData(Uint8List.fromList(bytes), schema);
 }
 
-/// Isolate entry for the expensive half of encodeExport (hash + base64
-/// of a multi-MB snapshot must not freeze the UI isolate, Stage-1 perf).
-({String hash, String b64}) _hashAndB64(Uint8List bytes) => (
-      hash: sha256.convert(bytes).toString(),
-      b64: base64Encode(bytes),
-    );
+/// Isolate entry for the expensive half of encode (hash + base64 +
+/// 76-char wrapping of a multi-MB snapshot must not freeze the UI
+/// isolate — Stage-1 perf; wrapping itself moved here in Stage-8
+/// PERF6-08 so no full-string work returns to the UI isolate).
+({String hash, String payload}) _encodeEntry(Uint8List bytes) {
+  final b64 = base64Encode(bytes);
+  final wrapped = StringBuffer();
+  for (var i = 0; i < b64.length; i += 76) {
+    final end = i + 76 < b64.length ? i + 76 : b64.length;
+    wrapped.writeln(b64.substring(i, end));
+  }
+  return (
+    hash: sha256.convert(bytes).toString(),
+    payload: wrapped.toString().trimRight(),
+  );
+}
 
 /// encodeExport with hashing/encoding off the UI isolate.
 Future<String> encodeExportIsolated({
@@ -71,13 +85,8 @@ Future<String> encodeExportIsolated({
   required int schemaVersion,
   required bool isHtml,
 }) async {
-  final r = await compute(_hashAndB64, dbBytes);
-  final wrapped = StringBuffer();
-  for (var i = 0; i < r.b64.length; i += 76) {
-    final end = i + 76 < r.b64.length ? i + 76 : r.b64.length;
-    wrapped.writeln(r.b64.substring(i, end));
-  }
-  final payload = wrapped.toString().trimRight();
+  final r = await compute(_encodeEntry, dbBytes);
+  final payload = r.payload;
   if (isHtml) {
     return '$code\n<!-- monofile:data v1 sha256:${r.hash} bytes:${dbBytes.length} schema:$schemaVersion -->\n$payload\n<!-- /monofile:data -->\n';
   }

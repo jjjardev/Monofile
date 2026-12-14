@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -273,7 +274,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ExportData? embedded;
       var code = rawText;
       try {
-        embedded = decodeExport(rawText);
+        // Off-isolate (PERF6-06): regex capture + base64 + SHA-256 of a
+        // 15MB-class export froze the UI isolate sync, unlike encode
+        // which already ran in compute().
+        embedded = await compute(decodeExport, rawText);
         if (embedded != null) code = stripExportBlock(rawText);
       } on FormatException catch (e) {
         if (mounted) {
@@ -971,6 +975,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<bool> _export(AppMeta meta, {required bool withData}) async {
+    // Busy indicator for with-data exports (PERF6-08): a multi-MB
+    // snapshot+encode looked like a freeze with no feedback before.
+    BuildContext? busyCtx;
+    if (withData && mounted) {
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dctx) {
+            busyCtx = dctx;
+            return AlertDialog(
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(semanticsLabel: 'Exporting'),
+                  const SizedBox(height: 16),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: 'Exporting ${meta.name}',
+                    child: Text('Exporting ${meta.name} with its saved data…'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
     try {
       final shared = await _exportInner(meta, withData: withData);
       if (mounted) {
@@ -998,6 +1031,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       }
       return false;
+    } finally {
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+      }
     }
   }
 

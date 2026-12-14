@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -21,6 +22,10 @@ import '../theme/app_tokens.dart';
 import '../prompt_kit.dart';
 import '../python_host.dart';
 import '../storage.dart';
+
+/// Top-level isolate entry for Pyodide payload hashing (PERF6-01:
+/// SHA-256 of the 9.6MB wasm was ~0.5s on the UI isolate).
+String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();
 
 /// Sandboxed per-app runner (D30/D53/D57): unique per-app origin served by
 /// interception, strict CSP, per-instance bridge token, statement
@@ -42,7 +47,11 @@ class _RunnerScreenState extends State<RunnerScreen>
           .map((b) => b.toRadixString(16).padLeft(2, '0'))
           .join(); // CSPRNG bearer token, regenerated per run (F8)
   final List<String> _console = [];
-  int _unreadErrors = 0;
+  // Notifier, not setState (PERF6-09): the badge repaints alone instead
+  // of rebuilding the whole scaffold (incl. the WebView widget) per
+  // log flush.
+  final ValueNotifier<int> _unreadErrors = ValueNotifier<int>(0);
+  static final RegExp _newlineRe = RegExp(r'[\r\n]+');
   bool _consoleOpen = false;
   // Bumped on every log line so an open console sheet rebuilds live
   // (UX-01: the sheet route does not share the runner's setState).
@@ -156,13 +165,20 @@ class _RunnerScreenState extends State<RunnerScreen>
   Future<Uint8List> _pyAsset(String name) async {
     final cached = _pyAssets[name];
     if (cached != null) return cached;
+    final sw = Stopwatch()..start();
     final data = await rootBundle.load('assets/pyodide/$name');
     final bytes = data.buffer.asUint8List();
     _pySums ??= parseSha256Sums(
       await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'),
     );
     final expected = _pySums![name];
-    if (expected == null || sha256.convert(bytes).toString() != expected) {
+    final actual = await compute(_sha256Hex, bytes);
+    // PERF6-01 split stamp: load+hash cost per payload file, recorded
+    // separately from loadPyodide/WASM compile in logcat.
+    debugPrint(
+      'monofile py-asset $name loadhash ms=${sw.elapsedMilliseconds} bytes=${bytes.length}',
+    );
+    if (expected == null || actual != expected) {
       _log('py asset integrity FAILED: $name (refusing to serve)');
       // Fail closed: an empty body makes the worker load fail visibly in
       // the console instead of executing unverified runtime code.
@@ -388,7 +404,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   /// whole scaffold per line.
   void _log(String line) {
     // App-supplied lines must not forge host entries: flatten newlines.
-    line = line.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    line = line.replaceAll(_newlineRe, ' ');
     final stamp = DateTime.now();
     final hh = stamp.hour.toString().padLeft(2, '0');
     final mm = stamp.minute.toString().padLeft(2, '0');
@@ -418,10 +434,10 @@ class _RunnerScreenState extends State<RunnerScreen>
         !_consoleScroll.hasClients ||
         _consoleScroll.position.pixels >=
             _consoleScroll.position.maxScrollExtent - 120;
-    setState(() {
-      _unreadErrors += _pendingLogErrors;
+    if (_pendingLogErrors > 0) {
+      _unreadErrors.value += _pendingLogErrors;
       _pendingLogErrors = 0;
-    });
+    }
     _consoleRev.value++;
     if (_consoleOpen && atBottom) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1296,7 +1312,7 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   Future<void> _showConsole() async {
     _consoleOpen = true;
-    if (mounted) setState(() => _unreadErrors = 0);
+    _unreadErrors.value = 0;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1590,6 +1606,7 @@ window.monofile = (() => {
     _watchdog?.cancel();
     _fsHideTimer?.cancel();
     _progress.dispose();
+    _unreadErrors.dispose();
     _consoleRev.dispose();
     _consoleScroll.dispose();
     if (_pyTxnCompleter != null && !_pyTxnCompleter!.isCompleted) {
@@ -1607,22 +1624,25 @@ window.monofile = (() => {
           : AppBar(
               title: Text(app.name),
               actions: [
-                Semantics(
-                  // Always-live container (A5-4): flipping liveRegion
-                  // in the same frame as the label could swallow the
-                  // first error announcement.
-                  container: true,
-                  liveRegion: true,
-                  label: _unreadErrors > 0
-                      ? 'Console, $_unreadErrors new errors'
-                      : 'Console',
-                  child: Badge(
-                    isLabelVisible: _unreadErrors > 0,
-                    label: ExcludeSemantics(child: Text('$_unreadErrors')),
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.terminal),
-                      label: const Text('Console'),
-                      onPressed: _showConsole,
+                ValueListenableBuilder<int>(
+                  valueListenable: _unreadErrors,
+                  builder: (_, unread, _) => Semantics(
+                    // Always-live container (A5-4): flipping liveRegion
+                    // in the same frame as the label could swallow the
+                    // first error announcement.
+                    container: true,
+                    liveRegion: true,
+                    label: unread > 0
+                        ? 'Console, $unread new errors'
+                        : 'Console',
+                    child: Badge(
+                      isLabelVisible: unread > 0,
+                      label: ExcludeSemantics(child: Text('$unread')),
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.terminal),
+                        label: const Text('Console'),
+                        onPressed: _showConsole,
+                      ),
                     ),
                   ),
                 ),
@@ -1771,19 +1791,27 @@ window.monofile = (() => {
                 if (!_thumbDone && _controller != null && !app.thumbReady) {
                   _thumbDone = true;
                   unawaited(
-                    Future<void>.delayed(
-                      const Duration(milliseconds: 700),
-                      () async {
-                        if (!mounted || _controller == null) return;
-                        try {
-                          final shot = await _controller!.takeScreenshot();
-                          if (shot == null) return;
-                          final small = await _downscaleThumb(shot) ?? shot;
-                          await widget.store.thumbFile(app).writeAsBytes(small);
-                          app.thumbReady = true;
-                        } catch (_) {}
-                      },
-                    ),
+                    Future<
+                      void
+                    >.delayed(const Duration(milliseconds: 700), () async {
+                      if (!mounted || _controller == null) return;
+                      try {
+                        final thumbSw = Stopwatch()..start();
+                        final shot = await _controller!.takeScreenshot();
+                        if (shot == null) return;
+                        // PERF6-10: never fall back to the full-res
+                        // PNG (multi-MB) as the tile thumbnail; a
+                        // missing thumb beats a bloated one. Timed
+                        // so capture cost is visible in logcat.
+                        final small = await _downscaleThumb(shot);
+                        debugPrint(
+                          'monofile thumb ms=${thumbSw.elapsedMilliseconds} app=${app.format}',
+                        );
+                        if (small == null) return;
+                        await widget.store.thumbFile(app).writeAsBytes(small);
+                        app.thumbReady = true;
+                      } catch (_) {}
+                    }),
                   );
                 }
               },
