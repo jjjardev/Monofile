@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../encrypted_backup.dart';
 import '../export_block.dart';
 import '../step_row.dart';
 import '../models.dart';
@@ -166,7 +167,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _importFromFile() async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['html', 'htm', 'py', 'txt'],
+      allowedExtensions: ['html', 'htm', 'py', 'txt', 'bak'],
     );
     final f = files.isEmpty ? null : files.single;
     if (f == null || !mounted) return;
@@ -292,8 +293,358 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  /// Create-password dialog (lens 5 §5): length hint only, confirm
+  /// match, eye toggles, mandatory forgotten-password warning.
+  /// Returns the password, or null on cancel.
+  Future<String?> _askBackupPassword() async {
+    final pw = TextEditingController();
+    final confirm = TextEditingController();
+    var obscure1 = true;
+    var obscure2 = true;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Protect this backup'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'If you forget this password, this backup cannot be recovered - Monofile does not keep a copy of it.',
+                ),
+                const SizedBox(height: AppSpacing.md),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: pw,
+                  builder: (context, v, child) {
+                    final len = v.text.length;
+                    final hint = len < 8
+                        ? 'Use at least 8 characters - a short phrase you can remember works well.'
+                        : len < 12
+                        ? 'Okay, but longer is safer.'
+                        : 'Good length.';
+                    return TextField(
+                      controller: pw,
+                      obscureText: obscure1,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        helperText: hint,
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscure1 ? Icons.visibility : Icons.visibility_off,
+                          ),
+                          tooltip: obscure1 ? 'Show password' : 'Hide password',
+                          onPressed: () =>
+                              setDialogState(() => obscure1 = !obscure1),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: confirm,
+                  builder: (context, v, child) {
+                    final mismatch = v.text.isNotEmpty && v.text != pw.text;
+                    return TextField(
+                      controller: confirm,
+                      obscureText: obscure2,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      decoration: InputDecoration(
+                        labelText: 'Confirm password',
+                        errorText: mismatch
+                            ? "Those passwords don't match"
+                            : null,
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscure2 ? Icons.visibility : Icons.visibility_off,
+                          ),
+                          tooltip: obscure2 ? 'Show password' : 'Hide password',
+                          onPressed: () =>
+                              setDialogState(() => obscure2 = !obscure2),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: pw,
+              builder: (context, v1, child) =>
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: confirm,
+                    builder: (context, v2, child) => FilledButton(
+                      onPressed: (v1.text.length >= 8 && v1.text == v2.text)
+                          ? () => Navigator.pop(ctx, pw.text)
+                          : null,
+                      child: const Text('Protect backup'),
+                    ),
+                  ),
+            ),
+          ],
+        ),
+      ),
+    );
+    pw.dispose();
+    confirm.dispose();
+    return result;
+  }
+
+  /// Unlock dialog loop for .bak intake: retries on wrong password
+  /// until correct or cancelled. Returns plaintext or null.
+  Future<String?> _unlockBackupText(String rawText) async {
+    final BakEnvelope env;
+    try {
+      env = parseBakEnvelope(rawText);
+    } on FormatException {
+      if (mounted) {
+        await _errorDialog(
+          'Damaged backup',
+          'This backup file looks damaged or incomplete. Ask the sender to export it again. Nothing was installed.',
+        );
+      }
+      return null;
+    }
+    final bytes = utf8.encode(rawText);
+    String? errorText;
+    while (mounted) {
+      final controller = TextEditingController();
+      var obscure = true;
+      if (!mounted) return null;
+      final password = await showDialog<String>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text('Unlock ${env.appName} backup'),
+            content: SizedBox(
+              width: dialogWidth(ctx),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Created ${_fmtDate(env.createdAt)}'),
+                  const SizedBox(height: AppSpacing.md),
+                  TextField(
+                    controller: controller,
+                    obscureText: obscure,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: 'Backup password',
+                      errorText: errorText,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscure ? Icons.visibility : Icons.visibility_off,
+                        ),
+                        tooltip: obscure ? 'Show password' : 'Hide password',
+                        onPressed: () =>
+                            setDialogState(() => obscure = !obscure),
+                      ),
+                    ),
+                    onSubmitted: (v) => Navigator.pop(ctx, v),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, v, child) => FilledButton(
+                  onPressed: v.text.isEmpty
+                      ? null
+                      : () => Navigator.pop(ctx, controller.text),
+                  child: const Text('Unlock'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      controller.dispose();
+      if (password == null || !mounted) return null;
+      try {
+        return await restoreFromBytesIsolated(bytes, password);
+      } on BakAuthException {
+        errorText =
+            "That password didn't unlock this backup. Check it and try again, or cancel. Nothing was installed.";
+      } on FormatException {
+        if (mounted) {
+          await _errorDialog(
+            'Damaged backup',
+            'This backup file looks damaged or incomplete. Ask the sender to export it again. Nothing was installed.',
+          );
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
+  String _fmtDate(DateTime d) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final l = d.toLocal();
+    return '${l.day} ${months[l.month - 1]} ${l.year}, '
+        '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  }
+
+  /// Encrypted backup export (lens 5): password -> produce export ->
+  /// size gates -> encrypt in isolate -> write .monofile.bak -> share.
+  /// Returns true only when the share actually completed/timed out
+  /// into a chosen target (delete-flow safety rule).
+  Future<bool> _backupEncrypted(AppMeta meta) async {
+    final password = await _askBackupPassword();
+    if (password == null || !mounted) return false;
+    // Pre-snapshot projection gate (encrypted envelope expands 4/3).
+    try {
+      final dbF = store.dbFile(meta);
+      var projected = await store.codeFile(meta).length();
+      if (await dbF.exists()) {
+        projected += ((await dbF.length()) * 4 / 3).ceil();
+        final wal = File('${dbF.path}-wal');
+        if (await wal.exists()) {
+          projected += ((await wal.length()) * 4 / 3).ceil();
+        }
+      }
+      if (estimatedBakBytes(projected) > kMaxIntakeBytes - 1024) {
+        await _errorDialog(
+          'Backup too large',
+          "This app's saved data is too large to protect in one encrypted backup file (over the limit another Monofile can open). Export with data instead, or free space inside the app first.",
+        );
+        return false;
+      }
+    } catch (_) {}
+    BuildContext? busyCtx;
+    if (mounted) {
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dctx) {
+            busyCtx = dctx;
+            return AlertDialog(
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(
+                    semanticsLabel: 'Protecting your backup',
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: 'Protecting your backup',
+                    child: const Text('Protecting your backup...'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
+    ({File file, String mime}) produced;
+    Uint8List bakBytes;
+    try {
+      produced = await _produceExportFile(meta, withData: true);
+      final plainBytes = await produced.file.readAsBytes();
+      if (estimatedBakBytes(plainBytes.length) > kMaxIntakeBytes - 1024) {
+        throw const FormatException(
+          "This app's saved data is too large to protect in one encrypted backup file.",
+        );
+      }
+      bakBytes = await backupToBytesIsolated(plainBytes, password, meta.name);
+    } catch (e) {
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+      }
+      if (mounted) {
+        await _errorDialog(
+          isOutOfSpaceError(e) ? 'Not enough free space' : 'Backup failed',
+          e is FormatException
+              ? e.message
+              : isOutOfSpaceError(e)
+              ? 'There is not enough free space to create the backup. Free up some space, then try again.'
+              : 'The encrypted backup could not be created. Your app and its saved data are unchanged.\n\nDetails: ${logSafeLine(e)}',
+        );
+      }
+      return false;
+    }
+    if (busyCtx != null && busyCtx!.mounted) {
+      Navigator.of(busyCtx!).pop();
+    }
+    final dir = store.exportsDir();
+    await dir.create(recursive: true);
+    final safe = meta.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final bakFile = File('${dir.path}/$safe-$stamp.monofile.bak');
+    await bakFile.writeAsBytes(bakBytes);
+    final shared = await SharePlus.instance
+        .share(
+          ShareParams(
+            files: [XFile(bakFile.path, mimeType: 'application/octet-stream')],
+            text: '${meta.name} (Monofile encrypted backup)',
+          ),
+        )
+        .then((r) => r.status == ShareResultStatus.success)
+        .timeout(const Duration(seconds: 20), onTimeout: () => true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            shared
+                ? 'Encrypted backup created for ${meta.name}. Keep the password somewhere safe - without it the backup cannot be opened.'
+                : 'Share cancelled: nothing was saved outside the app.',
+          ),
+        ),
+      );
+    }
+    return shared;
+  }
+
   Future<void> _importText(String rawText, String source) async {
     if (_busy) return;
+    // Encrypted backup sniff BEFORE the busy dialog (lens 5): unlock
+    // first, then fall through with the plaintext export text so the
+    // existing decode/confirm flow applies unchanged.
+    var effectiveText = rawText;
+    if (isEncryptedBackupText(rawText)) {
+      final unlocked = await _unlockBackupText(rawText);
+      if (unlocked == null || !mounted) return;
+      effectiveText = unlocked;
+    }
     setState(() => _busy = true);
     showDialog<void>(
       context: context,
@@ -319,13 +670,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     try {
       ExportData? embedded;
-      var code = rawText;
+      var code = effectiveText;
       try {
         // Off-isolate (PERF6-06): regex capture + base64 + SHA-256 of a
         // 15MB-class export froze the UI isolate sync, unlike encode
         // which already ran in compute().
-        embedded = await compute(decodeExport, rawText);
-        if (embedded != null) code = stripExportBlock(rawText);
+        embedded = await compute(decodeExport, effectiveText);
+        if (embedded != null) code = stripExportBlock(effectiveText);
       } on FormatException catch (e) {
         if (mounted) {
           Navigator.pop(context);
@@ -1580,11 +1931,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'This permanently deletes the app, its database, and all snapshots. You can undo this for a few seconds after deleting.',
+              'This permanently deletes the app, its database, and all snapshots. You can undo this right after deleting.',
             ),
           ],
         ),
         actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'backup'),
+            child: const Text('Export encrypted backup first'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'export'),
             child: const Text('Export with data first'),
@@ -1604,6 +1959,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ],
       ),
     );
+    if (action == 'backup') {
+      final backedUp = await _backupEncrypted(meta);
+      // Same rule as plain export: re-offer delete only when the
+      // backup actually left the device. A cancelled password dialog
+      // must never funnel into deletion (BAK-09).
+      if (backedUp && mounted) await _delete(meta);
+      return;
+    }
     if (action == 'export') {
       final exported = await _export(meta, withData: true);
       // Offer the delete decision again ONLY if the backup actually
@@ -2095,6 +2458,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         value: 'export_code',
         child: item(Icons.code, 'Export code only'),
       ),
+      PopupMenuItem(
+        value: 'backup_encrypted',
+        child: item(Icons.enhanced_encryption, 'Export encrypted backup'),
+      ),
       const PopupMenuDivider(),
       PopupMenuItem(
         value: 'permissions',
@@ -2141,6 +2508,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _export(a, withData: true);
       case 'export_code':
         await _export(a, withData: false);
+      case 'backup_encrypted':
+        await _backupEncrypted(a);
       case 'permissions':
         await _permissions(a);
       case 'tags':
