@@ -146,6 +146,21 @@ class _RunnerScreenState extends State<RunnerScreen>
     debugPrint(
       'monofile prepared ms=${_cold.elapsedMilliseconds} app=${app.format}',
     );
+    // Asset prefetch (cold-start split stamps showed ~600ms of
+    // load+hash before loadPyodide): warm the process asset cache in
+    // parallel with page render for Python/hybrid apps. Fire-and-
+    // forget: _pyAsset dedupes via _pyAssets and fails closed.
+    if (app.format == 'python' || app.format == 'hybrid') {
+      for (final name in const [
+        'pyodide.mjs',
+        'pyodide.asm.mjs',
+        'pyodide.asm.wasm',
+        'python_stdlib.zip',
+        'pyodide-lock.json',
+      ]) {
+        unawaited(_pyAsset(name).catchError((_) => Uint8List(0)));
+      }
+    }
     try {
       await widget.store.save();
     } catch (e) {

@@ -332,6 +332,14 @@ self.onmessage = async function (e) {
     try { self.fetch = function () { throw new Error("network from Python is only via monofile.net.post"); }; } catch (e) {}
     try { self.XMLHttpRequest = function () { throw new Error("network from Python is only via monofile.net.post"); }; } catch (e) {}
     try { self.WebSocket = function () { throw new Error("network from Python is only via monofile.net.post"); }; } catch (e) {}
+    // Preload warm (cold-start fix): load Pyodide only, run no user
+    // code, touch no scratch/globals. The real init that follows
+    // reuses the loaded runtime (the `if (!py)` guard above) and does
+    // the full per-run setup. Lockdown above already applied.
+    if (d.preload) {
+      self.postMessage({ t: "warmed", ms: Date.now() - t0 });
+      return;
+    }
     // Per-run scratch isolation on the reused worker (D74): wipe
     // /scratch recursively (Stage-1 F13; the old two-level wipe leaked
     // nested dirs between one-shot runs).
@@ -535,10 +543,18 @@ button:disabled{opacity:.5}
     return s2||'input.txt';
   }
   var seedFile=null;
+  var warmed=false, warming=false, pendingRun=null;
+  function startPreload(){
+    ensureWorker();
+    if(warmed||warming) return;
+    warming=true;
+    worker.postMessage({t:'init',preload:true,session:activeSession,code:'',argv:[],stdin:''});
+  }
   monofile._rawCall('py.getSource',{}).then(function(r){
    code=r.code; runBtn.disabled=false;
-   status.textContent='Ready. First run loads the bundled Python system (~10 seconds).';
+   status.textContent='Ready. Python is loading in the background - the first run will start right away.';
    log('info','python tool loaded');
+   startPreload();
  }).catch(function(e){ status.textContent='Could not load tool code: '+e.message; });
  document.getElementById('pick').onclick=function(){
    monofile.pickFile().then(function(r){
@@ -633,7 +649,8 @@ button:disabled{opacity:.5}
       // in a runaway loop emits out/err forever and must still trip
       // the 10s no-progress watchdog (R-15).
       if(d.t==='ready'||d.t==='loading'||d.t==='bridge.req') armWatchdog();
-     if(d.t==='ready'){ readySeen=true; armWatchdog(); log('info','python runtime ready in '+d.ms+' ms'); }
+     if(d.t==='warmed'){ warmed=true; warming=false; if(timer) clearTimeout(timer); log('info','python warmed in '+d.ms+' ms (preload)'); if(pendingRun){ var m=pendingRun; pendingRun=null; worker.postMessage(m); } else if(runBtn.disabled===false){ status.textContent='Ready.'; } }
+     else if(d.t==='ready'){ readySeen=true; armWatchdog(); log('info','python runtime ready in '+d.ms+' ms'); }
      else if(d.t==='loading'){ status.textContent='Loading bundled Python system...'; }
      else if(d.t==='out'||d.t==='err'){
        var span=document.createElement('span');
@@ -682,7 +699,7 @@ button:disabled{opacity:.5}
        runBtn.disabled=false;
      }
    };
-   worker.onerror=function(ev){ status.textContent='Python worker error: '+(ev.message||ev.type); runBtn.disabled=false; worker=null; };
+   worker.onerror=function(ev){ status.textContent='Python worker error: '+(ev.message||ev.type); runBtn.disabled=false; warming=false; warmed=false; pendingRun=null; worker=null; };
  }
  runBtn.onclick=function(){
    if(!code) return;
@@ -690,10 +707,12 @@ button:disabled{opacity:.5}
    status.textContent='Running...';
    ensureWorker();
    armWatchdog();
-   worker.postMessage({t:'init',session:activeSession,code:code,
+   var initMsg={t:'init',session:activeSession,code:code,
      argv:splitArgs(document.getElementById('argv').value),
      stdin:document.getElementById('stdin').value,
-      seedFiles:seedFile?[seedFile]:[]});
+      seedFiles:seedFile?[seedFile]:[]};
+   if(warming && !warmed){ pendingRun=initMsg; }
+   else worker.postMessage(initMsg);
  };
  saveBtn.onclick=function(){
    var fname='output-'+Date.now()+'.txt';

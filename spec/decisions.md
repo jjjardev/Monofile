@@ -153,3 +153,104 @@ explicit Oracle acceptance.
 - D98 [DECIDED] Decision-log errata (append-only; history not rewritten). (a) D83 is superseded by D92. (b) D85's "PAD deferred to production packaging decision" is superseded by D89 for production. (c) D50's "term still to be chosen" was resolved by D51. (d) D68's "(D37)" gate reference is corrected to D52/D13 (D37 is the permissions decision). (e) Heading order in this log runs Rev9 → Rev11 (D87) → Rev14 (D93) → Rev13 (D92) → Rev12 (D90/D91) because later-stage entries were inserted before earlier-stage ones during the production-polish program; Rev5 (D81) sits under the Rev4 heading and Rev10 (D86) under Rev9. This entry is the revision map. (f) spec.md §6 index restored to numeric order at rev15 (editorial). — source: lens-10 audit (G10-02/12).
 - D99 [DECIDED] Staged-delete undo window 5s → 15s (purge at 16s), mechanism under DC-7/D93, amending D93's timing only: a 5-second SnackBar window is not operable by TalkBack/switch scanning (a11y lens A5-2). Recorded under the Oracle automode instruction of 2026-12-14; presented for Oracle ratification with the round. — source: Stage-8 swarm (lens 5).
 - Stage-8 mechanism record (no normative change, under D34/D54/D60/D67/D90/D91): quiesce is now a draining barrier (in-flight bridge counter + execution-time re-check + disposed gate; py non-transaction ops serialize with JS); migrations execute statement-by-statement via a trigger/string-aware splitter (Android sqflite compiles one statement — multi-statement strings previously truncated after statement 1 while FFI tests passed); bridge read cap is a clamping LIMIT rewrite (LIMIT -1/huge/bare-OFFSET/param forms); upgrade/rollback restore pre-mutation metadata on failure; the intent journal is written atomically with flush-sync and pre-upgrade metadata, and reconcile deletes it only after a verified rollback (kept on any failure); snapshot checkpoint-busy now fails instead of stale-copying, with temp cleanup and an init orphan sweep; intake cap is one const (33,554,432) counted during streamed reads on picker/paste/Convert/pickFile paths; export-with-data refuses projected-unimportable outputs before snapshotting; bridge resource caps cover params/executemany bytes, kv keys, exportText, notify rate/length, net.post body; hybrid gained a hung-call watchdog and per-init Python session tokens, worker JS globals (fetch/XHR/WebSocket) are stubbed post-load, and scratch-wipe failure fails the run closed. Codebase coherence: models.dart split into lib/domain/ behind a barrel, pure CSP builders extracted, one atomic code-write primitive, one synthetic-manifest fallback. Debloat: cupertino_icons + uuid cut, non-Android platform scaffolds deleted, dead public code removed. — source: Stage-8 swarm round, commits 1c552cd..HEAD.
+
+## Amendment revision 16 (Stage-8 feature batch, automode)
+
+Recorded under the Oracle's automode instruction (proceed without
+per-step guidance; stop only where guidance is required) and the
+Oracle's 2026-12-14 feature direction ("just make this application
+the best possible... i just want everything work, commit only no
+push"). D96 remains OPEN; spec stays REVIEW. These decisions need
+Oracle ratification with the round, in particular the D88 interaction
+in D101/D102.
+
+- D100 [DECIDED] Community example-apps browse (amends the NG-2
+  "no marketplace" reading): a fixed-host, payment-free browse of
+  jjjardev/monofile-apps only (api.github.com Contents listing ->
+  raw.githubusercontent.com download), reached from the empty-library
+  state and the FAB menu. There is no store backend, no account, no
+  payment, and nothing installs from the browse screen: tapping a
+  file hands its bytes to the standard intake queue, so the nutrition
+  label, identity/duplicate resolution, permission consent, and
+  embedded-data rules all apply unchanged. Fetches are pinned-host
+  (exact repo paths), same-host redirects only, 20s listing deadline,
+  streamed intake-capped reads, and git-blob SHA-1 verification of
+  downloads against the listing when a sha is present. Offline and
+  producer-rate-limit states are plain-language with retry; the
+  browser link to the collection remains. — source: feature-design
+  swarm lens 6, 2026-12-14.
+- D101 [DECIDED] Encrypted backup (.monofile.bak): export-with-data
+  plaintext (D28/D58, SHA-256-verified on restore as before) wrapped
+  in a UTF-8 JSON envelope {magic "monofile-bak", version 1, appName,
+  createdAt, kdf PBKDF2-HMAC-SHA256 (16-byte salt, 600,000
+  iterations), cipher AES-256-GCM (12-byte nonce, 16-byte tag)} with
+  the header fields bound as GCM AAD. The KDF is hand-rolled
+  PBKDF2-HMAC-SHA256 (encrypt 5.0.3's Key.stretch is SHA1/100 and is
+  deliberately not used); wrong password and tampering are
+  indistinguishable and both fail closed. Restore sniffs the magic
+  before the intake busy dialog, unlocks with a retry loop, and then
+  falls through the unchanged confirm/intake flow. The create dialog
+  warns that a forgotten password is unrecoverable (Monofile keeps
+  no copy). Shipped ungated in this build per the Oracle's
+  disregard-Pro-gating direction; D88's vault-encryption Pro gating
+  is therefore in tension and is flagged for Oracle re-decision at
+  the Stage-9 billing round — D88 is not silently rewritten here.
+  — source: feature-design swarm lens 5 + Oracle direction.
+- D102 [DECIDED] Visual Git version history: every install, upgrade,
+  rollback, duplicate and history-restore records a per-app node
+  (code blob + verified DB snapshot blob + JSON record as commit
+  point under <uuid>/history/, head.json pointer). Restore is
+  append-only — it copies the target state in as a NEW node
+  (parentId = target, restoredFromId recorded) and never deletes or
+  rewinds newer nodes, so newer versions stay restorable below.
+  Retention per app: newest 30 nodes and at most 96 MiB, pruning
+  oldest non-protected nodes first (head, genesis and head's
+  ancestors are protected while others remain). Restore is journaled
+  (upgrade-intent v2, kind=restore) and rolls FORWARD to the verified
+  target on reconcile, falling back to the safety snapshot; legacy
+  preupgrade snapshots bootstrap genesis nodes by copy (never moved).
+  Shipped ungated per the same direction as D101, with the same
+  D88-ratification flag. — source: feature-design swarm lens 2.
+- D103 [DECIDED] Duplicate app: creates a separate library entry in
+  a fresh uuid directory via a verified snapshot -> embedded-restore
+  path (integrity/migration rules identical to import), shares the
+  source manifestId (install-as-copy precedent), copies tags, does
+  not copy safety snapshots or history, re-consents
+  permissions/hosts chosen in the dialog (defaulting to the source's
+  current approvals), and records a duplicate genesis history node.
+  In-page-only storage is disclosed as not copied. — source:
+  feature-design swarm lens 8.
+- D104 [DECIDED] Pyodide cold-start warmup (mechanism under D86,
+  no normative change): the Python CLI host page, immediately after
+  py.getSource resolves, posts a preload init (empty code) to its
+  worker, which loads Pyodide and posts "warmed" without running user
+  code or touching scratch/globals; a Run tap during warmup queues
+  its real init behind the warmed message instead of racing a second
+  init handler. The runner additionally prefetches the five verified
+  Pyodide assets during _prepare for python/hybrid apps, overlapping
+  asset load+hash (~600ms of the measured 9.5s fresh boot) with page
+  render. Hybrid pages are not preloaded (their blocks execute at
+  page load anyway, so the same total work occurs; the asset
+  prefetch still applies). Destroy-on-close and per-app origin
+  isolation are unchanged; a hidden warm library WebView was
+  considered and rejected (realm-bound workers cannot move between
+  pages; it would also weaken the destroy-on-close rule). Fresh-boot
+  device metering of the warmed path is pending a device (no device
+  attached at record time, 2026-12-14). — source: Pyodide swarm
+  lenses PY2/PY4 + implementation.
+- Stage-8 feature mechanism record (under D93/D94/D95, DC-1..DC-8):
+  settings screen replaces the About icon (gear in the library app
+  bar; the _showAbout dialog is deleted) with Appearance
+  (system/light/dark persisted in Prefs v2, applied at startup via
+  themeModeNotifier), Builder (design theme + custom prompts), and
+  About sections; 16 design-theme presets plus user custom prompts
+  feed the Builder design block, and Optimize/Restyle share one
+  _improveFlow; first-launch onboarding (5 pages) gates the library
+  on Prefs.onboardingSeen with pause-drain/replay (replay is
+  read-only: no intake replay, no auto-run). App management: App
+  details (identity rows + async storage sizes; exports estimate by
+  filename excluded from the total), display-name rename (manifestId
+  untouched; no-manifestId apps warn that future updates match by
+  name), and the pure findImportMatch extraction (manifest id wins,
+  then exact name, case-insensitive). — source: feature-design swarm
+  lenses 1/3/4/8.
