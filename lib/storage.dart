@@ -82,6 +82,31 @@ class MonofileStore {
     return completer.future;
   }
 
+  /// Library sort preference (0 recent / 1 A-Z / 2 recently added),
+  /// persisted in prefs.json so the choice survives restarts (UX4-08).
+  int sortMode = 0;
+
+  Future<void> _loadPrefs() async {
+    try {
+      final f = File('${root.path}/prefs.json');
+      if (await f.exists()) {
+        final j = jsonDecode(await f.readAsString());
+        if (j is Map && j['sortMode'] is num) {
+          sortMode = (j['sortMode'] as num).toInt().clamp(0, 2);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> saveSortMode(int v) async {
+    sortMode = v;
+    try {
+      await File(
+        '${root.path}/prefs.json',
+      ).writeAsString(jsonEncode({'sortMode': v}));
+    } catch (_) {}
+  }
+
   Directory get root => _root!;
 
   @visibleForTesting
@@ -145,6 +170,7 @@ class MonofileStore {
     // Crash-safe upgrade reconciliation (Stage-1 F4): finish rolling
     // back any upgrade that died mid-swap before touching anything else.
     await reconcileUpgradeIntents();
+    await _loadPrefs();
     await _sweepOrphans();
     await Future.wait(
       apps.map((a) async {

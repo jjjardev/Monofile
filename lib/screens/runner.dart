@@ -220,12 +220,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     _permissionsChecked = true;
     // v1 permission vocabulary is notifications only (D37/F12); anything
     // else a manifest claims is ignored, never persisted as approved.
-    final perms = (_manifest?.permissions ?? [])
-        .where((p) => p == 'notifications')
-        .toList();
-    final hosts = (_manifest?.networkAllowlist ?? [])
-        .where(isValidHost)
-        .toList();
+    final perms = _manifest?.declaredPermissions ?? const <String>[];
+    final hosts = _manifest?.declaredHosts ?? const <String>[];
     final missingPerms = perms
         .where(
           (p) =>
@@ -248,6 +244,9 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (!mounted) return;
     final ok = await showDialog<dynamic>(
       context: context,
+      // Not barrier-dismissible (UX4-11): tap-outside used to return
+      // null, fall through every branch, and silently re-ask next open.
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text('${app.name} would like to:'),
         content: SingleChildScrollView(
@@ -257,7 +256,7 @@ class _RunnerScreenState extends State<RunnerScreen>
             children: [
               for (final p in missingPerms)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -273,7 +272,7 @@ class _RunnerScreenState extends State<RunnerScreen>
                 ),
               if (missingHosts.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -287,9 +286,9 @@ class _RunnerScreenState extends State<RunnerScreen>
                     ],
                   ),
                 ),
-              const SizedBox(height: 4),
+              const SizedBox(height: AppSpacing.xs),
               const Text(
-                'Approving reloads the app so the new access takes effect. You can change this anytime beside the app in your library. Denying is safe: the app still runs offline, with network features limited.',
+                'Approving reloads the app so the new access takes effect. You can change this anytime: tap ⋮ beside the app in your library, then Permissions. Denying is safe: the app still runs offline, with network features limited.',
               ),
             ],
           ),
@@ -316,6 +315,15 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (ok == 'later') {
       app.permissionsAskedAtMs = DateTime.now().millisecondsSinceEpoch;
       await widget.store.save();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'We’ll ask again in 7 days. Change anytime via ⋮ beside the app in your library → Permissions.',
+            ),
+          ),
+        );
+      }
       return;
     }
     if (ok == true) {
@@ -1140,6 +1148,9 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (!_fullscreen) return;
     setState(() => _fsChromeVisible = true);
     _fsHideTimer?.cancel();
+    // A5-1: never auto-hide controls from accessibility users — a
+    // touch-only reveal is unreachable via TalkBack/switch/keyboard.
+    if (MediaQuery.maybeOf(context)?.accessibleNavigation ?? false) return;
     _fsHideTimer = Timer(const Duration(seconds: 3), () {
       if (mounted) setState(() => _fsChromeVisible = false);
     });
@@ -1178,30 +1189,45 @@ class _RunnerScreenState extends State<RunnerScreen>
     final userMessage = await showDialog<String>(
       context: dialogContext ?? context,
       builder: (ctx) => AlertDialog(
-        title: Text(full ? 'Copy: file + prompt + log' : 'Copy: prompt + log'),
+        title: Text(
+          full
+              ? 'New AI chat: file + prompt + log'
+              : 'Same AI chat: prompt + log',
+        ),
+        // Scrollable at large text scales (A5-3): the former fixed
+        // 170dp box overflowed at 2x font scale.
         content: SizedBox(
           width: dialogWidth(ctx),
-          height: 170,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Optional: describe what you were doing when this happened, and what you want fixed. It goes at the end of the copied prompt.',
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: TextField(
-                  controller: msgController,
-                  maxLines: null,
-                  expands: true,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. It crashes when I tap Add…',
-                    border: OutlineInputBorder(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Optional: describe what you were doing when this happened, and what you want fixed. It goes at the end of the copied prompt.',
                   ),
-                ),
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    height: 120,
+                    child: TextField(
+                      controller: msgController,
+                      maxLines: null,
+                      expands: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'What happened (optional)',
+                        hintText: 'e.g. It crashes when I tap Add…',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
         actions: [
@@ -1216,6 +1242,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         ],
       ),
     );
+    msgController.dispose();
     _log(
       'copy-for-AI dialog result: ${userMessage == null ? 'cancelled' : 'message=${userMessage.length} chars'}',
     );
@@ -1273,6 +1300,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: true,
       builder: (ctx) {
         var errorsOnly = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1285,20 +1313,9 @@ class _RunnerScreenState extends State<RunnerScreen>
             height: MediaQuery.of(ctx).size.height * 0.7,
             child: Column(
               children: [
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 2),
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Theme.of(ctx).colorScheme.outlineVariant,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
                 Row(
                   children: [
-                    const SizedBox(width: 16),
+                    const SizedBox(width: AppSpacing.lg),
                     Text(
                       'Console',
                       style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
@@ -1345,7 +1362,12 @@ class _RunnerScreenState extends State<RunnerScreen>
                   ],
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    2,
+                    AppSpacing.lg,
+                    0,
+                  ),
                   child: Row(
                     children: [
                       FilterChip(
@@ -1416,45 +1438,67 @@ class _RunnerScreenState extends State<RunnerScreen>
                         child: ListView.builder(
                           controller: _consoleScroll,
                           itemCount: lines.length,
-                          itemBuilder: (itemCtx, i) => Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 3,
-                            ),
-                            child: SelectableText(
-                              lines[i],
-                              style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 13,
-                                color: _isErrorLine(lines[i])
-                                    ? Theme.of(itemCtx).colorScheme.error
-                                    : null,
+                          itemBuilder: (itemCtx, i) {
+                            final isErr = _isErrorLine(lines[i]);
+                            // A5-8: errors are identified in TEXT, not
+                            // colour alone (TalkBack users get no tint).
+                            final shown =
+                                isErr &&
+                                    !lines[i].toLowerCase().startsWith('error')
+                                ? 'Error: ${lines[i]}'
+                                : lines[i];
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 3,
                               ),
-                            ),
-                          ),
+                              child: SelectableText(
+                                shown,
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 13,
+                                  color: isErr
+                                      ? Theme.of(itemCtx).colorScheme.error
+                                      : null,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       );
                     },
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    6,
+                    AppSpacing.lg,
+                    0,
+                  ),
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'New AI chat → file + prompt + log. Same AI chat that already built this → prompt + log.',
-                      style: TextStyle(fontSize: 12),
+                      errorsOnly
+                          ? 'Copy always includes the FULL log, even with Errors only on.'
+                          : 'New AI chat includes the app file. Same AI chat only needs the log — it already has the file.',
+                      style: Theme.of(ctx).textTheme.bodySmall,
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                  ),
                   child: Row(
                     children: [
                       Expanded(
                         child: FilledButton.icon(
                           icon: const Icon(Icons.copy_all),
-                          label: const Text('Copy: file + prompt + log'),
+                          label: const Text('New AI chat: file + log'),
                           onPressed: () async {
                             Navigator.of(ctx).pop();
                             await Future<void>.delayed(
@@ -1466,11 +1510,11 @@ class _RunnerScreenState extends State<RunnerScreen>
                           },
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: AppSpacing.sm),
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.copy),
-                          label: const Text('Copy: prompt + log'),
+                          label: const Text('Same AI chat: log'),
                           onPressed: () async {
                             Navigator.of(ctx).pop();
                             await Future<void>.delayed(
@@ -1564,16 +1608,20 @@ window.monofile = (() => {
               title: Text(app.name),
               actions: [
                 Semantics(
-                  liveRegion: _unreadErrors > 0,
+                  // Always-live container (A5-4): flipping liveRegion
+                  // in the same frame as the label could swallow the
+                  // first error announcement.
+                  container: true,
+                  liveRegion: true,
                   label: _unreadErrors > 0
                       ? 'Console, $_unreadErrors new errors'
                       : 'Console',
                   child: Badge(
                     isLabelVisible: _unreadErrors > 0,
-                    label: Text('$_unreadErrors'),
-                    child: IconButton(
+                    label: ExcludeSemantics(child: Text('$_unreadErrors')),
+                    child: TextButton.icon(
                       icon: const Icon(Icons.terminal),
-                      tooltip: 'Console',
+                      label: const Text('Console'),
                       onPressed: _showConsole,
                     ),
                   ),
@@ -1609,13 +1657,22 @@ window.monofile = (() => {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text('Preparing ${app.name}…'),
+                  CircularProgressIndicator(
+                    semanticsLabel: 'Preparing ${app.name}',
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: 'Preparing ${app.name}',
+                    child: Text('Preparing ${app.name}…'),
+                  ),
                   if (app.format != 'html') ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.sm),
                     const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 32),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xxxl,
+                      ),
                       child: Text(
                         'Python apps load the bundled runtime on first run (a few seconds).',
                         textAlign: TextAlign.center,
@@ -1921,10 +1978,15 @@ window.monofile = (() => {
       child: _fullscreen
           ? Stack(
               children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.translucent,
+                Semantics(
+                  button: true,
+                  label: 'Show controls',
                   onTap: _fsPoke,
-                  child: scaffold,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: _fsPoke,
+                    child: scaffold,
+                  ),
                 ),
                 Positioned(
                   right: 12,
@@ -1932,25 +1994,37 @@ window.monofile = (() => {
                   child: SafeArea(
                     child: AnimatedOpacity(
                       opacity: _fsChromeVisible ? 1 : 0,
-                      duration: const Duration(milliseconds: 250),
+                      // A5-11: honour the system "remove animations" setting.
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 250),
                       child: IgnorePointer(
                         ignoring: !_fsChromeVisible,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _floatBtn(Icons.terminal, 'Console', _showConsole),
-                            const SizedBox(width: 8),
-                            _floatBtn(Icons.refresh, 'Reload', () {
-                              _lastPing = DateTime.now();
-                              _controller?.reload();
-                            }),
-                            const SizedBox(width: 8),
-                            _floatBtn(
-                              Icons.fullscreen_exit,
-                              'Exit full screen',
-                              () => _setFullscreen(false),
-                            ),
-                          ],
+                        // Hidden pills are deterministically OUT of the
+                        // semantics tree, never invisible focus stops.
+                        child: ExcludeSemantics(
+                          excluding: !_fsChromeVisible,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _floatBtn(
+                                Icons.terminal,
+                                'Console',
+                                _showConsole,
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              _floatBtn(Icons.refresh, 'Reload', () {
+                                _lastPing = DateTime.now();
+                                _controller?.reload();
+                              }),
+                              const SizedBox(width: AppSpacing.sm),
+                              _floatBtn(
+                                Icons.fullscreen_exit,
+                                'Exit full screen',
+                                () => _setFullscreen(false),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1967,17 +2041,20 @@ window.monofile = (() => {
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: scheme.inverseSurface,
+      elevation: 2,
       borderRadius: BorderRadius.circular(24),
       child: TextButton.icon(
         style: TextButton.styleFrom(
           minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
           foregroundColor: scheme.onInverseSurface,
         ),
         icon: Icon(icon, color: scheme.onInverseSurface, size: 18),
         label: Text(
           tip,
-          style: TextStyle(color: scheme.onInverseSurface, fontSize: 12),
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: scheme.onInverseSurface),
         ),
         onPressed: onPressed,
       ),

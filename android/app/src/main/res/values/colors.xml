@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="ic_launcher_background">#E6F2ED</color>
+    <!-- Seed-tinted launch surface (V3-05): was plain white, so the
+         brand appeared only after the themed UI painted. -->
+    <color name="launch_bg">#E6F2ED</color>
 </resources>

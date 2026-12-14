@@ -55,6 +55,17 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(false)
                     }
+                } else if (call.method == "openUrl") {
+                    // Explicit-tap browser handoff for the example-apps
+                    // depository (D92/UX4-07): no auto-download/auto-install,
+                    // the file still enters via the standard intake.
+                    val url = call.argument<String>("url") ?: ""
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
                 } else if (call.method == "takePayload") {
                     val text = pendingText
                     val source = pendingSource

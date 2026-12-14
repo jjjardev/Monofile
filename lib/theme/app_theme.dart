@@ -10,7 +10,8 @@ const Color kBrandSeed = Color(0xFF0F766E);
 /// branded seed otherwise. Every button type meets the 48dp minimum
 /// touch target (DC-7) here, once, instead of per-widget.
 ThemeData buildAppTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
-  final scheme = dynamicScheme ??
+  final scheme =
+      dynamicScheme ??
       ColorScheme.fromSeed(seedColor: kBrandSeed, brightness: brightness);
   final base = ThemeData(
     colorScheme: scheme,
@@ -41,12 +42,16 @@ ThemeData buildAppTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
     ),
     cardTheme: CardThemeData(
       elevation: 0,
-      margin: const EdgeInsets.symmetric(vertical: 4),
+      margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       color: scheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
     ),
     dialogTheme: DialogThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+      ),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       shape: const RoundedRectangleBorder(
@@ -54,19 +59,25 @@ ThemeData buildAppTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
     ),
     searchBarTheme: SearchBarThemeData(
       elevation: const WidgetStatePropertyAll(0),
       backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
       shape: WidgetStatePropertyAll(
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl)),
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.xl),
+        ),
       ),
       constraints: const BoxConstraints(minHeight: 52),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -93,8 +104,13 @@ ThemeData buildAppTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
       ),
     ),
     chipTheme: base.chipTheme.copyWith(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
       side: BorderSide(color: scheme.outlineVariant),
+      // A5-6/DC-7: M3 default chip height is 32dp; padding brings the
+      // visual (and hit) target to >=48dp at both call sites.
+      padding: const EdgeInsets.symmetric(vertical: 10),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -111,7 +127,10 @@ ThemeData buildAppTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
         borderRadius: BorderRadius.circular(AppRadius.sm),
         borderSide: BorderSide(color: scheme.primary, width: 2),
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.md,
+      ),
     ),
     listTileTheme: ListTileThemeData(
       subtitleTextStyle: base.textTheme.bodySmall?.copyWith(

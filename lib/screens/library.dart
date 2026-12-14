@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../export_block.dart';
+import '../step_row.dart';
 import '../models.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
@@ -51,6 +52,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _sortMode = store.sortMode; // persisted choice (UX4-08)
     widget.intake.addListener(_onIntake);
   }
 
@@ -97,22 +99,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<AppMeta> get _visible {
     final q = _query.trim().toLowerCase();
+    // Lowercase once per computation (PERF6-07): the former comparator
+    // allocated fresh toLowerCase() strings inside every comparison.
+    final lowerName = {
+      for (final a in store.apps) a.uuid: a.name.toLowerCase(),
+    };
     final list =
         store.apps.where((a) {
           if (q.isEmpty) return true;
-          return a.name.toLowerCase().contains(q) ||
+          return lowerName[a.uuid]!.contains(q) ||
               a.format.toLowerCase().contains(q) ||
               a.tags.any((t) => t.toLowerCase().contains(q));
         }).toList()..sort((a, b) {
           if (_sortMode == 1) {
-            return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+            return lowerName[a.uuid]!.compareTo(lowerName[b.uuid]!);
           }
           if (_sortMode == 2) {
             return b.createdAt.compareTo(a.createdAt);
           }
           final byOpened = b.lastOpenedAt.compareTo(a.lastOpenedAt);
           if (byOpened != 0) return byOpened;
-          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          return lowerName[a.uuid]!.compareTo(lowerName[b.uuid]!);
         });
     return list;
   }
@@ -185,7 +192,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 'and any words before or after the file are removed. '
                 'Only the app file is installed.',
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               Expanded(
                 child: TextField(
                   controller: controller,
@@ -193,6 +200,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   expands: true,
                   autofocus: true,
                   decoration: const InputDecoration(
+                    labelText: 'Paste app file',
                     hintText: 'Paste the complete app file from your AI…',
                     border: OutlineInputBorder(),
                   ),
@@ -245,13 +253,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // Same surface treatment as the upgrade/rollback busy dialogs
       // (V3-02/A5-9): theme-surface card, onSurface text — the former
       // bare white-on-scrim label had no surface of its own.
-      builder: (_) => const AlertDialog(
+      builder: (_) => AlertDialog(
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Installing…'),
+            const CircularProgressIndicator(semanticsLabel: 'Installing'),
+            const SizedBox(height: AppSpacing.lg),
+            Semantics(
+              container: true,
+              liveRegion: true,
+              label: 'Installing',
+              child: const Text('Installing…'),
+            ),
           ],
         ),
       ),
@@ -390,7 +403,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
                 if (embedded != null)
                   const Padding(
-                    padding: EdgeInsets.only(top: 4),
+                    padding: EdgeInsets.only(top: AppSpacing.xs),
                     child: Text('Includes saved data from the sender.'),
                   ),
                 const SizedBox(height: 14),
@@ -405,7 +418,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 else
                   for (final p in perms)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -431,7 +444,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   )
                 else
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -449,7 +462,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   const Text(
                     'Denying network keeps the app offline; features that fetch data will be limited.',
                   ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 const Text(
                   'Runs in its own private space with its own database. You can change permissions later: tap ⋮ beside the app in your library, then Permissions.',
                 ),
@@ -750,10 +763,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const CircularProgressIndicator(),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.lg),
                 ValueListenableBuilder<String>(
                   valueListenable: stage,
-                  builder: (_, v, _) => Text(v),
+                  builder: (_, v, _) => Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: v,
+                    child: Text(v),
+                  ),
                 ),
               ],
             ),
@@ -1045,6 +1063,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         content: TextField(
           controller: controller,
           decoration: const InputDecoration(
+            labelText: 'Tags',
             hintText: 'Separate tags with commas, e.g. health, work',
             border: OutlineInputBorder(),
           ),
@@ -1163,13 +1182,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         barrierDismissible: false,
         builder: (dctx) {
           busyCtx = dctx;
-          return const AlertDialog(
+          return AlertDialog(
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                CircularProgressIndicator(),
-                SizedBox(height: 16),
-                Text('Rolling back…'),
+                const CircularProgressIndicator(semanticsLabel: 'Rolling back'),
+                SizedBox(height: AppSpacing.lg),
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  label: 'Rolling back',
+                  child: Text('Rolling back…'),
+                ),
               ],
             ),
           );
@@ -1336,7 +1360,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     },
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: AppSpacing.sm),
                 const Text(
                   'Changes take effect the next time the app is opened. Denied features simply stop working; the app keeps running.',
                   style: TextStyle(fontSize: 12),
@@ -1440,7 +1464,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Row item(IconData icon, String label, [Color? color]) => Row(
       children: [
         Icon(icon, color: color),
-        const SizedBox(width: 12),
+        const SizedBox(width: AppSpacing.md),
         Text(label, style: TextStyle(color: color)),
       ],
     );
@@ -1493,6 +1517,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  /// About/Settings surface (UX4-08): the spec's shell owns a
+  /// settings surface; previously version/offline info was a tiny
+  /// non-interactive line and per-app settings hid behind ⋮ with no
+  /// signpost.
+  Future<void> _showAbout() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('About Monofile'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Monofile $kHostVersion'),
+              const SizedBox(height: AppSpacing.md),
+              const Text(
+                'Runs your single-file apps fully offline — no account, no servers. Each app keeps its own private database on this device.',
+              ),
+              const SizedBox(height: AppSpacing.md),
+              const Text(
+                'Permissions: apps ask before using notifications or the network. Change them anytime via ⋮ (beside an app in your library) → Permissions.',
+              ),
+              const SizedBox(height: AppSpacing.md),
+              const Text(
+                'Backups: use Export with data from an app\'s ⋮ menu. That exported file is the one backup copy — keep it somewhere safe.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
   String _relativeDay(DateTime d) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -1519,27 +1583,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// One numbered step row for the empty-library state, merged into a
   /// single TalkBack stop (Stage-2).
-  Widget _emptyStep(int n, String text) {
-    final scheme = Theme.of(context).colorScheme;
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 12,
-              backgroundColor: scheme.primaryContainer,
-              foregroundColor: scheme.onPrimaryContainer,
-              child: Text('$n', style: const TextStyle(fontSize: 12)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(text)),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _emptyStep(int n, String text) => StepRow(n: n, text: text);
 
   Widget _thumb(AppMeta a) {
     // Real captured thumbnail from first run when available (D38).
@@ -1549,11 +1593,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final scheme = Theme.of(context).colorScheme;
       return Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           border: Border.all(color: scheme.outlineVariant),
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(13),
+          borderRadius: BorderRadius.circular(AppRadius.md - 1),
           child: Image.file(
             store.thumbFile(a),
             width: 52,
@@ -1576,16 +1620,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       width: 52,
       height: 52,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadius.md),
         color: scheme.secondaryContainer,
         border: Border.all(color: scheme.outlineVariant),
       ),
       alignment: Alignment.center,
       child: Text(
         a.name.isEmpty ? '?' : a.name.characters.first.toUpperCase(),
-        style: TextStyle(
+        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
           color: scheme.onSecondaryContainer,
-          fontSize: 22,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -1602,8 +1645,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.asset('assets/icon_small.png',
-                  width: 30, height: 30, cacheWidth: 90, cacheHeight: 90),
+              child: Image.asset(
+                'assets/icon_small.png',
+                width: 30,
+                height: 30,
+                cacheWidth: 90,
+                cacheHeight: 90,
+              ),
             ),
             const SizedBox(width: 10),
             const Text('Monofile'),
@@ -1612,11 +1660,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         actions: [
           TextButton.icon(
             icon: const Icon(Icons.auto_fix_high),
-            label: const Text('Builder'),
+            label: const Text('Monofile Builder'),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => PromptKitScreen(store: store)),
             ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.info_outline),
+            tooltip: 'About Monofile',
+            onPressed: _showAbout,
           ),
         ],
       ),
@@ -1624,7 +1677,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         children: [
           if (store.apps.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.md,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
               child: SearchBar(
                 hintText: 'Search apps and tags',
                 leading: const Icon(Icons.search),
@@ -1642,26 +1700,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     icon: const Icon(Icons.sort),
                     tooltip: 'Sort apps',
                     initialValue: _sortMode,
-                    onSelected: (v) => setState(() => _sortMode = v),
+                    onSelected: (v) {
+                      setState(() => _sortMode = v);
+                      unawaited(store.saveSortMode(v));
+                    },
+                    // CheckedPopupMenuItem: TalkBack announces the
+                    // current mode as checked (A5-5) — a visual-only
+                    // check icon was inaudible.
                     itemBuilder: (_) => [
                       for (final (value, label) in const [
                         (0, 'Recently opened'),
                         (1, 'Name A-Z'),
                         (2, 'Recently added'),
                       ])
-                        PopupMenuItem(
+                        CheckedPopupMenuItem(
                           value: value,
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 24,
-                                child: value == _sortMode
-                                    ? const Icon(Icons.check, size: 18)
-                                    : null,
-                              ),
-                              Text(label),
-                            ],
-                          ),
+                          checked: value == _sortMode,
+                          child: Text(label),
                         ),
                     ],
                   ),
@@ -1673,13 +1728,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
           // Version/offline reassurance shows in both states (Stage-2:
           // previously hidden exactly on first run).
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              0,
+              AppSpacing.lg,
+              AppSpacing.xs,
+            ),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
                 'Monofile $kHostVersion · works fully offline',
-                style: TextStyle(
-                  fontSize: 12,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -1687,14 +1746,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           if (store.apps.any((a) => a.tags.isNotEmpty))
             SizedBox(
-              height: 48,
+              // 56 (A5-3/A5-6): 48px-tall chips clipped at large text scales.
+              height: 56,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 children: [
                   for (final tag in {for (final a in store.apps) ...a.tags})
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.only(right: AppSpacing.sm),
                       child: FilterChip(
                         label: Text(tag),
                         selected: _query == tag,
@@ -1717,7 +1777,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             child: store.apps.isEmpty
                 ? SingleChildScrollView(
                     child: Padding(
-                      padding: const EdgeInsets.all(32),
+                      padding: const EdgeInsets.all(AppSpacing.xxxl),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1728,7 +1788,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ).colorScheme.primaryContainer,
                               shape: BoxShape.circle,
                             ),
-                            padding: const EdgeInsets.all(20),
+                            padding: const EdgeInsets.all(AppSpacing.xl),
                             child: Icon(
                               Icons.folder_open,
                               size: 40,
@@ -1737,13 +1797,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ).colorScheme.onPrimaryContainer,
                             ),
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppSpacing.lg),
                           Text(
                             'No apps yet',
                             style: Theme.of(context).textTheme.headlineSmall
                                 ?.copyWith(fontWeight: FontWeight.w600),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpacing.sm),
                           _emptyStep(
                             1,
                             'Copy a Monofile Builder prompt and describe your app idea right in the setup.',
@@ -1756,7 +1816,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             3,
                             'Paste the AI\'s reply back here: Monofile cleans it and installs only the app file.',
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppSpacing.lg),
                           FilledButton.icon(
                             icon: const Icon(Icons.auto_fix_high),
                             label: const Text('Build my first app'),
@@ -1767,7 +1827,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: AppSpacing.sm),
                           TextButton.icon(
                             icon: const Icon(Icons.paste),
                             label: const Text('Paste AI output'),
@@ -1778,14 +1838,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             label: const Text('Open a file'),
                             onPressed: _importFromFile,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppSpacing.lg),
                           // Example apps live in the depository, not in
                           // the APK (D93): Monofile is offline-first, so
                           // the card points at where to get a file and
                           // how to bring it in (share, picker, paste).
                           Card(
                             child: Padding(
-                              padding: const EdgeInsets.all(16),
+                              padding: const EdgeInsets.all(AppSpacing.lg),
                               child: Column(
                                 children: [
                                   const Text(
@@ -1794,12 +1854,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: AppSpacing.sm),
                                   const Text(
-                                    'Example apps live in the Monofile Apps depository at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Download a file there, then open it here or share it into Monofile.',
+                                    'Example apps you can download (needs internet once; the apps then work offline) live in the Monofile Apps collection at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Download a file there, then open it here or share it into Monofile.',
                                     textAlign: TextAlign.center,
                                   ),
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: AppSpacing.md),
+                                  FilledButton.icon(
+                                    icon: const Icon(Icons.open_in_browser),
+                                    label: const Text('See example apps'),
+                                    onPressed: () async {
+                                      final messenger = ScaffoldMessenger.of(
+                                        context,
+                                      );
+                                      var opened = false;
+                                      try {
+                                        opened =
+                                            await const MethodChannel(
+                                              'com.jjjardev.monofile/intake',
+                                            ).invokeMethod<bool>('openUrl', {
+                                              'url':
+                                                  'https://github.com/jjjardev/monofile-apps',
+                                            }) ??
+                                            false;
+                                      } catch (_) {}
+                                      if (!opened && mounted) {
+                                        messenger.showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'No browser available. Use Copy depository link below instead.',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(height: AppSpacing.sm),
                                   TextButton.icon(
                                     icon: const Icon(Icons.link),
                                     label: const Text('Copy depository link'),
@@ -1841,7 +1931,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           size: 40,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: AppSpacing.md),
                         const Text('Nothing matches your search.'),
                         TextButton(
                           onPressed: () {
@@ -1866,7 +1956,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         trailing: PopupMenuButton<String>(
-                          tooltip: 'App options',
+                          tooltip: 'App options for ${a.name}',
                           onSelected: (v) => _onAppAction(a, v),
                           itemBuilder: (_) => _appMenuItems(a),
                         ),
@@ -1905,6 +1995,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 width: 56,
                 height: 56,
                 child: Card(
+                  // margin zero (V3-01): CardTheme's vertical 4dp margin
+                  // inset the circle to ~56x48 — an ellipse. Explicit
+                  // elevation restores standard FAB tonal depth.
+                  margin: EdgeInsets.zero,
+                  elevation: 6,
                   shape: const CircleBorder(),
                   color: Theme.of(context).colorScheme.primary,
                   child: Icon(

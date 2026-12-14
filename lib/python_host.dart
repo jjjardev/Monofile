@@ -442,16 +442,18 @@ String pythonHostPage(String appName) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>$title: Python</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:560px;margin-inline:auto;background:#0f1117;color:#e8eaf0}
-h1{font-size:1.2rem} label{display:block;margin:14px 0 6px;font-size:.8rem;color:#9aa3b8}
-input,textarea{width:100%;box-sizing:border-box;min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid #2a2f3f;background:#1f2331;color:#e8eaf0;font:inherit}
+:root{--bg:#eef6f3;--surface:#ffffff;--ink:#14211d;--muted:#52665e;--line:#c3d6cf;--primary:#0f766e;--err:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0c1714;--surface:#122019;--ink:#e6f2ed;--muted:#9db8ad;--line:#274036;--primary:#2dd4bf;--err:#ff8a80}}
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:560px;margin-inline:auto;background:var(--bg);color:var(--ink)}
+h1{font-size:1.2rem} label{display:block;margin:14px 0 6px;font-size:.8rem;color:var(--muted)}
+input,textarea{width:100%;box-sizing:border-box;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit}
 textarea{min-height:96px}
-button{min-height:48px;border-radius:10px;border:0;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}
-.primary{background:#7c6cf0;color:#fff;width:100%;margin-top:16px}
+button{min-height:48px;border-radius:12px;border:0;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer;background:var(--surface);color:var(--ink)}
+.primary{background:var(--primary);color:#fff;width:100%;margin-top:16px}
 button:disabled{opacity:.5}
-#status{margin:12px 2px;color:#9aa3b8;font-size:.9rem}
-#out{background:#181b24;border:1px solid #2a2f3f;border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px;font-family:monospace;font-size:13px}
-.err{color:#ef5b6b}
+#status{margin:12px 2px;color:var(--muted);font-size:.9rem}
+#out{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px;font-family:monospace;font-size:13px}
+.err{color:var(--err)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style></head><body>
 <h1>$title</h1>
@@ -593,7 +595,7 @@ button:disabled{opacity:.5}
        var lab=Array.isArray(p)?p[0]:p.label, val=Array.isArray(p)?p[1]:p.value;
        var row=document.createElement('div');
        var bar=document.createElement('div');
-       bar.style.cssText='height:18px;background:#7c6cf0;margin:4px 0;width:'+(max?(val/max*100):0)+'%';
+       bar.style.cssText='height:18px;background:var(--primary);margin:4px 0;width:'+(max?(val/max*100):0)+'%';
        row.textContent=String(lab)+' '; row.appendChild(bar); box.appendChild(row);
      });
      return Promise.resolve({ok:true});

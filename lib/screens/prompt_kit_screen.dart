@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../models.dart';
 import '../prompt_kit.dart';
+import '../step_row.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
 
@@ -29,9 +30,31 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         content: SizedBox(
           width: dialogWidth(ctx),
           child: SingleChildScrollView(
-            child: SelectableText(
-              text,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Placeholder warning (UX4-09): the "Write it in the AI
+                // instead" path ships the literal placeholder — say so
+                // here instead of letting the user discover it abroad.
+                if (text.contains('<describe your app here>')) ...[
+                  Text(
+                    'Your idea is not included — add it in the AI chat before sending (replace the <describe your app here> line).',
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+                SelectableText(
+                  text,
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -41,9 +64,13 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             child: const Text('Close'),
           ),
           TextButton(
-            onPressed: () => SharePlus.instance.share(
-              ShareParams(text: text, subject: title),
-            ),
+            // Consistent with Copy: action first, dialog closes after.
+            onPressed: () async {
+              await SharePlus.instance.share(
+                ShareParams(text: text, subject: title),
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
             child: const Text('Share'),
           ),
           FilledButton(
@@ -119,65 +146,77 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Improve ${app.name}'),
+        // Scrollable, grows to content (A5-3): fixed 300dp overflowed
+        // at large text scales with the long switch subtitle.
         content: SizedBox(
           width: dialogWidth(ctx),
-          height: 300,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Describe the change you want (it goes at the end of the prompt for the AI):',
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: TextField(
-                  controller: changeController,
-                  maxLines: null,
-                  expands: true,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. Add a search box and a dark mode toggle…',
-                    border: OutlineInputBorder(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Describe the change you want (it goes at the end of the prompt for the AI):',
                   ),
-                ),
-              ),
-              ValueListenableBuilder<bool>(
-                valueListenable: includeRowsNotifier,
-                builder: (context, includeRowsLocal, child) => SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Include sample rows'),
-                  subtitle: const Text(
-                    'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt. The database schema (table shapes only) is always included.',
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    height: 140,
+                    child: TextField(
+                      controller: changeController,
+                      maxLines: null,
+                      expands: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Change you want',
+                        hintText:
+                            'e.g. Add a search box and a dark mode toggle…',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
                   ),
-                  value: includeRowsLocal,
-                  onChanged: (v) async {
-                    if (v) {
-                      final ok = await showDialog<bool>(
-                        context: ctx,
-                        builder: (dctx) => AlertDialog(
-                          title: const Text('Include sample rows?'),
-                          content: const Text(
-                            'Rows from this app will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(dctx, false),
-                              child: const Text('Keep off'),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: includeRowsNotifier,
+                    builder: (context, includeRowsLocal, child) => SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Include sample rows'),
+                      subtitle: const Text(
+                        'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt. The database schema (table shapes only) is always included.',
+                      ),
+                      value: includeRowsLocal,
+                      onChanged: (v) async {
+                        if (v) {
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dctx) => AlertDialog(
+                              title: const Text('Include sample rows?'),
+                              content: const Text(
+                                'Rows from this app will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dctx, false),
+                                  child: const Text('Keep off'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(dctx, true),
+                                  child: const Text('Include rows'),
+                                ),
+                              ],
                             ),
-                            FilledButton(
-                              onPressed: () => Navigator.pop(dctx, true),
-                              child: const Text('Include rows'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (ok != true) return;
-                    }
-                    includeRowsNotifier.value = v;
-                  },
-                ),
+                          );
+                          if (ok != true) return;
+                        }
+                        includeRowsNotifier.value = v;
+                      },
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
         actions: [
@@ -243,7 +282,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                 const Text(
                   'Paste the complete existing .html, .py or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format.',
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 Row(
                   children: [
                     OutlinedButton.icon(
@@ -262,7 +301,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         );
                       },
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: AppSpacing.sm),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.paste),
                       label: const Text('Paste'),
@@ -275,7 +314,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 SizedBox(
                   height: 190,
                   child: TextField(
@@ -289,7 +328,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: AppSpacing.xs),
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: sourceController,
                   builder: (context, v, child) => Text(
@@ -299,7 +338,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     style: Theme.of(ctx).textTheme.bodySmall,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 TextField(
                   controller: notesController,
                   maxLines: 3,
@@ -365,12 +404,13 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                 const Text(
                   'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.',
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 TextField(
                   controller: ideaController,
                   maxLines: 4,
                   autofocus: true,
                   decoration: const InputDecoration(
+                    labelText: 'Your app idea',
                     hintText:
                         'e.g. A checklist for my workshop inspections, with photos notes saved per job',
                     border: OutlineInputBorder(),
@@ -410,7 +450,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Monofile Builder')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
           Text(
             'How to use',
@@ -418,7 +458,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               context,
             ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.md),
           _step(1, 'Tap a prompt below and copy it.'),
           _step(
             2,
@@ -432,7 +472,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             4,
             'Copy the AI\'s file back into Monofile (paste or share): it runs offline with its own private database.',
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.lg),
           // Start-here first (Stage-2 F-2): the first-run path is New;
           // Improve/Convert need an existing file and come last.
           _tile(
@@ -446,21 +486,21 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             icon: Icons.terminal,
             title: 'New Python app',
             subtitle:
-                'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in. First run loads the Python runtime (a few seconds), then it is instant',
+                'Choose Python only for command-line tools or logic-heavy apps: one Python file with database access and a run console. First run loads the bundled runtime (a few seconds), then it is instant',
             onTap: () => _newApp('New Python app', variantNewPython),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
             subtitle:
-                'Create one file with an HTML interface and Python logic: the page and the Python code can call each other',
+                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code can call each other',
             onTap: () => _newApp('New hybrid app', variantHybrid),
           ),
           _tile(
             icon: Icons.transform,
             title: 'Convert a file to Monofile',
             subtitle:
-                'Turn an existing .html, .py or hybrid file into Monofile format: Monofile header added, browser storage moved to the private database, network hosts declared, remote scripts inlined. Paste the source file and we build the prompt.',
+                'Turn an existing .html, .py or hybrid file into a Monofile app: we add Monofile\'s file header, move browser-saved data into the private database, and list exactly which network hosts it uses. Paste the source file and we build the prompt.',
             onTap: _convert,
           ),
           _tile(
@@ -476,27 +516,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     );
   }
 
-  Widget _step(int n, String text) {
-    final scheme = Theme.of(context).colorScheme;
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 12,
-              backgroundColor: scheme.primaryContainer,
-              foregroundColor: scheme.onPrimaryContainer,
-              child: Text('$n', style: const TextStyle(fontSize: 12)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(text)),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _step(int n, String text) => StepRow(n: n, text: text);
 
   Widget _tile({
     required IconData icon,
@@ -518,7 +538,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: const Icon(Icons.chevron_right),
+        // No chevron on the disabled Improve tile (UX4-09): it looked
+        // tappable while onTap was null — a dead tap.
+        trailing: onTap == null ? null : const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
     );

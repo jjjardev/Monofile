@@ -23,11 +23,11 @@ class MonofileApp extends StatefulWidget {
   State<MonofileApp> createState() => _MonofileAppState();
 }
 
-class _MonofileAppState extends State<MonofileApp>
-    with WidgetsBindingObserver {
+class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
   static const _intake = MethodChannel('com.jjjardev.monofile/intake');
-  static const _intakeEvents =
-      EventChannel('com.jjjardev.monofile/intake/events');
+  static const _intakeEvents = EventChannel(
+    'com.jjjardev.monofile/intake/events',
+  );
   final ValueNotifier<IntakePayload?> _intakePayload =
       ValueNotifier<IntakePayload?>(null);
   StreamSubscription<dynamic>? _intakeSub;
@@ -43,8 +43,7 @@ class _MonofileAppState extends State<MonofileApp>
         final text = event['text']?.toString();
         final source = event['source']?.toString() ?? 'shared';
         if (source == '__error_too_large__') {
-          _intakePayload.value =
-              const IntakePayload('', '__error_too_large__');
+          _intakePayload.value = const IntakePayload('', '__error_too_large__');
           return;
         }
         if (text != null && text.trim().isNotEmpty) {
@@ -69,7 +68,9 @@ class _MonofileAppState extends State<MonofileApp>
 
   Future<void> _pollIntake() async {
     try {
-      final result = await _intake.invokeMapMethod<String, dynamic>('takePayload');
+      final result = await _intake.invokeMapMethod<String, dynamic>(
+        'takePayload',
+      );
       final text = result?['text']?.toString();
       final source = result?['source']?.toString() ?? 'shared';
       if (source == '__error_too_large__') {
@@ -92,8 +93,16 @@ class _MonofileAppState extends State<MonofileApp>
       builder: (lightDynamic, darkDynamic) => MaterialApp(
         title: 'Monofile',
         debugShowCheckedModeBanner: false,
-        theme: buildAppTheme(Brightness.light, dynamicScheme: lightDynamic),
-        darkTheme: buildAppTheme(Brightness.dark, dynamicScheme: darkDynamic),
+        // Harmonized (V3-04): wallpaper hue survives, but semantic
+        // roles stay anchored toward the brand hue instead of clashing.
+        theme: buildAppTheme(
+          Brightness.light,
+          dynamicScheme: lightDynamic?.harmonized(),
+        ),
+        darkTheme: buildAppTheme(
+          Brightness.dark,
+          dynamicScheme: darkDynamic?.harmonized(),
+        ),
         themeMode: ThemeMode.system,
         home: LibraryScreen(store: widget.store, intake: _intakePayload),
       ),
