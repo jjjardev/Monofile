@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:monofile/csp.dart';
 import 'package:monofile/python_host.dart';
 import 'package:monofile/export_block.dart';
 import 'package:monofile/models.dart';
@@ -12,17 +13,21 @@ import 'package:monofile/prompt_kit.dart';
 void main() {
   group('format detection (D3)', () {
     test('html detected by content', () {
-      expect(detectFormat('<!doctype html><html><body>x</body></html>'),
-          AppFormat.html);
+      expect(
+        detectFormat('<!doctype html><html><body>x</body></html>'),
+        AppFormat.html,
+      );
     });
     test('python detected', () {
       expect(detectFormat('import sys\nprint(sys.argv)'), AppFormat.python);
     });
     test('hybrid detected', () {
       expect(
-          detectFormat(
-              '<html><script type="text/python">print(1)</script></html>'),
-          AppFormat.hybrid);
+        detectFormat(
+          '<html><script type="text/python">print(1)</script></html>',
+        ),
+        AppFormat.hybrid,
+      );
     });
   });
 
@@ -47,7 +52,8 @@ void main() {
       expect(m.migrations, hasLength(2));
     });
     test('python comment manifest parses', () {
-      const py = '# monofile-manifest: {"id":"com.example.cli","name":"CLI Tool","version":"0.1","minHost":"1.0","schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE log (id INTEGER PRIMARY KEY, msg TEXT);"}]}}\nprint("hi")';
+      const py =
+          '# monofile-manifest: {"id":"com.example.cli","name":"CLI Tool","version":"0.1","minHost":"1.0","schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE log (id INTEGER PRIMARY KEY, msg TEXT);"}]}}\nprint("hi")';
       final m = parseManifest(py)!;
       expect(m.name, 'CLI Tool');
       expect(m.schemaVersion, 1);
@@ -59,14 +65,18 @@ void main() {
       const clean = '#!/usr/bin/env python3\nprint(1)';
       expect(sanitizePythonDocument(clean), clean);
     });
-    test('python preamble strip keeps assignment-first code + header comments (R-05)', () {
-      const assignFirst = 'x = 1\ndef f():\n    return x\n';
-      expect(sanitizePythonDocument(assignFirst), assignFirst);
-      const headed = '#!/usr/bin/env python3\n# Monofile-Builder: 1\nimport sys\nprint(1)';
-      expect(sanitizePythonDocument(headed), headed);
-      const prose = 'Here is your code:\nimport sys\nprint(2)';
-      expect(sanitizePythonDocument(prose).startsWith('import sys'), isTrue);
-    });
+    test(
+      'python preamble strip keeps assignment-first code + header comments (R-05)',
+      () {
+        const assignFirst = 'x = 1\ndef f():\n    return x\n';
+        expect(sanitizePythonDocument(assignFirst), assignFirst);
+        const headed =
+            '#!/usr/bin/env python3\n# Monofile-Builder: 1\nimport sys\nprint(1)';
+        expect(sanitizePythonDocument(headed), headed);
+        const prose = 'Here is your code:\nimport sys\nprint(2)';
+        expect(sanitizePythonDocument(prose).startsWith('import sys'), isTrue);
+      },
+    );
     test('extractPythonBlocks strips script blocks (hybrid)', () {
       const html =
           '<html><head></head><body><script type="text/python">def f():\n    return 1</script><p>x</p></body></html>';
@@ -101,8 +111,10 @@ void main() {
     test('denies filesystem functions and WITH-writes (F2/F4)', () {
       expect(statementAllowed("SELECT readfile('/data/db')"), isFalse);
       expect(statementAllowed("SELECT writefile('/tmp/x','a')"), isFalse);
-      expect(statementAllowed('WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c'),
-          isFalse);
+      expect(
+        statementAllowed('WITH c AS (SELECT 1) INSERT INTO t SELECT * FROM c'),
+        isFalse,
+      );
       expect(statementAllowed('WITH c AS (SELECT 1) SELECT * FROM c'), isTrue);
       expect(statementAllowed('SELECT "a;DROP TABLE t" FROM t'), isTrue);
       expect(migrationSqlAllowed("SELECT readfile('x')"), isFalse);
@@ -112,27 +124,43 @@ void main() {
       expect(isValidHost('bad"host'), isFalse);
       expect(isValidHost('-evil.com'), isFalse);
     });
-    test('denies quoted-identifier filesystem functions + WITH writes (S-02)', () {
-      expect(statementAllowed('SELECT "readfile"(\'/etc/hostname\')'), isFalse);
-      expect(statementAllowed("SELECT `readfile`('/etc/hostname')"), isFalse);
-      expect(statementAllowed("SELECT [readfile]('/etc/hostname/')"), isFalse);
-      expect(statementAllowed("SELECT \"writefile\"('/x','y')"), isFalse);
-      expect(migrationSqlAllowed('SELECT "readfile"(\'x\')'), isFalse);
-      expect(
+    test(
+      'denies quoted-identifier filesystem functions + WITH writes (S-02)',
+      () {
+        expect(
+          statementAllowed('SELECT "readfile"(\'/etc/hostname\')'),
+          isFalse,
+        );
+        expect(statementAllowed("SELECT `readfile`('/etc/hostname')"), isFalse);
+        expect(
+          statementAllowed("SELECT [readfile]('/etc/hostname/')"),
+          isFalse,
+        );
+        expect(statementAllowed("SELECT \"writefile\"('/x','y')"), isFalse);
+        expect(migrationSqlAllowed('SELECT "readfile"(\'x\')'), isFalse);
+        expect(
           statementAllowed(
-              "WITH c AS (SELECT 1) UPDATE t SET msg='x' WHERE id=1"),
-          isFalse);
-      expect(
+            "WITH c AS (SELECT 1) UPDATE t SET msg='x' WHERE id=1",
+          ),
+          isFalse,
+        );
+        expect(
+          statementAllowed("WITH c AS (SELECT 1) DELETE FROM t WHERE id=1"),
+          isFalse,
+        );
+        expect(
+          statementAllowed('WITH c AS (SELECT 1) SELECT * FROM c'),
+          isTrue,
+        );
+        expect(
           statementAllowed(
-              "WITH c AS (SELECT 1) DELETE FROM t WHERE id=1"),
-          isFalse);
-      expect(statementAllowed('WITH c AS (SELECT 1) SELECT * FROM c'), isTrue);
-      expect(
-          statementAllowed(
-              'WITH c(x) AS (SELECT 1), d AS (SELECT 2) SELECT * FROM c'),
-          isTrue);
-      expect(migrationSqlAllowed("CREATE TABLE t (id INTEGER)"), isTrue);
-    });
+            'WITH c(x) AS (SELECT 1), d AS (SELECT 2) SELECT * FROM c',
+          ),
+          isTrue,
+        );
+        expect(migrationSqlAllowed("CREATE TABLE t (id INTEGER)"), isTrue);
+      },
+    );
     test('isValidHost rejects IP literals, accepts names', () {
       expect(isValidHost('127.0.0.1'), isFalse);
       expect(isValidHost('192.168.1.1'), isFalse);
@@ -152,11 +180,26 @@ void main() {
     test('Stage-0: comments cannot hide denied words from the scan', () {
       // Probe-verified bypass: SQLite treats comments as whitespace
       // between a quoted function name and its argument list.
-      expect(statementAllowed('SELECT "readfile"/*x*/(\'/etc/passwd\')'), isFalse);
-      expect(statementAllowed('SELECT "readfile"--x\n(\'/etc/passwd\')'), isFalse);
-      expect(statementAllowed('SELECT "writefile"/*x*/(\'/tmp/x\',\'a\')'), isFalse);
-      expect(statementAllowed("SELECT `readfile`/*x*/('/etc/passwd')"), isFalse);
-      expect(statementAllowed("SELECT [readfile]/*x*/('/etc/passwd')"), isFalse);
+      expect(
+        statementAllowed('SELECT "readfile"/*x*/(\'/etc/passwd\')'),
+        isFalse,
+      );
+      expect(
+        statementAllowed('SELECT "readfile"--x\n(\'/etc/passwd\')'),
+        isFalse,
+      );
+      expect(
+        statementAllowed('SELECT "writefile"/*x*/(\'/tmp/x\',\'a\')'),
+        isFalse,
+      );
+      expect(
+        statementAllowed("SELECT `readfile`/*x*/('/etc/passwd')"),
+        isFalse,
+      );
+      expect(
+        statementAllowed("SELECT [readfile]/*x*/('/etc/passwd')"),
+        isFalse,
+      );
       expect(statementAllowed('SELECT "load_extension"/*x*/(\'x\')'), isFalse);
       expect(statementAllowed('/*x*/DROP/**/TABLE t'), isFalse);
       expect(migrationSqlAllowed("SELECT \"readfile\"/*x*/('x')"), isFalse);
@@ -164,20 +207,30 @@ void main() {
     });
     test('Stage-0: comments cannot forge a WITH...SELECT target', () {
       expect(
-          statementAllowed(
-              'WITH x AS (SELECT 1 /* ) SELECT 1 ( */ ) DELETE FROM t RETURNING *'),
-          isFalse);
+        statementAllowed(
+          'WITH x AS (SELECT 1 /* ) SELECT 1 ( */ ) DELETE FROM t RETURNING *',
+        ),
+        isFalse,
+      );
       expect(
-          statementAllowed(
-              'WITH x AS (SELECT [a) SELECT 1 (b] FROM t) INSERT INTO t SELECT * FROM x'),
-          isFalse);
+        statementAllowed(
+          'WITH x AS (SELECT [a) SELECT 1 (b] FROM t) INSERT INTO t SELECT * FROM x',
+        ),
+        isFalse,
+      );
     });
     test('Stage-0: pragma_* table-valued functions denied', () {
       expect(statementAllowed('SELECT * FROM pragma_database_list'), isFalse);
-      expect(statementAllowed('SELECT * FROM pragma_table_info(\'t\')'), isFalse);
+      expect(
+        statementAllowed('SELECT * FROM pragma_table_info(\'t\')'),
+        isFalse,
+      );
     });
     test('Stage-0: legitimate comment-bearing reads still allowed', () {
-      expect(statementAllowed('SELECT /* hint */ * FROM t -- trailing'), isTrue);
+      expect(
+        statementAllowed('SELECT /* hint */ * FROM t -- trailing'),
+        isTrue,
+      );
       expect(statementAllowed('-- lead\nSELECT * FROM t'), isTrue);
       expect(statementAllowed('SELECT "name" FROM t'), isTrue);
       expect(statementAllowed("SELECT '-- not a comment' FROM t"), isTrue);
@@ -188,54 +241,89 @@ void main() {
       expect(isValidHost('deadbeef.com'), isTrue);
     });
     test('Stage-0: capReadStatement appends a depth-0 LIMIT only', () {
-      expect(capReadStatement('SELECT * FROM t'),
-          'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}');
-      expect(capReadStatement('SELECT * FROM t;'),
-          'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}');
-      expect(capReadStatement('SELECT * FROM t LIMIT 5'),
-          'SELECT * FROM t LIMIT 5');
-      expect(capReadStatement("SELECT 'LIMIT' FROM t"),
-          "SELECT 'LIMIT' FROM t LIMIT ${kMaxBridgeRows + 1}");
-      expect(capReadStatement('SELECT * FROM (SELECT * FROM t LIMIT 3)'),
-          'SELECT * FROM (SELECT * FROM t LIMIT 3) LIMIT ${kMaxBridgeRows + 1}');
-      expect(capReadStatement('WITH c AS (SELECT 1) SELECT * FROM c'),
-          'WITH c AS (SELECT 1) SELECT * FROM c LIMIT ${kMaxBridgeRows + 1}');
+      expect(
+        capReadStatement('SELECT * FROM t'),
+        'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t;'),
+        'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT 5'),
+        'SELECT * FROM t LIMIT 5',
+      );
+      expect(
+        capReadStatement("SELECT 'LIMIT' FROM t"),
+        "SELECT 'LIMIT' FROM t LIMIT ${kMaxBridgeRows + 1}",
+      );
+      expect(
+        capReadStatement('SELECT * FROM (SELECT * FROM t LIMIT 3)'),
+        'SELECT * FROM (SELECT * FROM t LIMIT 3) LIMIT ${kMaxBridgeRows + 1}',
+      );
+      expect(
+        capReadStatement('WITH c AS (SELECT 1) SELECT * FROM c'),
+        'WITH c AS (SELECT 1) SELECT * FROM c LIMIT ${kMaxBridgeRows + 1}',
+      );
     });
     test('Stage-8: capReadStatement clamps bypass forms (DS7-04)', () {
       const cap = kMaxBridgeRows + 1;
-      expect(capReadStatement('SELECT * FROM t LIMIT -1'),
-          'SELECT * FROM t LIMIT $cap');
-      expect(capReadStatement('SELECT * FROM t LIMIT 20000'),
-          'SELECT * FROM t LIMIT $cap');
-      expect(capReadStatement('SELECT * FROM t LIMIT 99999999999999999'),
-          'SELECT * FROM t LIMIT $cap');
-      expect(capReadStatement('SELECT * FROM t LIMIT 5 OFFSET 2'),
-          'SELECT * FROM t LIMIT 5 OFFSET 2');
-      expect(capReadStatement('SELECT * FROM t ORDER BY x OFFSET 5'),
-          'SELECT * FROM t ORDER BY x LIMIT $cap OFFSET 5');
-      expect(capReadStatement('SELECT * FROM t LIMIT 10, -1'),
-          'SELECT * FROM t LIMIT 10, $cap');
-      expect(capReadStatement('SELECT * FROM t LIMIT 10, 50000'),
-          'SELECT * FROM t LIMIT 10, $cap');
-      expect(() => capReadStatement('SELECT * FROM t LIMIT ?'),
-          throwsFormatException);
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT -1'),
+        'SELECT * FROM t LIMIT $cap',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT 20000'),
+        'SELECT * FROM t LIMIT $cap',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT 99999999999999999'),
+        'SELECT * FROM t LIMIT $cap',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT 5 OFFSET 2'),
+        'SELECT * FROM t LIMIT 5 OFFSET 2',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t ORDER BY x OFFSET 5'),
+        'SELECT * FROM t ORDER BY x LIMIT $cap OFFSET 5',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT 10, -1'),
+        'SELECT * FROM t LIMIT 10, $cap',
+      );
+      expect(
+        capReadStatement('SELECT * FROM t LIMIT 10, 50000'),
+        'SELECT * FROM t LIMIT 10, $cap',
+      );
+      expect(
+        () => capReadStatement('SELECT * FROM t LIMIT ?'),
+        throwsFormatException,
+      );
     });
     test('Stage-8: splitSqlStatements is trigger/string aware (DS7-02)', () {
       expect(
-          splitSqlStatements(
-              'CREATE TABLE a(x); INSERT INTO a VALUES(1); ALTER TABLE a ADD COLUMN y;'),
-          hasLength(3));
+        splitSqlStatements(
+          'CREATE TABLE a(x); INSERT INTO a VALUES(1); ALTER TABLE a ADD COLUMN y;',
+        ),
+        hasLength(3),
+      );
       expect(splitSqlStatements("INSERT INTO t VALUES('a;b;c')"), hasLength(1));
       final trig = splitSqlStatements(
-          'CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE t SET x=1; SELECT 1; END; CREATE TABLE z(y);');
+        'CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE t SET x=1; SELECT 1; END; CREATE TABLE z(y);',
+      );
       expect(trig, hasLength(2));
       expect(trig.first, contains('BEGIN'));
-      expect(splitSqlStatements('-- comment; here\nSELECT 1; /* ; */ SELECT 2'),
-          hasLength(2));
       expect(
-          splitSqlStatements(
-              'CREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END;'),
-          hasLength(1));
+        splitSqlStatements('-- comment; here\nSELECT 1; /* ; */ SELECT 2'),
+        hasLength(2),
+      );
+      expect(
+        splitSqlStatements(
+          'CREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END;',
+        ),
+        hasLength(1),
+      );
     });
     test('Stage-8: summary warns on DROP COLUMN / DELETE (DS7-09)', () {
       final s = migrationSummary([
@@ -249,7 +337,13 @@ void main() {
       const m = Manifest(
         name: 'X',
         permissions: ['notifications', 'camera', 'notifications'],
-        networkAllowlist: ['EXAMPLE.com', 'bad_host', 'exa mple.com', 'example.com', '127.0.0.1'],
+        networkAllowlist: [
+          'EXAMPLE.com',
+          'bad_host',
+          'exa mple.com',
+          'example.com',
+          '127.0.0.1',
+        ],
       );
       expect(m.declaredPermissions, ['notifications']);
       expect(m.declaredHosts, ['example.com']);
@@ -267,7 +361,10 @@ void main() {
       expect(isPrivateAddress(InternetAddress('::1')), isTrue);
       expect(isPrivateAddress(InternetAddress('fe80::1')), isTrue);
       expect(isPrivateAddress(InternetAddress('8.8.8.8')), isFalse);
-      expect(isPrivateAddress(InternetAddress('2606:4700:4700::1111')), isFalse);
+      expect(
+        isPrivateAddress(InternetAddress('2606:4700:4700::1111')),
+        isFalse,
+      );
     });
     test('Stage-8: safeFileName + glossary fallbacks', () {
       expect(safeFileName('../etc/passwd'), 'passwd');
@@ -280,28 +377,71 @@ void main() {
     });
     test('Stage-8: multi-CTE WITH target still classified (DS7-11)', () {
       expect(
-          statementAllowed(
-              'WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a'),
-          isTrue);
+        statementAllowed(
+          'WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a',
+        ),
+        isTrue,
+      );
       expect(
-          statementAllowed(
-              'WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t'),
-          isFalse);
+        statementAllowed('WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t'),
+        isFalse,
+      );
       expect(
-          statementAllowed(
-              'WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c LIMIT 5) SELECT * FROM c'),
-          isTrue);
+        statementAllowed(
+          'WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c LIMIT 5) SELECT * FROM c',
+        ),
+        isTrue,
+      );
+    });
+    test('Stage-8: CSP builders deny by default, allow approved (T9-03)', () {
+      final noneHtml = buildHtmlCsp(const []);
+      expect(noneHtml, contains("connect-src 'none'"));
+      expect(noneHtml, contains("object-src 'none'"));
+      expect(noneHtml, contains("base-uri 'none'"));
+      final html = buildHtmlCsp(const ['EXAMPLE.com', 'bad_host', '127.0.0.1']);
+      expect(html, contains('https://example.com wss://example.com'));
+      expect(html, isNot(contains('bad_host')));
+      expect(html, isNot(contains('127.0.0.1')));
+      final py = buildPythonCsp(const []);
+      expect(py, contains('appassets.androidplatform.net'));
+      expect(py, contains("object-src 'none'"));
+      expect(
+        buildPythonCsp(const ['api.example.com']),
+        contains('https://api.example.com'),
+      );
+    });
+    test('Stage-8: synthetic manifest uses canonical keys (ARCH-10)', () {
+      final a = AppMeta(
+        uuid: 'u1',
+        manifestId: 'com.x.y',
+        name: 'X',
+        version: '2.0',
+        schemaVersion: 3,
+        format: 'html',
+        source: 'test',
+        contentHash: 'h',
+        createdAt: DateTime(2026),
+        lastOpenedAt: DateTime(2026),
+      );
+      final j = syntheticManifestFor(a).toJson();
+      expect(j['id'], 'com.x.y');
+      expect(j['schema'], {'version': 3, 'migrations': []});
+      expect(j.containsKey('schemaVersion'), isFalse);
+      expect(j.containsKey('manifestId'), isFalse);
     });
     test('Stage-8: kHostVersion matches pubspec (T9-06)', () async {
       final text = await File('pubspec.yaml').readAsString();
-      final m = RegExp(r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+', multiLine: true)
-          .firstMatch(text);
+      final m = RegExp(
+        r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+',
+        multiLine: true,
+      ).firstMatch(text);
       expect(m, isNotNull);
       expect(m!.group(1), kHostVersion);
     });
     test('Stage-0: logSafeLine strips SQL params and flattens', () {
       final s = logSafeLine(
-          "DatabaseException(UNIQUE constraint failed (code 206 SQLITE_CONSTRAINT) sql 'INSERT INTO t VALUES(?,?)' args ['secret-key-123'])\nnext");
+        "DatabaseException(UNIQUE constraint failed (code 206 SQLITE_CONSTRAINT) sql 'INSERT INTO t VALUES(?,?)' args ['secret-key-123'])\nnext",
+      );
       expect(s, isNot(contains('secret-key-123')));
       expect(s, isNot(contains('\n')));
       expect(s.length, lessThanOrEqualTo(203));
@@ -309,7 +449,10 @@ void main() {
     test('Stage-0: migration summary sees through comments', () {
       final s = migrationSummary([
         const Migration(2, 'DROP/**/TABLE users;'),
-        const Migration(3, 'CREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT 1; END;'),
+        const Migration(
+          3,
+          'CREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT 1; END;',
+        ),
         const Migration(4, 'CREATE VIEW v AS SELECT * FROM t;'),
       ]).join(' ');
       expect(s, contains('WARNING: drops table users'));
@@ -322,7 +465,10 @@ void main() {
   });
 
   group('migration chain (D59)', () {
-    final migs = [const Migration(1, 'CREATE TABLE t(id INTEGER);'), const Migration(2, 'ALTER TABLE t ADD COLUMN x TEXT;')];
+    final migs = [
+      const Migration(1, 'CREATE TABLE t(id INTEGER);'),
+      const Migration(2, 'ALTER TABLE t ADD COLUMN x TEXT;'),
+    ];
     test('complete chain validates', () {
       expect(chainComplete(migs, 0, 2), isTrue);
       expect(chainComplete(migs, 1, 2), isTrue);
@@ -342,28 +488,35 @@ void main() {
     test('truncated export block rejects instead of installing code-only', () {
       final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
       final full = encodeExport(
-          code: '<html></html>', dbBytes: bytes, schemaVersion: 1, isHtml: true);
+        code: '<html></html>',
+        dbBytes: bytes,
+        schemaVersion: 1,
+        isHtml: true,
+      );
       // Damaged closing delimiter.
       final damaged = full.replaceAll('<!-- /monofile:data -->', '');
-      expect(() => decodeExport(damaged),
-          throwsA(isA<FormatException>()));
+      expect(() => decodeExport(damaged), throwsA(isA<FormatException>()));
       // Header only, no payload.
       const headerOnly =
           '<html><!-- monofile:data v1 sha256:abc bytes:3 schema:1 -->';
-      expect(() => decodeExport(headerOnly),
-          throwsA(isA<FormatException>()));
+      expect(() => decodeExport(headerOnly), throwsA(isA<FormatException>()));
       // Swapped/garbled header fields.
       final garbled = full.replaceAll('schema:1', 'schema:x');
-      expect(() => decodeExport(garbled),
-          throwsA(isA<FormatException>()));
+      expect(() => decodeExport(garbled), throwsA(isA<FormatException>()));
       // Absent block still means no data (legacy code-only files).
       expect(decodeExport('<html>plain</html>'), isNull);
     });
     test('ENOSPC classification', () {
       expect(
-          isOutOfSpaceError(FileSystemException(
-              'No space left on device', '', OSError('No space left on device', 28))),
-          isTrue);
+        isOutOfSpaceError(
+          FileSystemException(
+            'No space left on device',
+            '',
+            OSError('No space left on device', 28),
+          ),
+        ),
+        isTrue,
+      );
       expect(isOutOfSpaceError(Exception('database or disk is full')), isTrue);
       expect(isOutOfSpaceError(Exception('some other failure')), isFalse);
     });
@@ -378,7 +531,9 @@ void main() {
             {'to': 3},
           ],
         },
-        'network': {'allowlist': ['EXAMPLE.com']},
+        'network': {
+          'allowlist': ['EXAMPLE.com'],
+        },
         'permissions': 'notifications',
       });
       expect(m.id, '42');
@@ -395,7 +550,11 @@ void main() {
     test('roundtrip html', () {
       final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
       final out = encodeExport(
-          code: '<html></html>', dbBytes: bytes, schemaVersion: 3, isHtml: true);
+        code: '<html></html>',
+        dbBytes: bytes,
+        schemaVersion: 3,
+        isHtml: true,
+      );
       final back = decodeExport(out)!;
       expect(back.bytes, bytes);
       expect(back.schemaVersion, 3);
@@ -405,13 +564,21 @@ void main() {
     test('roundtrip python', () {
       final bytes = Uint8List.fromList([1, 2, 3, 250]);
       final out = encodeExport(
-          code: 'print(1)', dbBytes: bytes, schemaVersion: 1, isHtml: false);
+        code: 'print(1)',
+        dbBytes: bytes,
+        schemaVersion: 1,
+        isHtml: false,
+      );
       expect(decodeExport(out)!.bytes, bytes);
     });
     test('corrupt checksum rejected', () {
       final bytes = Uint8List.fromList(utf8.encode('abc'));
       final out = encodeExport(
-          code: '<html/>', dbBytes: bytes, schemaVersion: 1, isHtml: true);
+        code: '<html/>',
+        dbBytes: bytes,
+        schemaVersion: 1,
+        isHtml: true,
+      );
       final tampered = out.replaceFirst('sha256:', 'sha256:0');
       expect(() => decodeExport(tampered), throwsFormatException);
     });
@@ -423,21 +590,23 @@ void main() {
       expect(wordCount(variantNewPython()), lessThanOrEqualTo(1650));
       expect(wordCount(variantHybrid()), lessThanOrEqualTo(1650));
     });
-    test('python tail carries a complete worked example + host limits (F-03/F-15)', () {
-      final py = variantNewPython();
-      expect(py, contains('Complete mini example'));
-      expect(py, contains('com.yourname.counter'));
-      expect(py, contains('10 seconds'));
-      expect(py, contains('256 MB'));
-      expect(variantHybrid(), contains('no pip imports'));
-    });
+    test(
+      'python tail carries a complete worked example + host limits (F-03/F-15)',
+      () {
+        final py = variantNewPython();
+        expect(py, contains('Complete mini example'));
+        expect(py, contains('com.yourname.counter'));
+        expect(py, contains('10 seconds'));
+        expect(py, contains('256 MB'));
+        expect(variantHybrid(), contains('no pip imports'));
+      },
+    );
     test('no TAM jargon in user-facing prompts', () {
       for (final p in [
         variantNewHtml(),
         variantNewPython(),
         variantHybrid(),
-        buildImprovePrompt(
-            code: 'x', manifestJson: '{}', schemaVersion: 1),
+        buildImprovePrompt(code: 'x', manifestJson: '{}', schemaVersion: 1),
       ]) {
         expect(p.contains('TAM'), isFalse);
         expect(p, contains('Monofile Builder'));
@@ -445,24 +614,32 @@ void main() {
     });
     test('improve prompt: schema by default, rows opt-in (D32)', () {
       final noRows = buildImprovePrompt(
-          code: 'CODE', manifestJson: '{}', schemaVersion: 2);
+        code: 'CODE',
+        manifestJson: '{}',
+        schemaVersion: 2,
+      );
       expect(noRows, contains('CURRENT FILE:'));
       expect(noRows, contains('SAMPLE ROWS: not included'));
       // Schema shape is emitted even when sample rows are off (F-01).
       final withSchema = buildImprovePrompt(
-          code: 'CODE',
-          manifestJson: '{}',
-          schemaVersion: 2,
-          schemaText: 'TABLE t (id INTEGER PRIMARY KEY, title TEXT)');
+        code: 'CODE',
+        manifestJson: '{}',
+        schemaVersion: 2,
+        schemaText: 'TABLE t (id INTEGER PRIMARY KEY, title TEXT)',
+      );
       expect(withSchema, contains('CURRENT SCHEMA:'));
-      expect(withSchema, contains('TABLE t (id INTEGER PRIMARY KEY, title TEXT)'));
+      expect(
+        withSchema,
+        contains('TABLE t (id INTEGER PRIMARY KEY, title TEXT)'),
+      );
       expect(noRows, contains('derive it from the manifest migrations'));
       final withRows = buildImprovePrompt(
-          code: 'CODE',
-          manifestJson: '{}',
-          schemaVersion: 2,
-          includeSampleRows: true,
-          sampleRowsText: 'TABLE t (id)');
+        code: 'CODE',
+        manifestJson: '{}',
+        schemaVersion: 2,
+        includeSampleRows: true,
+        sampleRowsText: 'TABLE t (id)',
+      );
       expect(withRows, contains('TABLE t (id)'));
     });
     test('new-app prompt ends with idea slot replaceable by user', () {
@@ -472,82 +649,96 @@ void main() {
       }
     });
     test(
-        'console copy prompts: full includes file+log, light excludes file body (D79/D80)',
-        () {
-      final full = buildConsolePromptFull(
+      'console copy prompts: full includes file+log, light excludes file body (D79/D80)',
+      () {
+        final full = buildConsolePromptFull(
           improvePrompt: 'IMPROVE\nCURRENT FILE:\nCODEBODY',
-          consoleLog: '[12:00:00] db.query SELECT -> 0 row(s)');
-      expect(full, contains('CODEBODY'));
-      expect(full, contains('CONSOLE LOG FROM THE PHONE:'));
-      expect(full, contains('db.query SELECT'));
-      final light = buildConsolePromptLight(
+          consoleLog: '[12:00:00] db.query SELECT -> 0 row(s)',
+        );
+        expect(full, contains('CODEBODY'));
+        expect(full, contains('CONSOLE LOG FROM THE PHONE:'));
+        expect(full, contains('db.query SELECT'));
+        final light = buildConsolePromptLight(
           appName: 'Todo',
           version: '1.0',
           schemaVersion: 1,
-          consoleLog: '[12:00:01] console: boom');
-      expect(light, contains('previous messages'));
-      expect(light, contains('console: boom'));
-      expect(light, isNot(contains('CURRENT FILE')));
-    });
-    test('converter prompt: embeds source, translates storage, ends with notes slot (D84)',
-        () {
-      final def = buildConverterPrompt(sourceCode: '<html>old app</html>');
-      expect(def, contains('CONVERT MODE'));
-      expect(def, contains('SOURCE FILE:'));
-      expect(def, contains('<html>old app</html>'));
-      expect(def, contains('localStorage'));
-      expect(def, contains('sqlite3'));
-      expect(def, contains('monofile.net.post'));
-      expect(def.contains('TAM'), isFalse);
-      expect(
+          consoleLog: '[12:00:01] console: boom',
+        );
+        expect(light, contains('previous messages'));
+        expect(light, contains('console: boom'));
+        expect(light, isNot(contains('CURRENT FILE')));
+      },
+    );
+    test(
+      'converter prompt: embeds source, translates storage, ends with notes slot (D84)',
+      () {
+        final def = buildConverterPrompt(sourceCode: '<html>old app</html>');
+        expect(def, contains('CONVERT MODE'));
+        expect(def, contains('SOURCE FILE:'));
+        expect(def, contains('<html>old app</html>'));
+        expect(def, contains('localStorage'));
+        expect(def, contains('sqlite3'));
+        expect(def, contains('monofile.net.post'));
+        expect(def.contains('TAM'), isFalse);
+        expect(
           def.trim().endsWith(
-              '<describe anything to preserve or change, or leave the conversion faithful to the source>'),
-          isTrue);
-      final filled = buildConverterPrompt(
-          sourceCode: 'print(1)', notes: 'Keep the CLI flags');
-      expect(filled.trim().endsWith('Keep the CLI flags'), isTrue);
-      expect(wordCount(filled), lessThanOrEqualTo(1650));
-    });
+            '<describe anything to preserve or change, or leave the conversion faithful to the source>',
+          ),
+          isTrue,
+        );
+        final filled = buildConverterPrompt(
+          sourceCode: 'print(1)',
+          notes: 'Keep the CLI flags',
+        );
+        expect(filled.trim().endsWith('Keep the CLI flags'), isTrue);
+        expect(wordCount(filled), lessThanOrEqualTo(1650));
+      },
+    );
     test('every prompt ends with the user description slot', () {
-      for (final p in [
-        variantNewHtml(),
-        variantNewPython(),
-        variantHybrid(),
-      ]) {
+      for (final p in [variantNewHtml(), variantNewPython(), variantHybrid()]) {
         expect(p.trim().endsWith('<describe your app here>'), isTrue);
       }
       final improveDefault = buildImprovePrompt(
-          code: 'C', manifestJson: '{}', schemaVersion: 1);
-      expect(improveDefault.trim().endsWith('<describe the change you want here>'),
-          isTrue);
+        code: 'C',
+        manifestJson: '{}',
+        schemaVersion: 1,
+      );
+      expect(
+        improveDefault.trim().endsWith('<describe the change you want here>'),
+        isTrue,
+      );
       final improveFilled = buildImprovePrompt(
-          code: 'C',
-          manifestJson: '{}',
-          schemaVersion: 1,
-          changeRequest: 'Add a search box');
+        code: 'C',
+        manifestJson: '{}',
+        schemaVersion: 1,
+        changeRequest: 'Add a search box',
+      );
       expect(improveFilled.trim().endsWith('Add a search box'), isTrue);
       // Stage-2 single-slot contract: the user's message fills the
       // Improve slot; the full copy then ends with the console log and
       // carries exactly one user slot (no second competing slot).
       final fullDefault = buildConsolePromptFull(
-          improvePrompt: buildImprovePrompt(
-              code: 'C',
-              manifestJson: '{}',
-              schemaVersion: 1,
-              changeRequest: 'It crashes on save'),
-          consoleLog: 'L');
+        improvePrompt: buildImprovePrompt(
+          code: 'C',
+          manifestJson: '{}',
+          schemaVersion: 1,
+          changeRequest: 'It crashes on save',
+        ),
+        consoleLog: 'L',
+      );
       expect(fullDefault.trim().endsWith('L'), isTrue);
       expect(fullDefault, contains('It crashes on save'));
       expect(
-          RegExp('<describe the change you want here>')
-              .allMatches(fullDefault),
-          isEmpty);
+        RegExp('<describe the change you want here>').allMatches(fullDefault),
+        isEmpty,
+      );
       final lightFilled = buildConsolePromptLight(
-          appName: 'A',
-          version: '1',
-          schemaVersion: 1,
-          consoleLog: 'L',
-          userMessage: 'It crashes on save');
+        appName: 'A',
+        version: '1',
+        schemaVersion: 1,
+        consoleLog: 'L',
+        userMessage: 'It crashes on save',
+      );
       expect(lightFilled.trim().endsWith('It crashes on save'), isTrue);
     });
     test('prompt names bridge contract', () {
@@ -563,15 +754,17 @@ void main() {
     test('parseSha256Sums + bundled assets match their hashes', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       final sums = parseSha256Sums(
-          await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'));
+        await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'),
+      );
       expect(sums, hasLength(5));
       expect(sums['pyodide.asm.wasm']!.length, 64);
       for (final entry in sums.entries) {
-        final data =
-            await rootBundle.load('assets/pyodide/${entry.key}');
-        expect(sha256.convert(data.buffer.asUint8List()).toString(),
-            entry.value,
-            reason: 'asset ${entry.key} must match SHA256SUMS.txt');
+        final data = await rootBundle.load('assets/pyodide/${entry.key}');
+        expect(
+          sha256.convert(data.buffer.asUint8List()).toString(),
+          entry.value,
+          reason: 'asset ${entry.key} must match SHA256SUMS.txt',
+        );
       }
       final parsed = parseSha256Sums('AB12  x.bin\n\nzz yy\n');
       expect(parsed, isEmpty);
@@ -580,7 +773,8 @@ void main() {
 
   group('sanitizeHtmlDocument (Stage 3 fix)', () {
     test('strips CHECK preamble before header', () {
-      const dirty = 'CHECK parses: PASS\n<!-- Monofile-Builder: 1 -->\n<!doctype html><html><body>x</body></html>\nthanks!';
+      const dirty =
+          'CHECK parses: PASS\n<!-- Monofile-Builder: 1 -->\n<!doctype html><html><body>x</body></html>\nthanks!';
       final clean = sanitizeHtmlDocument(dirty);
       expect(clean.startsWith('<!--'), isTrue);
       expect(clean, isNot(contains('thanks')));

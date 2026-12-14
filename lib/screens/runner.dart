@@ -14,6 +14,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../csp.dart';
 import '../export_block.dart';
 import '../models.dart';
 import '../theme/app_tokens.dart';
@@ -143,39 +144,9 @@ class _RunnerScreenState extends State<RunnerScreen>
     _checkPermissions();
   }
 
-  String _csp() {
-    // Only syntactically valid hosts ever reach the policy (F10).
-    final hosts = app.approvedHosts
-        .map((h) => h.toLowerCase())
-        .where(isValidHost)
-        .toSet()
-        .toList();
-    final connect = hosts.isEmpty
-        ? "'none'"
-        : hosts.map((h) => 'https://$h wss://$h').join(' ');
-    final imgs = hosts.map((h) => 'https://$h').join(' ');
-    return "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "img-src data: blob: $imgs; font-src data:; media-src data: blob:; worker-src blob:; "
-        "connect-src $connect; object-src 'none'; base-uri 'none'; form-action 'self'";
-  }
-
-  // CSP for the host-generated Python page (trusted code, worker + wasm).
-  String _pyCsp() {
-    final hosts = app.approvedHosts
-        .map((h) => h.toLowerCase())
-        .where(isValidHost)
-        .toSet()
-        .toList();
-    final connectExtra = hosts.isEmpty
-        ? ''
-        : ' ${hosts.map((h) => 'https://$h wss://$h').join(' ')}';
-    final imgExtra = hosts.isEmpty
-        ? ''
-        : ' ${hosts.map((h) => 'https://$h').join(' ')}';
-    return "default-src 'none'; script-src 'self' monofile: 'unsafe-inline' 'wasm-unsafe-eval' https://appassets.androidplatform.net; "
-        "style-src 'unsafe-inline'; worker-src 'self' blob: monofile: https://appassets.androidplatform.net; connect-src 'self' monofile: https://appassets.androidplatform.net$connectExtra; "
-        "img-src data: blob:$imgExtra; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
-  }
+  // Policy strings live in lib/csp.dart as pure functions (T9-03).
+  String _csp() => buildHtmlCsp(app.approvedHosts);
+  String _pyCsp() => buildPythonCsp(app.approvedHosts);
 
   static Map<String, String>? _pySums;
 
@@ -1256,14 +1227,9 @@ class _RunnerScreenState extends State<RunnerScreen>
       final m = _manifest;
       // ONE canonical serialization (Stage-2): the runner path used to
       // hand-build this map while the Builder path fabricated a stub.
-      final manifestJson = m == null
-          ? jsonEncode({
-              'name': app.name,
-              'version': app.version,
-              'schemaVersion': app.schemaVersion,
-              'manifestId': app.manifestId,
-            })
-          : jsonEncode(m.toJson());
+      final manifestJson = jsonEncode(
+        (m ?? syntheticManifestFor(app)).toJson(),
+      );
       final schemaText = await widget.store.sampleSchemaAndRows(app);
       // The user's message fills the Improve slot (single slot, ending
       // the prompt body); the console log follows it (Stage-2 F-3:

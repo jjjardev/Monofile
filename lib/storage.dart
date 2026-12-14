@@ -754,6 +754,11 @@ class MonofileStore {
   File intentFile(AppMeta a) =>
       File('${appDir(a.uuid).path}/upgrade-intent.json');
 
+  /// Atomically (and durably) replace an app's code file: the single
+  /// code-swap primitive for upgrade, rollback and reconcile (T9-10).
+  Future<void> writeCodeAtomically(AppMeta a, String code) =>
+      _writeFileAtomic(codeFile(a), code);
+
   /// Atomic, durable file write: temp file + flush (fsync-class sync
   /// to media) + rename. Plain writeAsString can leave a truncated or
   /// reordered intent file after power loss — exactly the window the

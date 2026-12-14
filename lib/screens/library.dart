@@ -810,9 +810,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (migratedCopy != null) {
         await store.replaceDbFile(migratedCopy, meta);
       }
-      final tmpCode = File('${store.codeFile(meta).path}.tmp');
-      await tmpCode.writeAsString(code);
-      await tmpCode.rename(store.codeFile(meta).path);
+      await store.writeCodeAtomically(meta, code);
       swapped = true;
       meta
         ..version = manifest?.version ?? meta.version
@@ -854,9 +852,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           await store.replaceDbFile(snap, meta);
           if (await companion.exists()) {
             final oldCode = await companion.readAsString();
-            final tmpCode = File('${store.codeFile(meta).path}.tmp');
-            await tmpCode.writeAsString(oldCode);
-            await tmpCode.rename(store.codeFile(meta).path);
+            await store.writeCodeAtomically(meta, oldCode);
           }
           // Restore pre-upgrade metadata BEFORE clearing the journal
           // and re-save it, so in-memory/persisted meta matches the
@@ -1194,9 +1190,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // Restore code + metadata from the snapshot companion (F5/R-06),
       // code via temp+rename so a kill cannot truncate the live file.
       final companionCode = await companion.readAsString();
-      final tmpCode = File('${store.codeFile(meta).path}.tmp');
-      await tmpCode.writeAsString(companionCode);
-      await tmpCode.rename(store.codeFile(meta).path);
+      await store.writeCodeAtomically(meta, companionCode);
       final restoredManifest = parseManifest(companionCode);
       meta
         ..schemaVersion = store.snapshotSchema(snap)

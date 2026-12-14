@@ -29,8 +29,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         content: SizedBox(
           width: dialogWidth(ctx),
           child: SingleChildScrollView(
-            child: SelectableText(text,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13)),
+            child: SelectableText(
+              text,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+            ),
           ),
         ),
         actions: [
@@ -39,7 +41,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             child: const Text('Close'),
           ),
           TextButton(
-            onPressed: () => SharePlus.instance.share(ShareParams(text: text, subject: title)),
+            onPressed: () => SharePlus.instance.share(
+              ShareParams(text: text, subject: title),
+            ),
             child: const Text('Share'),
           ),
           FilledButton(
@@ -48,9 +52,13 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               if (!ctx.mounted) return;
               Navigator.pop(ctx);
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
                     content: Text(
-                        'Prompt copied. Paste it into any AI chat and send.')));
+                      'Prompt copied. Paste it into any AI chat and send.',
+                    ),
+                  ),
+                );
               }
             },
             child: const Text('Copy prompt'),
@@ -62,8 +70,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
 
   Future<void> _improve() async {
     if (widget.store.apps.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Install an app first, then improve it.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Install an app first, then improve it.')),
+      );
       return;
     }
     final app = await showDialog<dynamic>(
@@ -77,19 +86,21 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: widget.store.apps
-                    .map((a) => SimpleDialogOption(
-                          onPressed: () => Navigator.pop(ctx, a),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(a.name),
-                              Text(
-                                '${formatLabel(a.format)} · v${a.version} · saved-data version ${a.schemaVersion}',
-                                style: Theme.of(ctx).textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ))
+                    .map(
+                      (a) => SimpleDialogOption(
+                        onPressed: () => Navigator.pop(ctx, a),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(a.name),
+                            Text(
+                              '${formatLabel(a.format)} · v${a.version} · saved-data version ${a.schemaVersion}',
+                              style: Theme.of(ctx).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
                     .toList(),
               ),
             ),
@@ -115,7 +126,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                  'Describe the change you want (it goes at the end of the prompt for the AI):'),
+                'Describe the change you want (it goes at the end of the prompt for the AI):',
+              ),
               const SizedBox(height: 12),
               Expanded(
                 child: TextField(
@@ -124,49 +136,55 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   expands: true,
                   autofocus: true,
                   decoration: const InputDecoration(
-                      hintText: 'e.g. Add a search box and a dark mode toggle…',
-                      border: OutlineInputBorder()),
+                    hintText: 'e.g. Add a search box and a dark mode toggle…',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: includeRowsNotifier,
                 builder: (context, includeRowsLocal, child) => SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Include sample rows'),
-                subtitle: const Text(
-                    'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt. The database schema (table shapes only) is always included.'),
-                value: includeRowsLocal,
-                onChanged: (v) async {
-                  if (v) {
-                    final ok = await showDialog<bool>(
-                      context: ctx,
-                      builder: (dctx) => AlertDialog(
-                        title: const Text('Include sample rows?'),
-                        content: const Text(
-                            'Rows from this app will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.'),
-                        actions: [
-                          TextButton(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Include sample rows'),
+                  subtitle: const Text(
+                    'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt. The database schema (table shapes only) is always included.',
+                  ),
+                  value: includeRowsLocal,
+                  onChanged: (v) async {
+                    if (v) {
+                      final ok = await showDialog<bool>(
+                        context: ctx,
+                        builder: (dctx) => AlertDialog(
+                          title: const Text('Include sample rows?'),
+                          content: const Text(
+                            'Rows from this app will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
+                          ),
+                          actions: [
+                            TextButton(
                               onPressed: () => Navigator.pop(dctx, false),
-                              child: const Text('Keep off')),
-                          FilledButton(
+                              child: const Text('Keep off'),
+                            ),
+                            FilledButton(
                               onPressed: () => Navigator.pop(dctx, true),
-                              child: const Text('Include rows')),
-                        ],
-                      ),
-                    );
-                    if (ok != true) return;
-                  }
-                  includeRowsNotifier.value = v;
-                },
-              ),
+                              child: const Text('Include rows'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
+                    }
+                    includeRowsNotifier.value = v;
+                  },
+                ),
               ),
             ],
           ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: changeController,
             builder: (context, val, child) => FilledButton(
@@ -191,13 +209,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     // the one canonical serialization, so Improve embeds id/minHost/
     // permissions/network/migrations exactly as the runner path does.
     final parsed = parseManifest(code);
-    final manifestJson = jsonEncode(parsed?.toJson() ??
-        {
-          'name': app.name,
-          'version': app.version,
-          'schemaVersion': app.schemaVersion,
-          'manifestId': app.manifestId,
-        });
+    final manifestJson = jsonEncode(
+      (parsed ?? syntheticManifestFor(app)).toJson(),
+    );
     final prompt = buildImprovePrompt(
       code: code,
       manifestJson: manifestJson,
@@ -227,7 +241,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                    'Paste the complete existing .html, .py or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format.'),
+                  'Paste the complete existing .html, .py or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format.',
+                ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -241,8 +256,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         );
                         if (picked.isEmpty) return;
                         final bytes = await picked.single.readAsBytes();
-                        sourceController.text =
-                            utf8.decode(bytes, allowMalformed: true);
+                        sourceController.text = utf8.decode(
+                          bytes,
+                          allowMalformed: true,
+                        );
                       },
                     ),
                     const SizedBox(width: 8),
@@ -250,8 +267,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       icon: const Icon(Icons.paste),
                       label: const Text('Paste'),
                       onPressed: () async {
-                        final data =
-                            await Clipboard.getData('text/plain');
+                        final data = await Clipboard.getData('text/plain');
                         if (data?.text != null && data!.text!.isNotEmpty) {
                           sourceController.text = data.text!;
                         }
@@ -268,8 +284,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     expands: true,
                     autofocus: true,
                     decoration: const InputDecoration(
-                        hintText: 'Paste the existing file here...',
-                        border: OutlineInputBorder()),
+                      hintText: 'Paste the existing file here...',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -287,10 +304,11 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   controller: notesController,
                   maxLines: 3,
                   decoration: const InputDecoration(
-                      labelText: 'Notes for the AI (optional)',
-                      hintText:
-                          'e.g. Keep the dark theme; the sync button must stay',
-                      border: OutlineInputBorder()),
+                    labelText: 'Notes for the AI (optional)',
+                    hintText:
+                        'e.g. Keep the dark theme; the sync button must stay',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ],
             ),
@@ -298,13 +316,15 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: sourceController,
             builder: (context, v, child) => FilledButton(
-              onPressed:
-                  v.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
+              onPressed: v.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
               child: const Text('Create prompt'),
             ),
           ),
@@ -315,8 +335,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     await _showPrompt(
       'Convert to Monofile',
       buildConverterPrompt(
-          sourceCode: sourceController.text,
-          notes: notesController.text),
+        sourceCode: sourceController.text,
+        notes: notesController.text,
+      ),
     );
   }
 
@@ -324,7 +345,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
   /// so the copied prompt already ends with the user's idea instead
   /// of a placeholder to edit inside the AI chat.
   Future<void> _newApp(
-      String title, String Function({String idea}) build) async {
+    String title,
+    String Function({String idea}) build,
+  ) async {
     final ideaController = TextEditingController();
     final idea = await showDialog<String>(
       context: context,
@@ -340,16 +363,18 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                    'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.'),
+                  'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.',
+                ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: ideaController,
                   maxLines: 4,
                   autofocus: true,
                   decoration: const InputDecoration(
-                      hintText:
-                          'e.g. A checklist for my workshop inspections, with photos notes saved per job',
-                      border: OutlineInputBorder()),
+                    hintText:
+                        'e.g. A checklist for my workshop inspections, with photos notes saved per job',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ],
             ),
@@ -357,11 +382,13 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           TextButton(
-              onPressed: () => Navigator.pop(ctx, ''),
-              child: const Text('Write it in the AI instead')),
+            onPressed: () => Navigator.pop(ctx, ''),
+            child: const Text('Write it in the AI instead'),
+          ),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: ideaController,
             builder: (context, val, child) => FilledButton(
@@ -385,43 +412,55 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('How to use',
-              style: Theme.of(context)
-                  .textTheme
-                  .headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.w600)),
+          Text(
+            'How to use',
+            style: Theme.of(
+              context,
+            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 12),
           _step(1, 'Tap a prompt below and copy it.'),
-          _step(2,
-              'Describe your app right in the prompt setup; it goes at the end of the copied prompt for the AI.'),
-          _step(3, 'Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.'),
-          _step(4,
-              'Copy the AI\'s file back into Monofile (paste or share): it runs offline with its own private database.'),
+          _step(
+            2,
+            'Describe your app right in the prompt setup; it goes at the end of the copied prompt for the AI.',
+          ),
+          _step(
+            3,
+            'Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.',
+          ),
+          _step(
+            4,
+            'Copy the AI\'s file back into Monofile (paste or share): it runs offline with its own private database.',
+          ),
           const SizedBox(height: 16),
           // Start-here first (Stage-2 F-2): the first-run path is New;
           // Improve/Convert need an existing file and come last.
           _tile(
             icon: Icons.web,
             title: 'New HTML app',
-            subtitle: 'Start here — create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
+            subtitle:
+                'Start here — create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
             onTap: () => _newApp('New HTML app', variantNewHtml),
           ),
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
-            subtitle: 'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in. First run loads the Python runtime (a few seconds), then it is instant',
+            subtitle:
+                'Create a Python app or command-line tool: standard library only, with database access, UI helpers and a run console built in. First run loads the Python runtime (a few seconds), then it is instant',
             onTap: () => _newApp('New Python app', variantNewPython),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
-            subtitle: 'Create one file with an HTML interface and Python logic: the page and the Python code can call each other',
+            subtitle:
+                'Create one file with an HTML interface and Python logic: the page and the Python code can call each other',
             onTap: () => _newApp('New hybrid app', variantHybrid),
           ),
           _tile(
             icon: Icons.transform,
             title: 'Convert a file to Monofile',
-            subtitle: 'Turn an existing .html, .py or hybrid file into Monofile format: Monofile header added, browser storage moved to the private database, network hosts declared, remote scripts inlined. Paste the source file and we build the prompt.',
+            subtitle:
+                'Turn an existing .html, .py or hybrid file into Monofile format: Monofile header added, browser storage moved to the private database, network hosts declared, remote scripts inlined. Paste the source file and we build the prompt.',
             onTap: _convert,
           ),
           _tile(
@@ -475,8 +514,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             color: scheme.primaryContainer,
             borderRadius: BorderRadius.circular(AppRadius.sm),
           ),
-          child: Icon(icon,
-              size: 20, color: scheme.onPrimaryContainer),
+          child: Icon(icon, size: 20, color: scheme.onPrimaryContainer),
         ),
         title: Text(title),
         subtitle: Text(subtitle),

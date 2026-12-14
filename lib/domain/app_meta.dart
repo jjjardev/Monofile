@@ -166,6 +166,19 @@ List<String> migrationSummary(List<Migration> migrations) {
   return out;
 }
 
+/// Best-available manifest for a stored app whose file carries no
+/// parseable manifest block: the ONE synthetic fallback shared by the
+/// Improve prompt and console copy-for-AI paths (ARCH-10). Serializes
+/// through the canonical [Manifest.toJson] like every real manifest —
+/// the former hand-built maps used non-manifest keys
+/// (`schemaVersion`/`manifestId`) that no parser would accept.
+Manifest syntheticManifestFor(AppMeta a) => Manifest(
+  id: a.manifestId,
+  name: a.name,
+  version: a.version,
+  schemaVersion: a.schemaVersion,
+);
+
 class AppMeta {
   final String uuid;
   String? manifestId;
