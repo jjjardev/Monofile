@@ -252,7 +252,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context: context,
       barrierDismissible: false,
       // Same surface treatment as the upgrade/rollback busy dialogs
-      // (V3-02/A5-9): theme-surface card, onSurface text — the former
+      // (V3-02/A5-9): theme-surface card, onSurface text - the former
       // bare white-on-scrim label had no surface of its own.
       builder: (_) => AlertDialog(
         content: Column(
@@ -312,7 +312,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // Name resolution (P5-05): manifest name wins unless it is the
       // parser's 'Untitled app' default; then <title>, then the
       // Intent line (case-insensitive key, first segment only,
-      // truncated — a whole Intent sentence used to become the name
+      // truncated - a whole Intent sentence used to become the name
       // and break identity matching).
       final intent = header.entries
           .where((e) => e.key.toLowerCase() == 'intent')
@@ -510,7 +510,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.sm),
                     child: Text(
-                      '${(manifest?.networkAllowlist.length ?? 0) - hosts.length} declared host(s) were invalid and will be ignored (bare DNS names only — no IPs, ports, or URLs).',
+                      '${(manifest?.networkAllowlist.length ?? 0) - hosts.length} declared host(s) were invalid and will be ignored (bare DNS names only - no IPs, ports, or URLs).',
                       style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                         color: Theme.of(ctx).colorScheme.error,
                       ),
@@ -726,7 +726,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         title: Text('Upgrade ${meta.name}?'),
         content: Text(
           '${plan.isEmpty ? 'Only the code changes. Your saved data stays as-is.' : 'What will change:\n${summary.map((s) => '• $s').join('\n')}'}'
-          '${newPerms.isEmpty && newHosts.isEmpty ? '' : '\n\nNew in this update — you will be asked to approve these next, before anything is applied:\n${[...newPerms.map((p) => '• ${permissionLabel(p)}'), ...newHosts.map((h) => '• Network access to $h')].join('\n')}'}'
+          '${newPerms.isEmpty && newHosts.isEmpty ? '' : '\n\nNew in this update - you will be asked to approve these next, before anything is applied:\n${[...newPerms.map((p) => '• ${permissionLabel(p)}'), ...newHosts.map((h) => '• Network access to $h')].join('\n')}'}'
           '${removedPerms.isEmpty && removedHosts.isEmpty ? '' : '\n\nCapabilities this file no longer declares will be turned off:\n${[...removedPerms.map((p) => '• ${permissionLabel(p)}'), ...removedHosts.map((h) => '• Network access to $h')].join('\n')}'}'
           '${manifest == null && (meta.manifestId != null || meta.schemaVersion > 0) ? '\n\nNote: this file does not include a permission/network list, so its declared permissions and network access will be removed.' : ''}'
           '${hasEmbeddedData ? '\n\nNote: data embedded in the new file will not be imported by an upgrade.' : ''}'
@@ -747,7 +747,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (ok != true) return;
     if (!mounted) return;
     // One permission conversation (UX4-03): new asks are decided HERE,
-    // before Apply — not deferred to a third ask at next open. Each
+    // before Apply - not deferred to a third ask at next open. Each
     // capability defaults to the manifest declaration (on).
     final approvedNewPerms = <String>{...newPerms};
     final approvedNewHosts = <String>{...newHosts};
@@ -852,7 +852,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Pre-mutation metadata snapshot: the catch path restores these
     // fields before clearing the journal, so a failed save() after
     // the swap can never stamp the new schema over the old DB
-    // (DS7-03 — formerly meta was left mutated in memory).
+    // (DS7-03 - formerly meta was left mutated in memory).
     final preVersion = meta.version;
     final preSchema = meta.schemaVersion;
     final preManifestId = meta.manifestId;
@@ -1104,7 +1104,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     var mime = 'text/html';
     if (withData) {
       // Backup honesty (DS7-06): an export larger than the intake cap
-      // can never be re-imported — and export is the ONLY backup path
+      // can never be re-imported - and export is the ONLY backup path
       // (Auto Backup excluded, D87). Refuse BEFORE snapshotting with a
       // plain explanation instead of producing a dead file (worst
       // case: "export then delete" trusting an un-restorable backup).
@@ -1631,7 +1631,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Text('Monofile $kHostVersion'),
               const SizedBox(height: AppSpacing.md),
               const Text(
-                'Runs your single-file apps fully offline — no account, no servers. Each app keeps its own private database on this device.',
+                'Runs your single-file apps fully offline - no account, no servers. Each app keeps its own private database on this device.',
               ),
               const SizedBox(height: AppSpacing.md),
               const Text(
@@ -1639,7 +1639,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               const SizedBox(height: AppSpacing.md),
               const Text(
-                'Backups: use Export with data from an app\'s ⋮ menu. That exported file is the one backup copy — keep it somewhere safe.',
+                'Backups: use Export with data from an app\'s ⋮ menu. That exported file is the one backup copy - keep it somewhere safe.',
               ),
             ],
           ),
@@ -1802,7 +1802,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       unawaited(store.saveSortMode(v));
                     },
                     // CheckedPopupMenuItem: TalkBack announces the
-                    // current mode as checked (A5-5) — a visual-only
+                    // current mode as checked (A5-5) - a visual-only
                     // check icon was inaudible.
                     itemBuilder: (_) => [
                       for (final (value, label) in const [
@@ -2093,7 +2093,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 height: 56,
                 child: Card(
                   // margin zero (V3-01): CardTheme's vertical 4dp margin
-                  // inset the circle to ~56x48 — an ellipse. Explicit
+                  // inset the circle to ~56x48 - an ellipse. Explicit
                   // elevation restores standard FAB tonal depth.
                   margin: EdgeInsets.zero,
                   elevation: 6,

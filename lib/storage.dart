@@ -47,7 +47,7 @@ class MonofileStore {
 
   /// Refuse new bridge work, then wait for already-accepted work to
   /// finish (bounded so a wedged job cannot hang an upgrade forever;
-  /// on timeout the upgrade proceeds but logs — the queued jobs
+  /// on timeout the upgrade proceeds but logs - the queued jobs
   /// themselves re-check quiesce at execution and abort).
   Future<void> quiesceApp(String uuid) async {
     _quiesced.add(uuid);
@@ -372,7 +372,7 @@ class MonofileStore {
     }
     if (!copied) {
       // Checkpoint-and-close fallback (D60): a busy checkpoint returns
-      // busy=1 as a ROW, not an error — discarding it (the old code)
+      // busy=1 as a ROW, not an error - discarding it (the old code)
       // copied a main file missing WAL-committed rows, and integrity
       // checks still passed because the stale file is internally
       // consistent (DS7-08). Retry briefly, then fail the snapshot.
@@ -734,7 +734,7 @@ class MonofileStore {
   /// capped at 3 rows per table, values truncated.
   /// Schema-only dump (typed: types/PK/NOT NULL/DEFAULT/FK/indexes,
   /// plus view/trigger definitions) for Improve/console prompts.
-  /// The host-internal `_monofile_kv` table is excluded — it is not
+  /// The host-internal `_monofile_kv` table is excluded - it is not
   /// part of the app's schema and its rows are host settings.
   Future<String> sampleSchemaAndRows(
     AppMeta a, {
@@ -828,7 +828,7 @@ class MonofileStore {
 
   /// Atomic, durable file write: temp file + flush (fsync-class sync
   /// to media) + rename. Plain writeAsString can leave a truncated or
-  /// reordered intent file after power loss — exactly the window the
+  /// reordered intent file after power loss - exactly the window the
   /// journal exists to cover (DS7-05).
   Future<void> _writeFileAtomic(File dest, String contents) async {
     final tmp = File('${dest.path}.tmp');
@@ -846,7 +846,7 @@ class MonofileStore {
     // Record the pre-swap metadata: reconcile restores these exact
     // fields, so a half-swapped app can be put back field-for-field
     // even when the snapshot companion's manifest derivation differs
-    // (no-manifest old code) — see reconcileUpgradeIntents.
+    // (no-manifest old code) - see reconcileUpgradeIntents.
     await _writeFileAtomic(
       intentFile(a),
       jsonEncode({
@@ -876,7 +876,7 @@ class MonofileStore {
       if (!await f.exists()) continue;
       // The journal is deleted ONLY after a verified, complete
       // rollback (DS7-05). The former code deleted it unconditionally
-      // — including on parse failure or a missing snapshot — stranding
+      // - including on parse failure or a missing snapshot - stranding
       // a half-swapped app with no recovery record.
       var done = false;
       try {

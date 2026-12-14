@@ -72,7 +72,7 @@ class Manifest {
     return out;
   }
 
-  /// Canonical manifest JSON — the ONE serialization used by every
+  /// Canonical manifest JSON - the ONE serialization used by every
   /// prompt builder (Stage-2: replaces two divergent hand-built maps,
   /// one of which fabricated a stub manifest for Improve prompts).
   Map<String, dynamic> toJson() => {

@@ -63,7 +63,7 @@ ExportData? decodeExport(String content) {
 
 /// Isolate entry for the expensive half of encode (hash + base64 +
 /// 76-char wrapping of a multi-MB snapshot must not freeze the UI
-/// isolate — Stage-1 perf; wrapping itself moved here in Stage-8
+/// isolate - Stage-1 perf; wrapping itself moved here in Stage-8
 /// PERF6-08 so no full-string work returns to the UI isolate).
 ({String hash, String payload}) _encodeEntry(Uint8List bytes) {
   final b64 = base64Encode(bytes);

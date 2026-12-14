@@ -144,7 +144,7 @@ const String pyWorkerSource = r'''
 import { loadPyodide } from "./pyodide/pyodide.mjs";
 // instantiateStreaming rejects intercepted responses on this WebView
 // (MIME essence check fails even though the response is served with
-// the application/wasm mime type — verified on-device in the Stage-1
+// the application/wasm mime type - verified on-device in the Stage-1
 // A/B, shot 93); route it through ArrayBuffer instantiation.
 try {
   const _inst = WebAssembly.instantiate.bind(WebAssembly);
@@ -427,7 +427,7 @@ self.onmessage = async function (e) {
     self.postMessage({ t: "ready", ms: Date.now() - t0 });
     const r = await py.runPythonAsync(BOOTSTRAP);
     // Harvest: list scratch outputs so the page can offer explicit
-    // per-file saves (Stage-1 F13, D74 — nothing leaves implicitly).
+    // per-file saves (Stage-1 F13, D74 - nothing leaves implicitly).
     try {
       const names = [];
       (function walk(dir, rel) {

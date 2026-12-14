@@ -177,7 +177,7 @@ int _skipQuoted(String s, int i) {
   return s.length;
 }
 
-/// Splits migration SQL into single statements on top-level `;` —
+/// Splits migration SQL into single statements on top-level `;` -
 /// ignoring semicolons inside quoted spans and inside
 /// `CREATE TRIGGER … BEGIN … END;` bodies (which legitimately contain
 /// them). sqflite's Android path executes ONE statement per call, so
@@ -233,7 +233,7 @@ List<String> splitSqlStatements(String sql) {
 /// SQL level (before materialization). The +1 row lets the caller
 /// detect overflow. Semantics (single linear scan, depth-0 only,
 /// quoted spans skipped):
-/// - no LIMIT: `LIMIT cap` appended — or inserted before a bare
+/// - no LIMIT: `LIMIT cap` appended - or inserted before a bare
 ///   top-level OFFSET (SQLite requires LIMIT before OFFSET);
 /// - `LIMIT -1` / negative / >cap: clamped to cap (a caller-supplied
 ///   `LIMIT -1` previously bypassed the cap entirely and materialized
@@ -241,7 +241,7 @@ List<String> splitSqlStatements(String sql) {
 /// - `LIMIT offset, count` form: the count is clamped;
 /// - `LIMIT ?` (bound parameter): substituted with the clamped
 ///   literal and the argument dropped, via
-///   [capReadStatementForParams] — real apps (Isekai Indexer) page
+///   [capReadStatementForParams] - real apps (Isekai Indexer) page
 ///   with parameterized limits; rejecting them outright (the first
 ///   Stage-8 attempt) broke working apps on device. Without params
 ///   it still throws rather than materializing unbounded.
@@ -312,7 +312,7 @@ String capReadStatement(String sql) =>
     if (digits == 0) return null;
     tokStart = vStart;
     tokEnd = p;
-    // int.tryParse returns null on overflow for absurd digit strings —
+    // int.tryParse returns null on overflow for absurd digit strings -
     // those are >cap by definition, never "leave unchanged".
     tokVal = digits > 9 ? 2000000000 : int.tryParse(s.substring(vStart, p));
     return p;
@@ -416,12 +416,12 @@ final _firstWord = RegExp(r'^\s*([A-Za-z]+)');
 /// After stripping quoted spans, finds the keyword following the CTE
 /// definitions in `WITH name AS (...) [, ...] <stmt>`. Single-pass
 /// tokenizer (the former substring-rescan version was quadratic on
-/// pathological many-CTE statements — DS7-11). Returns true only when
+/// pathological many-CTE statements - DS7-11). Returns true only when
 /// that keyword is SELECT.
 bool _withTargetsSelect(String stripped) {
   // Tokens: '(' / ')' / ',' / WORD (uppercased). Quoted spans are
   // already placeholder pairs ("", ``, []) in this text; they tokenize
-  // as punctuation and are skipped — CTE names in the wild are bare
+  // as punctuation and are skipped - CTE names in the wild are bare
   // identifiers, and a quoted name still leaves AS/( tokens intact.
   final toks = <String>[];
   var i = 0;

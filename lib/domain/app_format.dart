@@ -92,7 +92,7 @@ String sanitizePythonDocument(String content) {
   final checkLine = RegExp(r'^\s*(#\s*)?CHECK\b');
   // Scan from the last non-blank line backwards over CHECK lines;
   // only when at least one is stripped do trailing blanks go too
-  // (otherwise preserve the file's exact ending — R-05).
+  // (otherwise preserve the file's exact ending - R-05).
   var end = body.length;
   while (end > 0 && body[end - 1].trim().isEmpty) {
     end--;

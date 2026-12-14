@@ -672,7 +672,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       case 'kv.set':
         final key = args['key']?.toString();
         // A null/oversized key previously inserted a NULL-primary-key
-        // row that kv.get could never match (WHERE k = NULL) — the
+        // row that kv.get could never match (WHERE k = NULL) - the
         // Python helper happily passed None through (DS7-13).
         if (key == null || key.isEmpty || key.length > 1024) {
           return {'error': 'invalid kv key'};
@@ -891,7 +891,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   /// with scheme + approved-host + resolved-IP re-validation on every
   /// hop, and the whole body read runs against one deadline.
   // Full range table (incl. ::ffff:v4-mapped, 0/8, multicast) lives in
-  // models.isPrivateAddress — the single implementation (S8-04).
+  // models.isPrivateAddress - the single implementation (S8-04).
   bool _isPrivateAddress(InternetAddress a) => isPrivateAddress(a);
 
   Future<bool> _hostAllowedForNet(Uri uri) async {
@@ -1169,7 +1169,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (!_fullscreen) return;
     setState(() => _fsChromeVisible = true);
     _fsHideTimer?.cancel();
-    // A5-1: never auto-hide controls from accessibility users — a
+    // A5-1: never auto-hide controls from accessibility users - a
     // touch-only reveal is unreachable via TalkBack/switch/keyboard.
     if (MediaQuery.maybeOf(context)?.accessibleNavigation ?? false) return;
     _fsHideTimer = Timer(const Duration(seconds: 3), () {
@@ -1273,7 +1273,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     final log =
         (logOverride ?? _console.join('\n')) +
         (_consoleTruncated
-            ? '\n[earliest lines truncated — host keeps the most recent 500]'
+            ? '\n[earliest lines truncated - host keeps the most recent 500]'
             : '');
     final String text;
     if (full) {
@@ -1511,7 +1511,7 @@ class _RunnerScreenState extends State<RunnerScreen>
                     child: Text(
                       errorsOnly
                           ? 'Copy always includes the FULL log, even with Errors only on.'
-                          : 'New AI chat includes the app file. Same AI chat only needs the log — it already has the file.',
+                          : 'New AI chat includes the app file. Same AI chat only needs the log - it already has the file.',
                       style: Theme.of(ctx).textTheme.bodySmall,
                     ),
                   ),
@@ -1889,7 +1889,7 @@ window.monofile = (() => {
                   final reqOrigin =
                       request.headers?['Origin'] ?? request.headers?['origin'];
                   // 'null': opaque-origin serialization Chromium sends
-                  // for module imports from a custom-scheme worker —
+                  // for module imports from a custom-scheme worker -
                   // the URL gate below (_isOwnOrigin/isAssetHost) is
                   // the trust check for those; a present-but-foreign
                   // Origin is still refused.

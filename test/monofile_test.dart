@@ -308,7 +308,7 @@ void main() {
     });
     test('Stage-8 fix: LIMIT ? substitutes clamped literal, drops arg', () {
       // Regression (device-verified): Isekai Indexer pages with
-      // LIMIT ? — rejecting it broke a working app.
+      // LIMIT ? - rejecting it broke a working app.
       final a = capReadStatementForParams('SELECT * FROM t LIMIT ?', [5]);
       expect(a.sql, 'SELECT * FROM t LIMIT 5');
       expect(a.params, isEmpty);
@@ -635,7 +635,7 @@ void main() {
         expect(py, contains('com.yourname.counter'));
         expect(py, contains('10 seconds'));
         // Honest limits (P3-01): 256 MB was never enforced (watchdog
-        // only, recorded deviation) — prompt must not claim a cap.
+        // only, recorded deviation) - prompt must not claim a cap.
         expect(py, contains('NO enforced'));
         expect(py, isNot(contains('memory cap is 256 MB')));
         expect(variantHybrid(), contains('no pip imports'));

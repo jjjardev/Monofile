@@ -6,7 +6,7 @@ import 'dart:io';
 /// True for addresses a manifest-approved host must never resolve to
 /// from the host-mediated network path: loopback-adjacent/reserved/
 /// private/multicast/unspecified ranges in both families, including
-/// IPv4-mapped IPv6 (`::ffff:127.0.0.1` — rawAddress is 16 bytes with
+/// IPv4-mapped IPv6 (`::ffff:127.0.0.1` - rawAddress is 16 bytes with
 /// the v4 tail at [12..16], which a v4-only check misses entirely).
 bool isPrivateAddress(InternetAddress a) {
   final b = a.rawAddress;
@@ -51,7 +51,7 @@ bool _isPrivateV4(List<int> b) {
 /// The ONE host-approval predicate for every enforcement path (CSP,
 /// request interception, host-mediated net.post): syntactically valid
 /// AND present (case-insensitively) in the approved list. The three
-/// former enforcers diverged — CSP re-filtered, the others trusted
+/// former enforcers diverged - CSP re-filtered, the others trusted
 /// raw persisted values (S8-09).
 bool hostAllowed(String host, List<String> approved) {
   final h = host.toLowerCase();

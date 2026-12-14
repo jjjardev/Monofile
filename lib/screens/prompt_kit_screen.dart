@@ -27,7 +27,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
   Future<void> _showPrompt(String title, String text, {String? warning}) async {
     // Placeholder warning (P8-05): ANY of the three default user slots
     // shipping verbatim must be flagged here, in the copy snackbar,
-    // and in the share subject — not discovered abroad.
+    // and in the share subject - not discovered abroad.
     final placeholder = [
       '<describe your app here>',
       '<describe the change you want here>',
@@ -97,7 +97,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   text: text,
                   subject: placeholder == null
                       ? title
-                      : '$title — replace placeholder before sending',
+                      : '$title - replace placeholder before sending',
                 ),
               );
               if (!ctx.mounted) return;
@@ -109,7 +109,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text(
-                      'Share cancelled — your prompt is still here.',
+                      'Share cancelled - your prompt is still here.',
                     ),
                   ),
                 );
@@ -126,7 +126,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text(
-                        'Copy failed — clipboard unavailable. Use Share instead.',
+                        'Copy failed - clipboard unavailable. Use Share instead.',
                       ),
                     ),
                   );
@@ -141,7 +141,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     content: Text(
                       placeholder == null
                           ? 'Prompt copied. Paste it into any AI chat and send.'
-                          : 'Copied — replace the placeholder line with your words before sending.',
+                          : 'Copied - replace the placeholder line with your words before sending.',
                     ),
                   ),
                 );
@@ -327,7 +327,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       'Improve ${app.name}',
       prompt,
       warning: _includeRows
-          ? 'Includes up to 3 sample rows per table (values shortened) — anyone you copy or share this prompt to will see them.'
+          ? 'Includes up to 3 sample rows per table (values shortened) - anyone you copy or share this prompt to will see them.'
           : null,
     );
   }
@@ -377,7 +377,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features can’t carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer — the converted app starts empty.',
+                  'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features can’t carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Row(
@@ -394,7 +394,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         final messenger = ScaffoldMessenger.of(ctx);
                         final f = picked.single;
                         // Streamed 32 MiB cap, counted during the read
-                        // (P6-12) — same bound as every intake path.
+                        // (P6-12) - same bound as every intake path.
                         final Uint8List bytes;
                         if (f.path != null) {
                           final out = BytesBuilder(copy: false);
@@ -639,7 +639,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           _step(1, 'Tap a prompt below and copy it.'),
           _step(
             2,
-            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) — it goes at the end of the prompt. Or pick “Write it in the AI instead” and replace the placeholder line there.',
+            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) - it goes at the end of the prompt. Or pick “Write it in the AI instead” and replace the placeholder line there.',
           ),
           _step(
             3,
@@ -656,35 +656,35 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             icon: Icons.web,
             title: 'New HTML app',
             subtitle:
-                'Start here — create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
+                'Start here - create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
             onTap: () => _newApp('New HTML app', variantNewHtml),
           ),
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
             subtitle:
-                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. First opening takes ~10 s on the test phone to load bundled Python; runs while the app stays open are fast. A run with no progress for 10 s is stopped — keep work chunked',
+                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. First opening takes ~10 s on the test phone to load bundled Python; runs while the app stays open are fast. A run with no progress for 10 s is stopped - keep work chunked',
             onTap: () => _newApp('New Python app', variantNewPython),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
             subtitle:
-                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code call each other. First Python call may take ~10 s loading; a call with no progress for 10 s is stopped — keep Python functions chunked',
+                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code call each other. First Python call may take ~10 s loading; a call with no progress for 10 s is stopped - keep Python functions chunked',
             onTap: () => _newApp('New hybrid app', variantHybrid),
           ),
           _tile(
             icon: Icons.transform,
             title: 'Convert a file to Monofile',
             subtitle:
-                'Ask an AI to turn an existing .html, .py or hybrid file into a Monofile app: it adds the header, translates browser-storage code to the private database, and declares exactly which network hosts it uses. Existing saved values don’t transfer — the converted app starts with an empty database. Paste the source file and we build the prompt.',
+                'Ask an AI to turn an existing .html, .py or hybrid file into a Monofile app: it adds the header, translates browser-storage code to the private database, and declares exactly which network hosts it uses. Existing saved values don’t transfer - the converted app starts with an empty database. Paste the source file and we build the prompt.',
             onTap: _convert,
           ),
           _tile(
             icon: Icons.upgrade,
             title: 'Improve this app',
             subtitle: widget.store.apps.isEmpty
-                ? 'Fix, extend or redesign an installed app. Install one first: build a prompt above, get the file from the AI, bring it back and install it — then this tile works.'
+                ? 'Fix, extend or redesign an installed app. Install one first: build a prompt above, get the file from the AI, bring it back and install it - then this tile works.'
                 : 'Fix, extend or redesign an installed app. Sends its real code and saved-data layout, with your requested change at the end. Sample rows only if you opt in during setup.',
             onTap: widget.store.apps.isEmpty ? null : _improve,
           ),
@@ -716,7 +716,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         title: Text(title),
         subtitle: Text(subtitle),
         // No chevron on the disabled Improve tile (UX4-09): it looked
-        // tappable while onTap was null — a dead tap.
+        // tappable while onTap was null - a dead tap.
         trailing: onTap == null ? null : const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
