@@ -289,3 +289,11 @@ Device re-verification (release arm64 over existing install):
   validated public IP with TLS SNI/cert on the hostname
   (SecureSocket.secure host:); probe NETPOST re-verified 200.
 - All em dashes removed from app source (lib/, android main, tests).
+- Large-file prepare meter (PERF6-03 decision): 6 MB HTML fixture
+  installed via picker - prepared 289 ms, interactive 730 ms total.
+  Linear extrapolation puts a 32 MB file near the PT-1 boundary on
+  prepare alone; the compute-isolate refactor stays deferred until
+  a >16 MB fixture shows it matters (normal files prepare in ~20 ms).
+- DNS pinning re-verified after implementation: Lockdown Probe
+  NETPOST https://example.com still status 200 (validated-IP dial,
+  TLS SNI on hostname) and http still blocked.
