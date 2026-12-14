@@ -1874,14 +1874,30 @@ window.monofile = (() => {
                   // and a mismatched Origin header is refused outright.
                   final reqOrigin =
                       request.headers?['Origin'] ?? request.headers?['origin'];
+                  // 'null': opaque-origin serialization Chromium sends
+                  // for module imports from a custom-scheme worker —
+                  // the URL gate below (_isOwnOrigin/isAssetHost) is
+                  // the trust check for those; a present-but-foreign
+                  // Origin is still refused.
+                  // Chromium serializes a custom-scheme origin as
+                  // bare 'monofile://' (host stripped, verified
+                  // on-device 2026-12-14): safe to accept here
+                  // because the URL gate below binds the request to
+                  // THIS app's uuid origin / the asset prefix.
                   final originOk =
                       reqOrigin == null ||
+                      reqOrigin == 'null' ||
+                      reqOrigin == 'monofile://' ||
                       reqOrigin == _origin ||
                       reqOrigin == 'https://appassets.androidplatform.net';
                   final isAssetHost =
                       uri.scheme == 'https' &&
                       uri.host == 'appassets.androidplatform.net' &&
                       uri.path.startsWith('/assets/pyodide/');
+                  if (pyFiles.contains(lastSeg)) {
+                    _log(
+                        'py gate $lastSeg origin=$reqOrigin own=${_isOwnOrigin(uri)} asset=$isAssetHost ok=$originOk path=${uri.path}');
+                  }
                   if (pyFiles.contains(lastSeg) &&
                       originOk &&
                       (_isOwnOrigin(uri) || isAssetHost) &&
