@@ -1,0 +1,269 @@
+import 'manifest.dart';
+import 'sql_guard.dart';
+
+// Host version/labels/caps, migration planning + summary, and the
+// persisted AppMeta record (moved verbatim from models.dart in the
+// Stage-8 coherence split).
+
+/// Host version for the minHost gate (D62) and user-facing banner.
+/// Bump together with pubspec.yaml on every release.
+const String kHostVersion = '1.2.0';
+
+/// Plain-language label for a stored format string (DC-2 glossary).
+/// Unknown values say so instead of silently claiming HTML (UX4-05).
+String formatLabel(String format) => switch (format) {
+  'html' => 'HTML app',
+  'python' => 'Python app',
+  'hybrid' => 'Hybrid app',
+  _ => 'Unknown app type',
+};
+
+/// The one user-facing name for a schema version (UX4-05): every
+/// surface says "saved-data version N"; `schemaVersion` stays in code
+/// and in copied AI prompts only.
+String schemaLabel(int version) => 'saved-data version $version';
+
+/// Unified intake cap (D91): the SAME byte value on every path and in
+/// MainActivity.kt (33,554,432 = 32 MiB; the native side previously
+/// used decimal 32,000,000, so some files imported via one path and
+/// were refused via another).
+const int kMaxIntakeBytes = 32 * 1024 * 1024;
+
+/// Cap for files an app picks through the bridge `pickFile()` (D63).
+const int kMaxPickedFileBytes = 10 * 1024 * 1024;
+
+/// Cap for `monofile.exportText` payloads (bridge resource discipline).
+const int kMaxExportTextChars = 10 * 1024 * 1024;
+
+/// Reduces an untrusted app-supplied filename to a flat safe basename
+/// (no directories, no leading dots, bounded length).
+String safeFileName(String raw) {
+  var name = raw
+      .split('/')
+      .last
+      .split('\\')
+      .last
+      .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+      .replaceAll(RegExp(r'^\.+'), '');
+  if (name.isEmpty) name = 'export.txt';
+  if (name.length > 80) name = name.substring(0, 80);
+  return name;
+}
+
+/// Plain-language label for a permission string (DC-2 glossary).
+String permissionLabel(String permission) => switch (permission) {
+  'notifications' => 'Notifications',
+  _ => permission,
+};
+
+/// Validates that the migrations in (from, to] form a contiguous chain
+/// from [from]+1 to [to].
+bool chainComplete(List<Migration> migrations, int from, int target) {
+  if (target <= from) return true;
+  final sorted = migrations.where((m) => m.to > from && m.to <= target).toList()
+    ..sort((a, b) => a.to.compareTo(b.to));
+  var expect = from + 1;
+  for (final mig in sorted) {
+    if (mig.to != expect) return false;
+    expect++;
+  }
+  return expect == target + 1;
+}
+
+List<Migration> planMigrations(List<Migration> all, int from, int to) {
+  return all.where((m) => m.to > from && m.to <= to).toList()
+    ..sort((a, b) => a.to.compareTo(b.to));
+}
+
+/// Plain-language summary lines for a migration set (D7/D45, DC-4).
+List<String> migrationSummary(List<Migration> migrations) {
+  final out = <String>[];
+  final createTable = RegExp(
+    r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final addColumn = RegExp(
+    r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+ADD\s+COLUMN\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final dropTable = RegExp(
+    r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final createIndex = RegExp(
+    r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final createTrigger = RegExp(
+    r'CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final createView = RegExp(
+    r'CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final dropColumn = RegExp(
+    r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+DROP\s+COLUMN\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final deleteFrom = RegExp(
+    r'\bDELETE\s+FROM\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final updateTable = RegExp(
+    r'\bUPDATE\s+(?:OR\s+\w+\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  for (final mig in migrations) {
+    // Summaries scan comment-stripped SQL so `DROP/**/TABLE` cannot
+    // hide a destructive statement from the consent text (Stage-0).
+    final sql = stripSqlComments(mig.sql);
+    var matched = false;
+    for (final m in createTable.allMatches(sql)) {
+      out.add('Creates a new table: ${m.group(1)}');
+      matched = true;
+    }
+    for (final m in addColumn.allMatches(sql)) {
+      out.add('Adds a ${m.group(2)} column to ${m.group(1)}');
+      matched = true;
+    }
+    for (final m in dropTable.allMatches(sql)) {
+      out.add(
+        'WARNING: drops table ${m.group(1)} (data in it will be removed)',
+      );
+      matched = true;
+    }
+    for (final m in dropColumn.allMatches(sql)) {
+      out.add(
+        'WARNING: removes the ${m.group(2)} column from ${m.group(1)} (saved values in it will be lost)',
+      );
+      matched = true;
+    }
+    for (final m in deleteFrom.allMatches(sql)) {
+      out.add('WARNING: deletes saved rows from ${m.group(1)}');
+      matched = true;
+    }
+    for (final m in updateTable.allMatches(sql)) {
+      out.add('Updates saved data in ${m.group(1)}');
+      matched = true;
+    }
+    // Indexes/triggers/views are implementation detail (DC-4): one
+    // grouped plain line instead of three jargon lines.
+    if (createIndex.hasMatch(sql) ||
+        createTrigger.hasMatch(sql) ||
+        createView.hasMatch(sql)) {
+      out.add(
+        'Plus behind-the-scenes technical changes that do not affect your saved data',
+      );
+      matched = true;
+    }
+    if (!matched) {
+      out.add(
+        'Updates how your saved data is organized (${schemaLabel(mig.to)})',
+      );
+    }
+  }
+  return out;
+}
+
+class AppMeta {
+  final String uuid;
+  String? manifestId;
+  String name;
+  String version;
+  int schemaVersion;
+  List<String> tags;
+  String format; // 'html' | 'python' | 'hybrid'
+  String source;
+  String contentHash;
+  DateTime createdAt;
+  DateTime lastOpenedAt;
+  bool exportedWithData;
+
+  /// Transient (not persisted): thumbnail file known to exist, set at
+  /// load/capture so build() never stats the disk per tile (Stage-1 perf).
+  bool thumbReady = false;
+
+  /// Transient (not persisted): a preupgrade snapshot exists (PERF6-11:
+  /// the app menu must not do sync directory IO during build).
+  bool hasSnapshot = false;
+  List<String> approvedPermissions; // persistently approved capability names
+  List<String> approvedHosts; // persistently approved network hosts
+  List<String> deniedPermissions; // explicitly denied at install/first run (U1)
+  List<String> deniedHosts;
+
+  /// Epoch ms of the last "Ask later" permission snooze (Stage-2):
+  /// zero = never snoozed. The runner re-asks after 7 days.
+  int permissionsAskedAtMs;
+
+  AppMeta({
+    required this.uuid,
+    this.manifestId,
+    required this.name,
+    this.version = '1.0',
+    this.schemaVersion = 0,
+    this.tags = const [],
+    required this.format,
+    required this.source,
+    required this.contentHash,
+    required this.createdAt,
+    required this.lastOpenedAt,
+    this.exportedWithData = false,
+    this.approvedPermissions = const [],
+    this.approvedHosts = const [],
+    this.deniedPermissions = const [],
+    this.deniedHosts = const [],
+    this.permissionsAskedAtMs = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'uuid': uuid,
+    'manifestId': manifestId,
+    'name': name,
+    'version': version,
+    'schemaVersion': schemaVersion,
+    'tags': tags,
+    'format': format,
+    'source': source,
+    'contentHash': contentHash,
+    'createdAt': createdAt.toIso8601String(),
+    'lastOpenedAt': lastOpenedAt.toIso8601String(),
+    'approvedPermissions': approvedPermissions,
+    'approvedHosts': approvedHosts,
+    'deniedPermissions': deniedPermissions,
+    'deniedHosts': deniedHosts,
+    'permissionsAskedAtMs': permissionsAskedAtMs,
+  };
+
+  factory AppMeta.fromJson(Map<String, dynamic> j) => AppMeta(
+    uuid: j['uuid'] as String,
+    manifestId: j['manifestId'] as String?,
+    name: j['name'] as String,
+    version: (j['version'] ?? '1.0').toString(),
+    schemaVersion: ((j['schemaVersion'] as num?)?.toInt() ?? 0),
+    tags: (((j['tags'] as List?) ?? []).map((e) => e.toString()).toList()),
+    format: j['format'] as String,
+    source: (j['source'] ?? 'file') as String,
+    contentHash: (j['contentHash'] ?? '') as String,
+    createdAt:
+        DateTime.tryParse(j['createdAt']?.toString() ?? '') ?? DateTime.now(),
+    lastOpenedAt:
+        DateTime.tryParse(j['lastOpenedAt']?.toString() ?? '') ??
+        DateTime.now(),
+    approvedPermissions: (((j['approvedPermissions'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    approvedHosts: (((j['approvedHosts'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    deniedPermissions: (((j['deniedPermissions'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    deniedHosts: (((j['deniedHosts'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    permissionsAskedAtMs: j['permissionsAskedAtMs'] is num
+        ? (j['permissionsAskedAtMs'] as num).toInt()
+        : int.tryParse(j['permissionsAskedAtMs']?.toString() ?? '') ?? 0,
+  );
+}
