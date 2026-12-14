@@ -282,7 +282,7 @@ class MonofileStore {
       }
     }
     // FK enforcement must be set BEFORE the transaction (the pragma is
-    // a no-op inside one), matching dryRun's connection setup (R-17).
+    // a no-op inside one), matching applyMigrationsToCopy's setup (R-17).
     await db.execute('PRAGMA foreign_keys = ON');
     await db.transaction((txn) async {
       for (final m in migrations) {
@@ -427,24 +427,6 @@ class MonofileStore {
         if (await f.exists()) await f.delete();
       }
     }
-    return problems;
-  }
-
-  /// Dry-run [migrations] on a COPY of [snapshot]; returns problems ([] = ok).
-  Future<List<String>> dryRun(File snapshot, List<Migration> migrations) async {
-    final tmpDir = Directory('${snapshot.parent.path}/drytmp');
-    await tmpDir.create(recursive: true);
-    final tmp = File(
-      '${tmpDir.path}/dry-${DateTime.now().millisecondsSinceEpoch}.db',
-    );
-    final problems = await applyMigrationsToCopy(snapshot, migrations, tmp);
-    for (final suffix in ['', '-wal', '-shm']) {
-      final f = File('${tmp.path}$suffix');
-      if (await f.exists()) await f.delete();
-    }
-    try {
-      await tmpDir.delete(recursive: true);
-    } catch (_) {}
     return problems;
   }
 
@@ -868,12 +850,6 @@ class MonofileStore {
       }
     }
     if (reconciled) await save();
-  }
-
-  Future<void> deleteApp(AppMeta a) async {
-    apps.remove(a);
-    await purgeAppDir(a.uuid);
-    await save();
   }
 
   /// Staged delete (Stage-2 undo): metadata removed now, files kept

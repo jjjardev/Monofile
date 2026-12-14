@@ -10,6 +10,11 @@ import 'package:monofile/export_block.dart';
 import 'package:monofile/models.dart';
 import 'package:monofile/prompt_kit.dart';
 
+/// Test-local copy (moved from prompt_kit.dart in Stage-8 debloat:
+/// production code never counted words; only PT-3 budget tests do).
+int wordCount(String text) =>
+    text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+
 void main() {
   group('format detection (D3)', () {
     test('html detected by content', () {
@@ -485,9 +490,9 @@ void main() {
   });
 
   group('Stage-1 data safety', () {
-    test('truncated export block rejects instead of installing code-only', () {
+    test('truncated export block rejects instead of installing code-only', () async {
       final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
-      final full = encodeExport(
+      final full = await encodeExportIsolated(
         code: '<html></html>',
         dbBytes: bytes,
         schemaVersion: 1,
@@ -547,9 +552,9 @@ void main() {
   });
 
   group('export block (D58)', () {
-    test('roundtrip html', () {
+    test('roundtrip html', () async {
       final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
-      final out = encodeExport(
+      final out = await encodeExportIsolated(
         code: '<html></html>',
         dbBytes: bytes,
         schemaVersion: 3,
@@ -561,9 +566,9 @@ void main() {
       expect(stripExportBlock(out), contains('<html></html>'));
       expect(stripExportBlock(out), isNot(contains('monofile:data')));
     });
-    test('roundtrip python', () {
+    test('roundtrip python', () async {
       final bytes = Uint8List.fromList([1, 2, 3, 250]);
-      final out = encodeExport(
+      final out = await encodeExportIsolated(
         code: 'print(1)',
         dbBytes: bytes,
         schemaVersion: 1,
@@ -571,9 +576,9 @@ void main() {
       );
       expect(decodeExport(out)!.bytes, bytes);
     });
-    test('corrupt checksum rejected', () {
+    test('corrupt checksum rejected', () async {
       final bytes = Uint8List.fromList(utf8.encode('abc'));
-      final out = encodeExport(
+      final out = await encodeExportIsolated(
         code: '<html/>',
         dbBytes: bytes,
         schemaVersion: 1,

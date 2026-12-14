@@ -31,16 +31,12 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
   flutter_inappwebview: ^6.1.5
   sqflite: ^2.4.2+1
   path_provider: ^2.1.6
   file_picker: ^13.6.1
   share_plus: ^13.3.1
   crypto: ^3.0.8
-  uuid: ^4.7.0
   dynamic_color: 1.7.0
 
 dev_dependencies:
@@ -71,7 +67,10 @@ flutter:
     # Pinned Pyodide 314.0.8 minimal core (MPL-2.0), D17/D18.
     # SHA-256 per file in assets/pyodide/SHA256SUMS.txt.
     - assets/pyodide/
-    - assets/icon.png
+    # Runtime header logo only (30dp slot): the 1024px master stays a
+    # launcher-generation source (flutter_launcher_icons below), not a
+    # bundled asset (DBL-04: was ~150KB shipped for a 30px image).
+    - assets/icon_small.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

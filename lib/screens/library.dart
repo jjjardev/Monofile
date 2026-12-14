@@ -1602,7 +1602,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.asset('assets/icon.png', width: 30, height: 30),
+              child: Image.asset('assets/icon_small.png',
+                  width: 30, height: 30, cacheWidth: 90, cacheHeight: 90),
             ),
             const SizedBox(width: 10),
             const Text('Monofile'),

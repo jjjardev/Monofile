@@ -12,25 +12,8 @@ class ExportData {
   const ExportData(this.bytes, this.schemaVersion);
 }
 
-String encodeExport({
-  required String code,
-  required Uint8List dbBytes,
-  required int schemaVersion,
-  required bool isHtml,
-}) {
-  final hash = sha256.convert(dbBytes).toString();
-  final b64 = base64Encode(dbBytes);
-  final wrapped = StringBuffer();
-  for (var i = 0; i < b64.length; i += 76) {
-    final end = i + 76 < b64.length ? i + 76 : b64.length;
-    wrapped.writeln(b64.substring(i, end));
-  }
-  final payload = wrapped.toString().trimRight();
-  if (isHtml) {
-    return '$code\n<!-- monofile:data v1 sha256:$hash bytes:${dbBytes.length} schema:$schemaVersion -->\n$payload\n<!-- /monofile:data -->\n';
-  }
-  return '$code\n# monofile:data v1 sha256:$hash bytes:${dbBytes.length} schema:$schemaVersion\n$payload\n# /monofile:data\n';
-}
+// The synchronous encodeExport was removed in Stage-8 debloat (zero
+// production callers; tests now roundtrip via encodeExportIsolated).
 
 final _htmlBlock = RegExp(
     r'<!--\s*monofile:data v1 sha256:([0-9a-f]+) bytes:(\d+) schema:(\d+)\s*-->(.*?)<!--\s*/monofile:data\s*-->',

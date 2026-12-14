@@ -418,5 +418,4 @@ String buildConsolePromptLight({
       '${userMessage.trim().isEmpty ? '<describe what you were doing when this happened, and what you want fixed>' : userMessage.trim()}';
 }
 
-int wordCount(String text) =>
-    text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+// wordCount moved to test/monofile_test.dart (test-only helper).
