@@ -1708,7 +1708,7 @@ window.monofile = (() => {
                         horizontal: AppSpacing.xxxl,
                       ),
                       child: Text(
-                        'Python apps load the bundled runtime on first run (a few seconds).',
+                        'Python apps load the bundled Python system on first run (about 10 seconds).',
                         textAlign: TextAlign.center,
                       ),
                     ),

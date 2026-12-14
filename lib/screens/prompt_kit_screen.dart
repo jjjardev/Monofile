@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -22,7 +24,16 @@ class PromptKitScreen extends StatefulWidget {
 class _PromptKitScreenState extends State<PromptKitScreen> {
   bool _includeRows = false;
 
-  Future<void> _showPrompt(String title, String text) async {
+  Future<void> _showPrompt(String title, String text, {String? warning}) async {
+    // Placeholder warning (P8-05): ANY of the three default user slots
+    // shipping verbatim must be flagged here, in the copy snackbar,
+    // and in the share subject — not discovered abroad.
+    final placeholder = [
+      '<describe your app here>',
+      '<describe the change you want here>',
+      '<describe anything to preserve or change',
+    ].where(text.contains).firstOrNull;
+    final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -34,12 +45,19 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Placeholder warning (UX4-09): the "Write it in the AI
-                // instead" path ships the literal placeholder — say so
-                // here instead of letting the user discover it abroad.
-                if (text.contains('<describe your app here>')) ...[
+                if (placeholder != null) ...[
                   Text(
-                    'Your idea is not included — add it in the AI chat before sending (replace the <describe your app here> line).',
+                    'This prompt still contains a placeholder ($placeholder). Replace it with your words before sending.',
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+                if (warning != null) ...[
+                  Text(
+                    warning,
                     style: TextStyle(
                       color: Theme.of(ctx).colorScheme.error,
                       fontWeight: FontWeight.w600,
@@ -54,6 +72,15 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     fontSize: 13,
                   ),
                 ),
+                const SizedBox(height: AppSpacing.md),
+                // Length expectation (P8-12): Improve/Convert prompts
+                // embed whole files and have no in-app size signal.
+                Text(
+                  'About $words words · ${text.length} characters',
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
             ),
           ),
@@ -64,25 +91,57 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             child: const Text('Close'),
           ),
           TextButton(
-            // Consistent with Copy: action first, dialog closes after.
             onPressed: () async {
-              await SharePlus.instance.share(
-                ShareParams(text: text, subject: title),
+              final result = await SharePlus.instance.share(
+                ShareParams(
+                  text: text,
+                  subject: placeholder == null
+                      ? title
+                      : '$title — replace placeholder before sending',
+                ),
               );
-              if (ctx.mounted) Navigator.pop(ctx);
+              if (!ctx.mounted) return;
+              if (result.status == ShareResultStatus.success) {
+                Navigator.pop(ctx);
+              } else if (mounted) {
+                // P8-06: a cancelled share keeps the preview (and the
+                // entered idea/change) alive with feedback.
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Share cancelled — your prompt is still here.',
+                    ),
+                  ),
+                );
+              }
             },
             child: const Text('Share'),
           ),
           FilledButton(
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
+              try {
+                await Clipboard.setData(ClipboardData(text: text));
+              } catch (_) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Copy failed — clipboard unavailable. Use Share instead.',
+                      ),
+                    ),
+                  );
+                }
+                return;
+              }
               if (!ctx.mounted) return;
               Navigator.pop(ctx);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     content: Text(
-                      'Prompt copied. Paste it into any AI chat and send.',
+                      placeholder == null
+                          ? 'Prompt copied. Paste it into any AI chat and send.'
+                          : 'Copied — replace the placeholder line with your words before sending.',
                     ),
                   ),
                 );
@@ -184,7 +243,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Include sample rows'),
                       subtitle: const Text(
-                        'Off by default. Sample rows can contain personal data and are sent to the external AI when you copy the prompt. The database schema (table shapes only) is always included.',
+                        'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
                       ),
                       value: includeRowsLocal,
                       onChanged: (v) async {
@@ -194,7 +253,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                             builder: (dctx) => AlertDialog(
                               title: const Text('Include sample rows?'),
                               content: const Text(
-                                'Rows from this app will be included in the prompt you copy and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
+                                'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
                               ),
                               actions: [
                                 TextButton(
@@ -239,11 +298,13 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     if (changeRequest == null || !mounted) return;
     _includeRows = includeRowsNotifier.value;
     final code = await widget.store.codeFile(app).readAsString();
-    // Schema shape always; sample rows only when opted in (F-01).
-    final schemaText = await widget.store.sampleSchemaAndRows(app);
-    final rowsText = _includeRows
-        ? await widget.store.sampleSchemaAndRows(app, includeRows: true)
-        : '';
+    // One dump call (P6-04): schema always; rows only when opted in.
+    final dump = await widget.store.schemaAndRows(
+      app,
+      includeRows: _includeRows,
+    );
+    final schemaText = dump.schema;
+    final rowsText = dump.rows;
     // The REAL manifest (Stage-2 F-4): parse the stored file and use
     // the one canonical serialization, so Improve embeds id/minHost/
     // permissions/network/migrations exactly as the runner path does.
@@ -262,7 +323,42 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       runtime: app.format,
     );
     if (!mounted) return;
-    await _showPrompt('Improve ${app.name}', prompt);
+    await _showPrompt(
+      'Improve ${app.name}',
+      prompt,
+      warning: _includeRows
+          ? 'Includes up to 3 sample rows per table (values shortened) — anyone you copy or share this prompt to will see them.'
+          : null,
+    );
+  }
+
+  /// Convert source overwrite confirmation (P6-12): Paste/Choose must
+  /// never silently discard a source the user already entered.
+  Future<bool> _confirmReplaceSource(
+    BuildContext ctx,
+    TextEditingController controller,
+  ) async {
+    if (controller.text.trim().isEmpty) return true;
+    final ok = await showDialog<bool>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        title: const Text('Replace the current source?'),
+        content: const Text(
+          'The source box already has text. Replacing it cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dctx, false),
+            child: const Text('Keep current'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dctx, true),
+            child: const Text('Replace'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   Future<void> _convert() async {
@@ -281,7 +377,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Paste the complete existing .html, .py or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format.',
+                  'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features can’t carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer — the converted app starts empty.',
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Row(
@@ -294,11 +390,70 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                           type: FileType.custom,
                           allowedExtensions: ['html', 'htm', 'py', 'txt'],
                         );
-                        if (picked.isEmpty) return;
-                        final bytes = await picked.single.readAsBytes();
-                        sourceController.text = utf8.decode(
-                          bytes,
-                          allowMalformed: true,
+                        if (picked.isEmpty || !ctx.mounted) return;
+                        final messenger = ScaffoldMessenger.of(ctx);
+                        final f = picked.single;
+                        // Streamed 32 MiB cap, counted during the read
+                        // (P6-12) — same bound as every intake path.
+                        final Uint8List bytes;
+                        if (f.path != null) {
+                          final out = BytesBuilder(copy: false);
+                          var total = 0;
+                          await for (final chunk in File(f.path!).openRead()) {
+                            total += chunk.length;
+                            if (total > kMaxIntakeBytes) {
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'That file is larger than the 32 MB intake cap.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            out.add(chunk);
+                          }
+                          bytes = out.takeBytes();
+                        } else {
+                          bytes = await f.readAsBytes();
+                          if (bytes.length > kMaxIntakeBytes) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'That file is larger than the 32 MB intake cap.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                        }
+                        final String text;
+                        try {
+                          text = utf8.decode(bytes);
+                        } catch (_) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'That file is not valid UTF-8 text, so it cannot be used as source.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        if (!ctx.mounted) return;
+                        if (!await _confirmReplaceSource(
+                          ctx,
+                          sourceController,
+                        )) {
+                          return;
+                        }
+                        sourceController.text = text;
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Loaded ${f.name} (${bytes.length} bytes).',
+                            ),
+                          ),
                         );
                       },
                     ),
@@ -307,10 +462,31 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       icon: const Icon(Icons.paste),
                       label: const Text('Paste'),
                       onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(ctx);
                         final data = await Clipboard.getData('text/plain');
-                        if (data?.text != null && data!.text!.isNotEmpty) {
-                          sourceController.text = data.text!;
+                        if (data?.text == null || data!.text!.isEmpty) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text('Clipboard has no text to paste.'),
+                            ),
+                          );
+                          return;
                         }
+                        if (!ctx.mounted) return;
+                        if (!await _confirmReplaceSource(
+                          ctx,
+                          sourceController,
+                        )) {
+                          return;
+                        }
+                        sourceController.text = data.text!;
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Pasted ${data.text!.length} characters.',
+                            ),
+                          ),
+                        );
                       },
                     ),
                   ],
@@ -335,7 +511,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   builder: (context, v, child) => Text(
                     v.text.trim().isEmpty
                         ? 'No source file yet'
-                        : '${v.text.length} characters',
+                        : '${utf8.encode(v.text).length} bytes of source (the final prompt is longer)',
                     style: Theme.of(ctx).textTheme.bodySmall,
                   ),
                 ),
@@ -463,7 +639,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           _step(1, 'Tap a prompt below and copy it.'),
           _step(
             2,
-            'Describe your app right in the prompt setup; it goes at the end of the copied prompt for the AI.',
+            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) — it goes at the end of the prompt. Or pick “Write it in the AI instead” and replace the placeholder line there.',
           ),
           _step(
             3,
@@ -471,7 +647,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           ),
           _step(
             4,
-            'Copy the AI\'s file back into Monofile (paste or share): it runs offline with its own private database.',
+            'Copy the AI\'s file back into Monofile (paste or share): it runs on this device with its own private database and no Monofile servers; it can only contact hosts the app declares and you approve (none, if network is denied).',
           ),
           const SizedBox(height: AppSpacing.lg),
           // Start-here first (Stage-2 F-2): the first-run path is New;
@@ -487,28 +663,28 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             icon: Icons.terminal,
             title: 'New Python app',
             subtitle:
-                'Choose Python only for command-line tools or logic-heavy apps: one Python file with database access and a run console. First run loads the bundled runtime (a few seconds), then it is instant',
+                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. First opening takes ~10 s on the test phone to load bundled Python; runs while the app stays open are fast. A run with no progress for 10 s is stopped — keep work chunked',
             onTap: () => _newApp('New Python app', variantNewPython),
           ),
           _tile(
             icon: Icons.merge_type,
             title: 'New hybrid app',
             subtitle:
-                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code can call each other',
+                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code call each other. First Python call may take ~10 s loading; a call with no progress for 10 s is stopped — keep Python functions chunked',
             onTap: () => _newApp('New hybrid app', variantHybrid),
           ),
           _tile(
             icon: Icons.transform,
             title: 'Convert a file to Monofile',
             subtitle:
-                'Turn an existing .html, .py or hybrid file into a Monofile app: we add Monofile\'s file header, move browser-saved data into the private database, and list exactly which network hosts it uses. Paste the source file and we build the prompt.',
+                'Ask an AI to turn an existing .html, .py or hybrid file into a Monofile app: it adds the header, translates browser-storage code to the private database, and declares exactly which network hosts it uses. Existing saved values don’t transfer — the converted app starts with an empty database. Paste the source file and we build the prompt.',
             onTap: _convert,
           ),
           _tile(
             icon: Icons.upgrade,
             title: 'Improve this app',
             subtitle: widget.store.apps.isEmpty
-                ? 'Fix, extend or redesign an installed app. Install or build an app first, then Improve appears here.'
+                ? 'Fix, extend or redesign an installed app. Install one first: build a prompt above, get the file from the AI, bring it back and install it — then this tile works.'
                 : 'Fix, extend or redesign an installed app. Sends its real code and saved-data layout, with your requested change at the end. Sample rows only if you opt in during setup.',
             onTap: widget.store.apps.isEmpty ? null : _improve,
           ),

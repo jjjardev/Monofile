@@ -537,7 +537,7 @@ button:disabled{opacity:.5}
   var seedFile=null;
   monofile._rawCall('py.getSource',{}).then(function(r){
    code=r.code; runBtn.disabled=false;
-   status.textContent='Ready. First run loads the Python runtime bundled with Monofile (a few seconds).';
+   status.textContent='Ready. First run loads the bundled Python system (~10 seconds).';
    log('info','python tool loaded');
  }).catch(function(e){ status.textContent='Could not load tool code: '+e.message; });
  document.getElementById('pick').onclick=function(){
@@ -634,7 +634,7 @@ button:disabled{opacity:.5}
       // the 10s no-progress watchdog (R-15).
       if(d.t==='ready'||d.t==='loading'||d.t==='bridge.req') armWatchdog();
      if(d.t==='ready'){ readySeen=true; armWatchdog(); log('info','python runtime ready in '+d.ms+' ms'); }
-     else if(d.t==='loading'){ status.textContent='Loading Python runtime...'; }
+     else if(d.t==='loading'){ status.textContent='Loading bundled Python system...'; }
      else if(d.t==='out'||d.t==='err'){
        var span=document.createElement('span');
        if(d.t==='err') span.className='err';
