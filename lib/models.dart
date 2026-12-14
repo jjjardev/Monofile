@@ -1,13 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
 
 enum AppFormat { html, python, hybrid }
 
 AppFormat detectFormat(String content) {
   final lower = content.toLowerCase();
-  final hasPythonBlock = lower.contains('type="text/python"') ||
+  final hasPythonBlock =
+      lower.contains('type="text/python"') ||
       lower.contains("type='text/python'") ||
       lower.contains('type="text/py"');
-  final hasHtml = lower.contains('<!doctype html') ||
+  final hasHtml =
+      lower.contains('<!doctype html') ||
       lower.contains('<html') ||
       lower.contains('<head') ||
       lower.contains('<body') ||
@@ -53,10 +56,10 @@ String sanitizePythonDocument(String content) {
   // win; assignment/call/keyword lines at column 0 also count, so a
   // file that starts with statements is never silently truncated
   // (strip, don't discard real code).
-  final anchor =
-      RegExp(r'^(#|import\s|from\s+\S+\s+import\b|def\s|class\s|@)');
+  final anchor = RegExp(r'^(#|import\s|from\s+\S+\s+import\b|def\s|class\s|@)');
   final codeLike = RegExp(
-      r'^(if|elif|else|for|while|return|print|with|try|except|finally|raise|pass|break|continue|global|lambda|yield|await|async)\b.*$');
+    r'^(if|elif|else|for|while|return|print|with|try|except|finally|raise|pass|break|continue|global|lambda|yield|await|async)\b.*$',
+  );
   var start = lines.length;
   int? pendingComment;
   for (var i = 0; i < lines.length; i++) {
@@ -86,9 +89,10 @@ String sanitizePythonDocument(String content) {
 }
 
 final _pythonBlockRe = RegExp(
-    r'''<script[^>]*type=["']text/python["'][^>]*>(.*?)</script>''',
-    caseSensitive: false,
-    dotAll: true);
+  r'''<script[^>]*type=["']text/python["'][^>]*>(.*?)</script>''',
+  caseSensitive: false,
+  dotAll: true,
+);
 
 /// Extracts Python blocks from a hybrid document and returns the HTML
 /// with those script elements removed (D24).
@@ -106,11 +110,11 @@ class Migration {
   final String sql;
   const Migration(this.to, this.sql);
   factory Migration.fromJson(Map<String, dynamic> j) => Migration(
-        j['to'] is num
-            ? (j['to'] as num).toInt()
-            : int.tryParse(j['to']?.toString() ?? '') ?? 0,
-        j['sql']?.toString() ?? '',
-      );
+    j['to'] is num
+        ? (j['to'] as num).toInt()
+        : int.tryParse(j['to']?.toString() ?? '') ?? 0,
+    j['sql']?.toString() ?? '',
+  );
 }
 
 class Manifest {
@@ -135,24 +139,45 @@ class Manifest {
     this.migrations = const [],
   });
 
+  /// Declared permissions ∩ v1 vocabulary, deduplicated, order kept.
+  /// The single capability filter for install/upgrade/runner paths.
+  List<String> get declaredPermissions {
+    final out = <String>[];
+    for (final p in permissions) {
+      if (p == kSupportedPermission && !out.contains(p)) out.add(p);
+    }
+    return out;
+  }
+
+  /// Declared network hosts that pass [isValidHost], lowercased and
+  /// deduplicated. The single host filter for every enforcement path.
+  List<String> get declaredHosts {
+    final out = <String>[];
+    for (final h in networkAllowlist) {
+      final l = h.toLowerCase();
+      if (isValidHost(l) && !out.contains(l)) out.add(l);
+    }
+    return out;
+  }
+
   /// Canonical manifest JSON — the ONE serialization used by every
   /// prompt builder (Stage-2: replaces two divergent hand-built maps,
   /// one of which fabricated a stub manifest for Improve prompts).
   Map<String, dynamic> toJson() => {
-        if (id != null) 'id': id,
-        'name': name,
-        'version': version,
-        'minHost': minHost,
-        'runtime': runtime,
-        'permissions': permissions,
-        'network': {'mode': 'allowlist', 'allowlist': networkAllowlist},
-        'schema': {
-          'version': schemaVersion,
-          'migrations': [
-            for (final m in migrations) {'to': m.to, 'sql': m.sql},
-          ],
-        },
-      };
+    if (id != null) 'id': id,
+    'name': name,
+    'version': version,
+    'minHost': minHost,
+    'runtime': runtime,
+    'permissions': permissions,
+    'network': {'mode': 'allowlist', 'allowlist': networkAllowlist},
+    'schema': {
+      'version': schemaVersion,
+      'migrations': [
+        for (final m in migrations) {'to': m.to, 'sql': m.sql},
+      ],
+    },
+  };
 }
 
 Manifest manifestFromMap(Map<String, dynamic> j) {
@@ -163,9 +188,8 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
   final schema = j['schema'] is Map
       ? (j['schema'] as Map).cast<String, dynamic>()
       : null;
-  List<String> strList(Object? v) => v is List
-      ? v.map((e) => e.toString()).toList()
-      : <String>[];
+  List<String> strList(Object? v) =>
+      v is List ? v.map((e) => e.toString()).toList() : <String>[];
   final schemaVersion = schema?['version'];
   return Manifest(
     id: j['id']?.toString(),
@@ -175,19 +199,17 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
     runtime: strList(j['runtime']),
     permissions: strList(j['permissions']),
     networkAllowlist: network is Map
-        ? strList(network['allowlist'])
-            .map((e) => e.toLowerCase())
-            .toList()
+        ? strList(network['allowlist']).map((e) => e.toLowerCase()).toList()
         : <String>[],
     schemaVersion: schemaVersion is num
         ? schemaVersion.toInt()
         : int.tryParse(schemaVersion?.toString() ?? '') ?? 0,
     migrations: (schema?['migrations'] is List
-            ? (schema!['migrations'] as List)
-                .whereType<Map>()
-                .map((e) => Migration.fromJson(e.cast<String, dynamic>()))
-                .toList()
-            : <Migration>[]),
+        ? (schema!['migrations'] as List)
+              .whereType<Map>()
+              .map((e) => Migration.fromJson(e.cast<String, dynamic>()))
+              .toList()
+        : <Migration>[]),
   );
 }
 
@@ -204,11 +226,15 @@ bool isOutOfSpaceError(Object e) {
 Manifest? parseManifest(String content) {
   final patterns = [
     RegExp(
-        r'''<script[^>]*id=["']monofile-manifest["'][^>]*>(.*?)</script>''',
-        caseSensitive: false, dotAll: true),
+      r'''<script[^>]*id=["']monofile-manifest["'][^>]*>(.*?)</script>''',
+      caseSensitive: false,
+      dotAll: true,
+    ),
     RegExp(
-        r'''<script[^>]*type=["']application/json["'][^>]*data-monofile=["'][^>]*>(.*?)</script>''',
-        caseSensitive: false, dotAll: true),
+      r'''<script[^>]*type=["']application/json["'][^>]*data-monofile=["'][^>]*>(.*?)</script>''',
+      caseSensitive: false,
+      dotAll: true,
+    ),
   ];
   for (final re in patterns) {
     final m = re.firstMatch(content);
@@ -221,8 +247,10 @@ Manifest? parseManifest(String content) {
     }
   }
   // Python form: leading comment "# monofile-manifest: {one-line JSON}".
-  final py = RegExp(r'^\s*#\s*monofile-manifest:\s*(\{.*\})\s*$', multiLine: true)
-      .firstMatch(content);
+  final py = RegExp(
+    r'^\s*#\s*monofile-manifest:\s*(\{.*\})\s*$',
+    multiLine: true,
+  ).firstMatch(content);
   if (py != null) {
     try {
       final j = jsonDecode(py.group(1)!) as Map<String, dynamic>;
@@ -240,16 +268,20 @@ Map<String, String> parseHeader(String content) {
   final out = <String, String>{};
   final text = content.length > 8192 ? content.substring(0, 8192) : content;
   for (final line in text.split('\n')) {
-    final m = RegExp(r'^\s*(?:<!--|#)?\s*([A-Za-z][A-Za-z0-9-]*):\s*(.+?)\s*(?:-->)?\s*$')
-        .firstMatch(line);
+    final m = RegExp(
+      r'^\s*(?:<!--|#)?\s*([A-Za-z][A-Za-z0-9-]*):\s*(.+?)\s*(?:-->)?\s*$',
+    ).firstMatch(line);
     if (m != null) out[m.group(1)!] = m.group(2)!;
   }
   return out;
 }
 
 String? titleOf(String content) {
-  final m = RegExp(r'<title[^>]*>(.*?)</title>', caseSensitive: false, dotAll: true)
-      .firstMatch(content);
+  final m = RegExp(
+    r'<title[^>]*>(.*?)</title>',
+    caseSensitive: false,
+    dotAll: true,
+  ).firstMatch(content);
   return m?.group(1)?.trim();
 }
 
@@ -273,17 +305,56 @@ bool minHostAllowed(String required, String host) {
 const String kHostVersion = '1.2.0';
 
 /// Plain-language label for a stored format string (DC-2 glossary).
+/// Unknown values say so instead of silently claiming HTML (UX4-05).
 String formatLabel(String format) => switch (format) {
-      'python' => 'Python app',
-      'hybrid' => 'Hybrid app',
-      _ => 'HTML app',
-    };
+  'html' => 'HTML app',
+  'python' => 'Python app',
+  'hybrid' => 'Hybrid app',
+  _ => 'Unknown app type',
+};
+
+/// The one user-facing name for a schema version (UX4-05): every
+/// surface says "saved-data version N"; `schemaVersion` stays in code
+/// and in copied AI prompts only.
+String schemaLabel(int version) => 'saved-data version $version';
+
+/// v1 permission vocabulary (D37): notifications is the only supported
+/// permission; anything else a manifest claims is dropped, never
+/// persisted as approved (single source for the 7 former literals).
+const String kSupportedPermission = 'notifications';
+
+/// Unified intake cap (D91): the SAME byte value on every path and in
+/// MainActivity.kt (33,554,432 = 32 MiB; the native side previously
+/// used decimal 32,000,000, so some files imported via one path and
+/// were refused via another).
+const int kMaxIntakeBytes = 32 * 1024 * 1024;
+
+/// Cap for files an app picks through the bridge `pickFile()` (D63).
+const int kMaxPickedFileBytes = 10 * 1024 * 1024;
+
+/// Cap for `monofile.exportText` payloads (bridge resource discipline).
+const int kMaxExportTextChars = 10 * 1024 * 1024;
+
+/// Reduces an untrusted app-supplied filename to a flat safe basename
+/// (no directories, no leading dots, bounded length).
+String safeFileName(String raw) {
+  var name = raw
+      .split('/')
+      .last
+      .split('\\')
+      .last
+      .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+      .replaceAll(RegExp(r'^\.+'), '');
+  if (name.isEmpty) name = 'export.txt';
+  if (name.length > 80) name = name.substring(0, 80);
+  return name;
+}
 
 /// Plain-language label for a permission string (DC-2 glossary).
 String permissionLabel(String permission) => switch (permission) {
-      'notifications' => 'Notifications',
-      _ => permission,
-    };
+  'notifications' => 'Notifications',
+  _ => permission,
+};
 
 /// Maximum rows materialized from one bridge read; larger results are
 /// truncated (Stage-0 DoS cap: an unbounded recursive CTE must not OOM
@@ -294,8 +365,9 @@ const int kMaxBridgeRows = 10000;
 const int kMaxKvValueChars = 1000000;
 
 final _deniedSqlWords = RegExp(
-    r'\b(ATTACH|PRAGMA_\w+|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE|READFILE|WRITEFILE|LOAD_EXTENSION)\b',
-    caseSensitive: false);
+  r'\b(ATTACH|PRAGMA_\w+|PRAGMA|VACUUM|CREATE|DROP|ALTER|REINDEX|ANALYZE|READFILE|WRITEFILE|LOAD_EXTENSION)\b',
+  caseSensitive: false,
+);
 
 /// Removes SQL comments (`--` line, `/* */` block) that appear outside
 /// every quoted span ('...', "...", `...`, [...]), replacing each with
@@ -407,9 +479,10 @@ String _denyScanText(String sql) {
 /// Host-run migration SQL safety (F2): no filesystem-capable functions.
 bool migrationSqlAllowed(String sql) {
   final stripped = _denyScanText(sql);
-  return !RegExp(r'\b(READFILE|WRITEFILE|LOAD_EXTENSION|ATTACH|PRAGMA_\w+|PRAGMA)\b',
-          caseSensitive: false)
-      .hasMatch(stripped);
+  return !RegExp(
+    r'\b(READFILE|WRITEFILE|LOAD_EXTENSION|ATTACH|PRAGMA_\w+|PRAGMA)\b',
+    caseSensitive: false,
+  ).hasMatch(stripped);
 }
 
 /// Sanitizes an exception for host log lines. sqflite exception text
@@ -428,27 +501,265 @@ String logSafeLine(Object e) {
   return s;
 }
 
-/// Caps a verified read statement at [kMaxBridgeRows]+1 rows by
-/// appending a top-level LIMIT when the statement has none. The +1 row
-/// lets the caller detect overflow. LIMIT inside literals, comments or
-/// subqueries does not count.
+bool _isWordChar(String c) {
+  final u = c.codeUnitAt(0);
+  return (u >= 0x41 && u <= 0x5A) ||
+      (u >= 0x61 && u <= 0x7A) ||
+      (u >= 0x30 && u <= 0x39) ||
+      u == 0x5F;
+}
+
+/// End index (exclusive) of the quoted span starting at [i] in [s]
+/// ('...', "...", `...`, [...] with doubled-quote escapes where SQLite
+/// has them). Returns [i]+1 for an unterminated span start.
+int _skipQuoted(String s, int i) {
+  final q = s[i];
+  if (q == '[') {
+    final end = s.indexOf(']', i + 1);
+    return end < 0 ? s.length : end + 1;
+  }
+  var j = i + 1;
+  while (j < s.length) {
+    if (s[j] == q) {
+      if (j + 1 < s.length && s[j + 1] == q) {
+        j += 2;
+        continue;
+      }
+      return j + 1;
+    }
+    j++;
+  }
+  return s.length;
+}
+
+/// Splits migration SQL into single statements on top-level `;` —
+/// ignoring semicolons inside quoted spans and inside
+/// `CREATE TRIGGER … BEGIN … END;` bodies (which legitimately contain
+/// them). sqflite's Android path executes ONE statement per call, so
+/// handing it a multi-statement string silently ran only the first
+/// statement while the dry-run still passed (DS7-02); host migrations
+/// must be split here and executed statement by statement.
+List<String> splitSqlStatements(String sql) {
+  final s = stripSqlComments(sql);
+  final out = <String>[];
+  var start = 0;
+  var i = 0;
+  var beginDepth = 0;
+  var caseDepth = 0;
+  while (i < s.length) {
+    final c = s[i];
+    if (c == "'" || c == '"' || c == '`' || c == '[') {
+      i = _skipQuoted(s, i);
+      continue;
+    }
+    if (_isWordChar(c)) {
+      var j = i + 1;
+      while (j < s.length && _isWordChar(s[j])) {
+        j++;
+      }
+      final w = s.substring(i, j).toUpperCase();
+      if (w == 'BEGIN') {
+        beginDepth++;
+      } else if (w == 'CASE') {
+        caseDepth++;
+      } else if (w == 'END') {
+        if (caseDepth > 0) {
+          caseDepth--;
+        } else if (beginDepth > 0) {
+          beginDepth--;
+        }
+      }
+      i = j;
+      continue;
+    }
+    if (c == ';' && beginDepth == 0 && caseDepth == 0) {
+      final stmt = s.substring(start, i).trim();
+      if (stmt.isNotEmpty) out.add(stmt);
+      start = i + 1;
+    }
+    i++;
+  }
+  final tail = s.substring(start).trim();
+  if (tail.isNotEmpty) out.add(tail);
+  return out;
+}
+
+/// Caps a verified read statement at [kMaxBridgeRows]+1 rows at the
+/// SQL level (before materialization). The +1 row lets the caller
+/// detect overflow. Semantics (single linear scan, depth-0 only,
+/// quoted spans skipped):
+/// - no LIMIT: `LIMIT cap` appended — or inserted before a bare
+///   top-level OFFSET (SQLite requires LIMIT before OFFSET);
+/// - `LIMIT -1` / negative / >cap: clamped to cap (a caller-supplied
+///   `LIMIT -1` previously bypassed the cap entirely and materialized
+///   the whole result before truncation);
+/// - `LIMIT offset, count` form: the count is clamped;
+/// - `LIMIT ?`: throws — a bound-parameter limit cannot be clamped
+///   from the SQL text, so it must not silently materialize unbounded.
 String capReadStatement(String sql) {
   var s = stripSqlComments(sql).trim();
   if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
-  // Depth-0 LIMIT scan over the literal/comment-stripped text.
-  final stripped = stripSqlLiterals(s);
-  for (final m in RegExp(r'\bLIMIT\b', caseSensitive: false).allMatches(stripped)) {
-    var depth = 0;
-    for (var i = 0; i < m.start; i++) {
-      if (stripped[i] == '(') {
-        depth++;
-      } else if (stripped[i] == ')') {
-        depth--;
+  const cap = kMaxBridgeRows + 1;
+  int? limitStart;
+  int? offsetStart;
+  // Value-token span for LIMIT (or its comma-form count).
+  int? tokStart, tokEnd, tokVal;
+  var tokParam = false;
+  int? parseValue(int from) {
+    var p = from;
+    while (p < s.length &&
+        (s[p] == ' ' || s[p] == '\t' || s[p] == '\n' || s[p] == '\r')) {
+      p++;
+    }
+    if (p >= s.length) return null;
+    if (s[p] == '?') {
+      tokParam = true;
+      tokStart = p;
+      tokEnd = p + 1;
+      return p + 1;
+    }
+    final vStart = p;
+    if (s[p] == '-') p++;
+    var digits = 0;
+    while (p < s.length &&
+        _isWordChar(s[p]) &&
+        s[p] != '_' &&
+        !(s[p].codeUnitAt(0) >= 0x41 &&
+            s[p].codeUnitAt(0) > 0x5A &&
+            s[p].codeUnitAt(0) <= 0x7A)) {
+      // digits only (word chars minus letters/underscore)
+      final u = s[p].codeUnitAt(0);
+      if (u < 0x30 || u > 0x39) break;
+      digits++;
+      p++;
+    }
+    if (digits == 0) return null;
+    tokStart = vStart;
+    tokEnd = p;
+    tokVal = int.tryParse(s.substring(vStart, p));
+    return p;
+  }
+
+  var depth = 0;
+  var i = 0;
+  while (i < s.length) {
+    final c = s[i];
+    if (c == "'" || c == '"' || c == '`' || c == '[') {
+      i = _skipQuoted(s, i);
+      continue;
+    }
+    if (c == '(') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (c == ')') {
+      if (depth > 0) depth--;
+      i++;
+      continue;
+    }
+    if (_isWordChar(c)) {
+      var j = i + 1;
+      while (j < s.length && _isWordChar(s[j])) {
+        j++;
+      }
+      if (depth == 0) {
+        final w = s.substring(i, j).toUpperCase();
+        if (w == 'LIMIT' && limitStart == null) {
+          limitStart = i;
+          var p = parseValue(j);
+          if (p != null && !tokParam) {
+            // Comma form `LIMIT offset, count`: clamp the count.
+            var q = p;
+            while (q < s.length && (s[q] == ' ' || s[q] == '\t')) {
+              q++;
+            }
+            if (q < s.length && s[q] == ',') {
+              tokVal = null;
+              tokParam = false;
+              tokStart = null;
+              tokEnd = null;
+              parseValue(q + 1);
+            }
+          }
+        } else if (w == 'OFFSET' && offsetStart == null) {
+          offsetStart = i;
+        }
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  if (limitStart != null) {
+    if (tokParam) {
+      throw FormatException(
+        'LIMIT with a bound parameter is not supported through the bridge; use a literal limit of at most $kMaxBridgeRows',
+      );
+    }
+    if (tokVal != null && tokStart != null && (tokVal! < 0 || tokVal! > cap)) {
+      return '${s.substring(0, tokStart)} $cap${s.substring(tokEnd!)}'
+          .replaceAll('  ', ' ');
+    }
+    return s;
+  }
+  if (offsetStart != null) {
+    return '${s.substring(0, offsetStart)}LIMIT $cap ${s.substring(offsetStart)}';
+  }
+  return '$s LIMIT $cap';
+}
+
+/// True for addresses a manifest-approved host must never resolve to
+/// from the host-mediated network path: loopback-adjacent/reserved/
+/// private/multicast/unspecified ranges in both families, including
+/// IPv4-mapped IPv6 (`::ffff:127.0.0.1` — rawAddress is 16 bytes with
+/// the v4 tail at [12..16], which a v4-only check misses entirely).
+bool isPrivateAddress(InternetAddress a) {
+  final b = a.rawAddress;
+  if (b.length == 16) {
+    var mapped = b[10] == 0xff && b[11] == 0xff;
+    if (mapped) {
+      for (var k = 0; k < 10; k++) {
+        if (b[k] != 0) mapped = false;
       }
     }
-    if (depth == 0) return s;
+    if (mapped) return _isPrivateV4(b.sublist(12));
+    if (b.every((x) => x == 0)) return true; // :: unspecified
+    if (b[0] == 0xff) return true; // multicast ff00::/8
+    if ((b[0] & 0xfe) == 0xfc) return true; // fc00::/7 unique-local
+    if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true; // fe80::/10
+    if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) {
+      return true; // 2001:db8::/32 documentation
+    }
+    return false;
   }
-  return '$s LIMIT ${kMaxBridgeRows + 1}';
+  if (b.length == 4) return _isPrivateV4(b);
+  return false;
+}
+
+bool _isPrivateV4(List<int> b) {
+  if (b[0] == 0) return true; // 0.0.0.0/8 (unspecified/network)
+  if (b[0] == 10) return true;
+  if (b[0] == 100 && (b[1] & 0xc0) == 0x40) return true; // 100.64/10 CGNAT
+  if (b[0] == 127) return true;
+  if (b[0] == 169 && b[1] == 254) return true;
+  if (b[0] == 172 && (b[1] & 0xf0) == 16) return true;
+  if (b[0] == 192 && b[1] == 168) return true;
+  if (b[0] == 192 && b[1] == 0 && b[2] == 0) return true; // 192.0.0.0/24
+  if (b[0] == 198 && (b[1] & 0xfe) == 18) return true; // 198.18/15
+  if (b[0] >= 224) return true; // multicast + reserved
+  return false;
+}
+
+/// The ONE host-approval predicate for every enforcement path (CSP,
+/// request interception, host-mediated net.post): syntactically valid
+/// AND present (case-insensitively) in the approved list. The three
+/// former enforcers diverged — CSP re-filtered, the others trusted
+/// raw persisted values (S8-09).
+bool hostAllowed(String host, List<String> approved) {
+  final h = host.toLowerCase();
+  if (!isValidHost(h)) return false;
+  return approved.any((a) => a.toLowerCase() == h);
 }
 
 /// Validates a network host from a manifest before it reaches CSP/DNS (F10).
@@ -462,54 +773,87 @@ bool isValidHost(String host) {
   if (h.split('.').every((l) => RegExp(r'^(0x[0-9a-f]+|\d+)$').hasMatch(l))) {
     return false;
   }
-  return RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')
-      .hasMatch(h);
+  return RegExp(
+    r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$',
+  ).hasMatch(h);
 }
+
 final _firstWord = RegExp(r'^\s*([A-Za-z]+)');
 
 /// After stripping quoted spans, finds the keyword following the CTE
-/// definitions in `WITH name AS (...) [, ...] <stmt>` by paren depth.
-/// Returns true only when that keyword is SELECT.
+/// definitions in `WITH name AS (...) [, ...] <stmt>`. Single-pass
+/// tokenizer (the former substring-rescan version was quadratic on
+/// pathological many-CTE statements — DS7-11). Returns true only when
+/// that keyword is SELECT.
 bool _withTargetsSelect(String stripped) {
-  var depth = 0;
-  var seenParen = false;
-  for (var i = 0; i < stripped.length; i++) {
+  // Tokens: '(' / ')' / ',' / WORD (uppercased). Quoted spans are
+  // already placeholder pairs ("", ``, []) in this text; they tokenize
+  // as punctuation and are skipped — CTE names in the wild are bare
+  // identifiers, and a quoted name still leaves AS/( tokens intact.
+  final toks = <String>[];
+  var i = 0;
+  while (i < stripped.length) {
     final c = stripped[i];
-    if (c == '(') {
-      depth++;
-      seenParen = true;
-    } else if (c == ')') {
-      depth--;
-      if (seenParen && depth == 0) {
-        final rest = stripped.substring(i + 1).trimLeft();
-        // Column-name list `WITH c(x, y) AS (...)`: keep scanning.
-        if (RegExp(r'^AS\b', caseSensitive: false).hasMatch(rest)) continue;
-        // Multiple CTEs: another name/AS follows a comma at depth 0.
-        if (rest.startsWith(',')) {
-          // Skip to the end of the next CTE's parenthesized body by
-          // resuming the scan after the comma.
-          var j = i + 1;
-          var d2 = 0;
-          var seen2 = false;
-          for (; j < stripped.length; j++) {
-            if (stripped[j] == '(') {
-              d2++;
-              seen2 = true;
-            } else if (stripped[j] == ')') {
-              d2--;
-              if (seen2 && d2 == 0) break;
-            }
-          }
-          if (j >= stripped.length) return false;
-          final rest2 = stripped.substring(j + 1).trimLeft();
-          if (rest2.startsWith(',')) continue;
-          return RegExp(r'^SELECT\b', caseSensitive: false).hasMatch(rest2);
-        }
-        return RegExp(r'^SELECT\b', caseSensitive: false).hasMatch(rest);
+    if (c == '(' || c == ')' || c == ',') {
+      toks.add(c);
+      i++;
+    } else if (_isWordChar(c)) {
+      var j = i + 1;
+      while (j < stripped.length && _isWordChar(stripped[j])) {
+        j++;
       }
+      toks.add(stripped.substring(i, j).toUpperCase());
+      i = j;
+    } else {
+      i++;
     }
   }
-  return false;
+  var p = 0;
+  bool skipBalanced() {
+    // toks[p] == '(' on entry.
+    var depth = 0;
+    while (p < toks.length) {
+      if (toks[p] == '(') depth++;
+      if (toks[p] == ')') {
+        depth--;
+        p++;
+        if (depth == 0) return true;
+        continue;
+      }
+      p++;
+    }
+    return false;
+  }
+
+  if (p >= toks.length || toks[p] != 'WITH') return false;
+  p++;
+  if (p < toks.length && toks[p] == 'RECURSIVE') p++;
+  while (true) {
+    // CTE name (one identifier token; quoted names tokenize away).
+    if (p >= toks.length) return false;
+    if (toks[p] != '(' && toks[p] != ')' && toks[p] != ',' && toks[p] != 'AS') {
+      p++;
+    }
+    // Optional column-name list.
+    if (p < toks.length && toks[p] == '(') {
+      if (!skipBalanced()) return false;
+    }
+    if (p >= toks.length || toks[p] != 'AS') return false;
+    p++;
+    if (p < toks.length && toks[p] == 'MATERIALIZED') p++;
+    if (p + 1 < toks.length &&
+        toks[p] == 'NOT' &&
+        toks[p + 1] == 'MATERIALIZED') {
+      p += 2;
+    }
+    if (p >= toks.length || toks[p] != '(') return false;
+    if (!skipBalanced()) return false;
+    if (p < toks.length && toks[p] == ',') {
+      p++;
+      continue;
+    }
+    return p < toks.length && toks[p] == 'SELECT';
+  }
 }
 
 /// Bridge statement allowlist (D54): single statement, first keyword in
@@ -561,36 +905,90 @@ List<Migration> planMigrations(List<Migration> all, int from, int to) {
 /// Plain-language summary lines for a migration set (D7/D45, DC-4).
 List<String> migrationSummary(List<Migration> migrations) {
   final out = <String>[];
-  final createTable = RegExp(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
-  final addColumn = RegExp(r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+ADD\s+COLUMN\s+["`\[]?(\w+)', caseSensitive: false);
-  final dropTable = RegExp(r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
-  final createIndex = RegExp(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
-  final createTrigger = RegExp(r'CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
-  final createView = RegExp(r'CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)', caseSensitive: false);
+  final createTable = RegExp(
+    r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final addColumn = RegExp(
+    r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+ADD\s+COLUMN\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final dropTable = RegExp(
+    r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final createIndex = RegExp(
+    r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final createTrigger = RegExp(
+    r'CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final createView = RegExp(
+    r'CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final dropColumn = RegExp(
+    r'ALTER\s+TABLE\s+["`\[]?(\w+)["`\]]?\s+DROP\s+COLUMN\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final deleteFrom = RegExp(
+    r'\bDELETE\s+FROM\s+["`\[]?(\w+)',
+    caseSensitive: false,
+  );
+  final updateTable = RegExp(
+    r'\bUPDATE\s+(?:OR\s+\w+\s+)?["`\[]?(\w+)',
+    caseSensitive: false,
+  );
   for (final mig in migrations) {
     // Summaries scan comment-stripped SQL so `DROP/**/TABLE` cannot
     // hide a destructive statement from the consent text (Stage-0).
     final sql = stripSqlComments(mig.sql);
     var matched = false;
     for (final m in createTable.allMatches(sql)) {
-      out.add('Creates a new table: ${m.group(1)}'); matched = true;
+      out.add('Creates a new table: ${m.group(1)}');
+      matched = true;
     }
     for (final m in addColumn.allMatches(sql)) {
-      out.add('Adds a ${m.group(2)} column to ${m.group(1)}'); matched = true;
+      out.add('Adds a ${m.group(2)} column to ${m.group(1)}');
+      matched = true;
     }
     for (final m in dropTable.allMatches(sql)) {
-      out.add('WARNING: drops table ${m.group(1)} (data in it will be removed)'); matched = true;
+      out.add(
+        'WARNING: drops table ${m.group(1)} (data in it will be removed)',
+      );
+      matched = true;
     }
-    for (final m in createIndex.allMatches(sql)) {
-      out.add('Adds an index: ${m.group(1)}'); matched = true;
+    for (final m in dropColumn.allMatches(sql)) {
+      out.add(
+        'WARNING: removes the ${m.group(2)} column from ${m.group(1)} (saved values in it will be lost)',
+      );
+      matched = true;
     }
-    for (final m in createTrigger.allMatches(sql)) {
-      out.add('Adds a trigger: ${m.group(1)}'); matched = true;
+    for (final m in deleteFrom.allMatches(sql)) {
+      out.add('WARNING: deletes saved rows from ${m.group(1)}');
+      matched = true;
     }
-    for (final m in createView.allMatches(sql)) {
-      out.add('Adds a view: ${m.group(1)}'); matched = true;
+    for (final m in updateTable.allMatches(sql)) {
+      out.add('Updates saved data in ${m.group(1)}');
+      matched = true;
     }
-    if (!matched) out.add('Changes the database (version ${mig.to})');
+    // Indexes/triggers/views are implementation detail (DC-4): one
+    // grouped plain line instead of three jargon lines.
+    if (createIndex.hasMatch(sql) ||
+        createTrigger.hasMatch(sql) ||
+        createView.hasMatch(sql)) {
+      out.add(
+        'Plus behind-the-scenes technical changes that do not affect your saved data',
+      );
+      matched = true;
+    }
+    if (!matched) {
+      out.add(
+        'Updates how your saved data is organized (${schemaLabel(mig.to)})',
+      );
+    }
   }
   return out;
 }
@@ -608,9 +1006,14 @@ class AppMeta {
   DateTime createdAt;
   DateTime lastOpenedAt;
   bool exportedWithData;
+
   /// Transient (not persisted): thumbnail file known to exist, set at
   /// load/capture so build() never stats the disk per tile (Stage-1 perf).
   bool thumbReady = false;
+
+  /// Transient (not persisted): a preupgrade snapshot exists (PERF6-11:
+  /// the app menu must not do sync directory IO during build).
+  bool hasSnapshot = false;
   List<String> approvedPermissions; // persistently approved capability names
   List<String> approvedHosts; // persistently approved network hosts
   List<String> deniedPermissions; // explicitly denied at install/first run (U1)
@@ -641,46 +1044,53 @@ class AppMeta {
   });
 
   Map<String, dynamic> toJson() => {
-        'uuid': uuid,
-        'manifestId': manifestId,
-        'name': name,
-        'version': version,
-        'schemaVersion': schemaVersion,
-        'tags': tags,
-        'format': format,
-        'source': source,
-        'contentHash': contentHash,
-        'createdAt': createdAt.toIso8601String(),
-        'lastOpenedAt': lastOpenedAt.toIso8601String(),
-        'approvedPermissions': approvedPermissions,
-        'approvedHosts': approvedHosts,
-        'deniedPermissions': deniedPermissions,
-        'deniedHosts': deniedHosts,
-        'permissionsAskedAtMs': permissionsAskedAtMs,
-      };
+    'uuid': uuid,
+    'manifestId': manifestId,
+    'name': name,
+    'version': version,
+    'schemaVersion': schemaVersion,
+    'tags': tags,
+    'format': format,
+    'source': source,
+    'contentHash': contentHash,
+    'createdAt': createdAt.toIso8601String(),
+    'lastOpenedAt': lastOpenedAt.toIso8601String(),
+    'approvedPermissions': approvedPermissions,
+    'approvedHosts': approvedHosts,
+    'deniedPermissions': deniedPermissions,
+    'deniedHosts': deniedHosts,
+    'permissionsAskedAtMs': permissionsAskedAtMs,
+  };
 
   factory AppMeta.fromJson(Map<String, dynamic> j) => AppMeta(
-        uuid: j['uuid'] as String,
-        manifestId: j['manifestId'] as String?,
-        name: j['name'] as String,
-        version: (j['version'] ?? '1.0').toString(),
-        schemaVersion: ((j['schemaVersion'] as num?)?.toInt() ?? 0),
-        tags: (((j['tags'] as List?) ?? []).map((e) => e.toString()).toList()),
-        format: j['format'] as String,
-        source: (j['source'] ?? 'file') as String,
-        contentHash: (j['contentHash'] ?? '') as String,
-        createdAt: DateTime.tryParse(j['createdAt']?.toString() ?? '') ?? DateTime.now(),
-        lastOpenedAt: DateTime.tryParse(j['lastOpenedAt']?.toString() ?? '') ?? DateTime.now(),
-        approvedPermissions:
-            (((j['approvedPermissions'] as List?) ?? []).map((e) => e.toString()).toList()),
-        approvedHosts:
-            (((j['approvedHosts'] as List?) ?? []).map((e) => e.toString()).toList()),
-        deniedPermissions:
-            (((j['deniedPermissions'] as List?) ?? []).map((e) => e.toString()).toList()),
-        deniedHosts:
-            (((j['deniedHosts'] as List?) ?? []).map((e) => e.toString()).toList()),
-        permissionsAskedAtMs: j['permissionsAskedAtMs'] is num
-            ? (j['permissionsAskedAtMs'] as num).toInt()
-            : int.tryParse(j['permissionsAskedAtMs']?.toString() ?? '') ?? 0,
-      );
+    uuid: j['uuid'] as String,
+    manifestId: j['manifestId'] as String?,
+    name: j['name'] as String,
+    version: (j['version'] ?? '1.0').toString(),
+    schemaVersion: ((j['schemaVersion'] as num?)?.toInt() ?? 0),
+    tags: (((j['tags'] as List?) ?? []).map((e) => e.toString()).toList()),
+    format: j['format'] as String,
+    source: (j['source'] ?? 'file') as String,
+    contentHash: (j['contentHash'] ?? '') as String,
+    createdAt:
+        DateTime.tryParse(j['createdAt']?.toString() ?? '') ?? DateTime.now(),
+    lastOpenedAt:
+        DateTime.tryParse(j['lastOpenedAt']?.toString() ?? '') ??
+        DateTime.now(),
+    approvedPermissions: (((j['approvedPermissions'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    approvedHosts: (((j['approvedHosts'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    deniedPermissions: (((j['deniedPermissions'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    deniedHosts: (((j['deniedHosts'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList()),
+    permissionsAskedAtMs: j['permissionsAskedAtMs'] is num
+        ? (j['permissionsAskedAtMs'] as num).toInt()
+        : int.tryParse(j['permissionsAskedAtMs']?.toString() ?? '') ?? 0,
+  );
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:typed_data';
 import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
@@ -35,10 +36,10 @@ class RunnerScreen extends StatefulWidget {
 class _RunnerScreenState extends State<RunnerScreen>
     with WidgetsBindingObserver {
   InAppWebViewController? _controller;
-  final String _token = List<int>.generate(
-          16, (_) => math.Random.secure().nextInt(256))
-      .map((b) => b.toRadixString(16).padLeft(2, '0'))
-      .join(); // CSPRNG bearer token, regenerated per run (F8)
+  final String _token =
+      List<int>.generate(16, (_) => math.Random.secure().nextInt(256))
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join(); // CSPRNG bearer token, regenerated per run (F8)
   final List<String> _console = [];
   int _unreadErrors = 0;
   bool _consoleOpen = false;
@@ -50,6 +51,10 @@ class _RunnerScreenState extends State<RunnerScreen>
   final ValueNotifier<double> _progress = ValueNotifier(0);
   final Stopwatch _cold = Stopwatch()..start();
   bool _coldLogged = false;
+  bool _interactiveLogged = false;
+  bool _disposed = false;
+  DateTime? _loadStartedAt;
+  DateTime? _lastNotifyAt;
 
   static bool _isErrorLine(String line) {
     final l = line.toLowerCase();
@@ -60,6 +65,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         l.contains('blocked') ||
         l.contains('exception');
   }
+
   final ScrollController _consoleScroll = ScrollController();
   DateTime _lastPing = DateTime.now();
   bool _loaded = false;
@@ -109,11 +115,14 @@ class _RunnerScreenState extends State<RunnerScreen>
   Future<void> _prepare() async {
     try {
       final code = await widget.store.codeFile(app).readAsString();
-      final clean = app.format == 'html' || app.format == 'hybrid' ? sanitizeHtmlDocument(stripExportBlock(code)) : stripExportBlock(code);
+      final clean = app.format == 'html' || app.format == 'hybrid'
+          ? sanitizeHtmlDocument(stripExportBlock(code))
+          : stripExportBlock(code);
       _manifest = parseManifest(clean);
       _servedHtml = _buildServed(clean);
     } catch (_) {
-      _servedHtml = '<html><body><p>Could not load this app file.</p></body></html>';
+      _servedHtml =
+          '<html><body><p>Could not load this app file.</p></body></html>';
     }
     app.lastOpenedAt = DateTime.now();
     // Gate WebView creation on preparation: creating it earlier serves an
@@ -123,6 +132,9 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (mounted) {
       setState(() => _prepared = true);
     }
+    debugPrint(
+      'monofile prepared ms=${_cold.elapsedMilliseconds} app=${app.format}',
+    );
     try {
       await widget.store.save();
     } catch (e) {
@@ -133,7 +145,11 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   String _csp() {
     // Only syntactically valid hosts ever reach the policy (F10).
-    final hosts = app.approvedHosts.where(isValidHost).toList();
+    final hosts = app.approvedHosts
+        .map((h) => h.toLowerCase())
+        .where(isValidHost)
+        .toSet()
+        .toList();
     final connect = hosts.isEmpty
         ? "'none'"
         : hosts.map((h) => 'https://$h wss://$h').join(' ');
@@ -145,7 +161,11 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   // CSP for the host-generated Python page (trusted code, worker + wasm).
   String _pyCsp() {
-    final hosts = app.approvedHosts.where(isValidHost).toList();
+    final hosts = app.approvedHosts
+        .map((h) => h.toLowerCase())
+        .where(isValidHost)
+        .toSet()
+        .toList();
     final connectExtra = hosts.isEmpty
         ? ''
         : ' ${hosts.map((h) => 'https://$h wss://$h').join(' ')}';
@@ -168,7 +188,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     final data = await rootBundle.load('assets/pyodide/$name');
     final bytes = data.buffer.asUint8List();
     _pySums ??= parseSha256Sums(
-        await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'));
+      await rootBundle.loadString('assets/pyodide/SHA256SUMS.txt'),
+    );
     final expected = _pySums![name];
     if (expected == null || sha256.convert(bytes).toString() != expected) {
       _log('py asset integrity FAILED: $name (refusing to serve)');
@@ -185,11 +206,9 @@ class _RunnerScreenState extends State<RunnerScreen>
   /// the caller can fall back to the original bytes.
   Future<Uint8List?> _downscaleThumb(Uint8List png) async {
     try {
-      final codec =
-          await ui.instantiateImageCodec(png, targetWidth: 512);
+      final codec = await ui.instantiateImageCodec(png, targetWidth: 512);
       final frame = await codec.getNextFrame();
-      final bd =
-          await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      final bd = await frame.image.toByteData(format: ui.ImageByteFormat.png);
       return bd?.buffer.asUint8List();
     } catch (_) {
       return null;
@@ -216,7 +235,8 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   String _injectCsp(String html) {
     final policy = app.format == 'html' ? _csp() : _pyCsp();
-    final meta = '<meta http-equiv="Content-Security-Policy" content="$policy">';
+    final meta =
+        '<meta http-equiv="Content-Security-Policy" content="$policy">';
     final head = RegExp(r'<head[^>]*>', caseSensitive: false).firstMatch(html);
     if (head != null) {
       return html.replaceRange(head.end, head.end, meta);
@@ -232,18 +252,24 @@ class _RunnerScreenState extends State<RunnerScreen>
     final perms = (_manifest?.permissions ?? [])
         .where((p) => p == 'notifications')
         .toList();
-    final hosts = (_manifest?.networkAllowlist ?? []).where(isValidHost).toList();
+    final hosts = (_manifest?.networkAllowlist ?? [])
+        .where(isValidHost)
+        .toList();
     final missingPerms = perms
-        .where((p) =>
-            !app.approvedPermissions.contains(p) &&
-            !app.deniedPermissions.contains(p))
+        .where(
+          (p) =>
+              !app.approvedPermissions.contains(p) &&
+              !app.deniedPermissions.contains(p),
+        )
         .toList();
     final missingHosts = hosts
-        .where((h) =>
-            !app.approvedHosts.contains(h) && !app.deniedHosts.contains(h))
+        .where(
+          (h) => !app.approvedHosts.contains(h) && !app.deniedHosts.contains(h),
+        )
         .toList();
     // "Ask later" snoozes for 7 days instead of re-nagging every open.
-    final snoozed = app.permissionsAskedAtMs > 0 &&
+    final snoozed =
+        app.permissionsAskedAtMs > 0 &&
         DateTime.now().millisecondsSinceEpoch - app.permissionsAskedAtMs <
             const Duration(days: 7).inMilliseconds;
     if (snoozed) return;
@@ -267,8 +293,10 @@ class _RunnerScreenState extends State<RunnerScreen>
                       const Icon(Icons.notifications_outlined, size: 20),
                       const SizedBox(width: 10),
                       Expanded(
-                          child: Text(
-                              '${permissionLabel(p)}: show system notifications')),
+                        child: Text(
+                          '${permissionLabel(p)}: show system notifications',
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -281,29 +309,36 @@ class _RunnerScreenState extends State<RunnerScreen>
                       const Icon(Icons.language, size: 20),
                       const SizedBox(width: 10),
                       Expanded(
-                          child: Text(
-                              'Contact ${missingHosts.join(', ')} over the network')),
+                        child: Text(
+                          'Contact ${missingHosts.join(', ')} over the network',
+                        ),
+                      ),
                     ],
                   ),
                 ),
               const SizedBox(height: 4),
               const Text(
-                  'Approving reloads the app so the new access takes effect. You can change this anytime beside the app in your library. Denying is safe: the app still runs offline, with network features limited.'),
+                'Approving reloads the app so the new access takes effect. You can change this anytime beside the app in your library. Denying is safe: the app still runs offline, with network features limited.',
+              ),
             ],
           ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, 'later'),
-              child: const Text('Ask later')),
+            onPressed: () => Navigator.pop(ctx, 'later'),
+            child: const Text('Ask later'),
+          ),
           TextButton(
-              style: TextButton.styleFrom(
-                  foregroundColor: Theme.of(ctx).colorScheme.error),
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Deny')),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Deny'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Approve')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Approve'),
+          ),
         ],
       ),
     );
@@ -314,12 +349,17 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     if (ok == true) {
       app.permissionsAskedAtMs = 0;
-      app.approvedPermissions = {...app.approvedPermissions, ...missingPerms}.toList();
+      app.approvedPermissions = {
+        ...app.approvedPermissions,
+        ...missingPerms,
+      }.toList();
       app.approvedHosts = {...app.approvedHosts, ...missingHosts}.toList();
-      app.deniedPermissions =
-          app.deniedPermissions.where((p) => !missingPerms.contains(p)).toList();
-      app.deniedHosts =
-          app.deniedHosts.where((h) => !missingHosts.contains(h)).toList();
+      app.deniedPermissions = app.deniedPermissions
+          .where((p) => !missingPerms.contains(p))
+          .toList();
+      app.deniedHosts = app.deniedHosts
+          .where((h) => !missingHosts.contains(h))
+          .toList();
       await widget.store.save();
       // Rebuild served HTML so CSP connect-src reflects approvals, then
       // reload: the running page still carries the pre-approval CSP
@@ -327,21 +367,27 @@ class _RunnerScreenState extends State<RunnerScreen>
       final code = await widget.store.codeFile(app).readAsString();
       // Mirror _prepare's cleaning so rebuilds cannot resurrect
       // preamble/trailing prose (R-20).
-      final clean =
-          (app.format == 'html' || app.format == 'hybrid')
-              ? sanitizeHtmlDocument(stripExportBlock(code))
-              : stripExportBlock(code);
+      final clean = (app.format == 'html' || app.format == 'hybrid')
+          ? sanitizeHtmlDocument(stripExportBlock(code))
+          : stripExportBlock(code);
       _servedHtml = _buildServed(clean);
       if (mounted) setState(() {});
       _controller?.reload();
     } else if (ok == false) {
-      app.deniedPermissions = {...app.deniedPermissions, ...missingPerms}.toList();
+      app.deniedPermissions = {
+        ...app.deniedPermissions,
+        ...missingPerms,
+      }.toList();
       app.deniedHosts = {...app.deniedHosts, ...missingHosts}.toList();
       await widget.store.save();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
             content: Text(
-                'Denied. You can allow these later in the library ⋮ menu.')));
+              'Denied. You can allow these later in the library ⋮ menu.',
+            ),
+          ),
+        );
       }
     }
   }
@@ -377,17 +423,20 @@ class _RunnerScreenState extends State<RunnerScreen>
       _flushLogUi(now);
     } else if (!_logFlushScheduled) {
       _logFlushScheduled = true;
-      unawaited(Future<void>.delayed(const Duration(milliseconds: 100), () {
-        _logFlushScheduled = false;
-        _flushLogUi(DateTime.now());
-      }));
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 100), () {
+          _logFlushScheduled = false;
+          _flushLogUi(DateTime.now());
+        }),
+      );
     }
   }
 
   void _flushLogUi(DateTime now) {
     if (!mounted) return;
     _lastLogFlush = now;
-    final atBottom = !_consoleScroll.hasClients ||
+    final atBottom =
+        !_consoleScroll.hasClients ||
         _consoleScroll.position.pixels >=
             _consoleScroll.position.maxScrollExtent - 120;
     setState(() {
@@ -405,15 +454,92 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   Future<T> _serialized<T>(Future<T> Function() fn) {
+    // Counted synchronously at enqueue: quiesceApp drains this count,
+    // and the job re-checks quiesce/disposed at EXECUTION time (not
+    // just at handler entry) so work accepted before quiesce but run
+    // after it cannot write past the upgrade snapshot (DS7-01).
+    widget.store.bridgeEnter(app.uuid);
     final completer = Completer<T>();
     _lock = _lock.then((_) async {
       try {
-        completer.complete(await fn());
+        if (_disposed || widget.store.isQuiesced(app.uuid)) {
+          completer.complete(
+            {'error': 'App is updating or closed; reopen it in a moment'} as T,
+          );
+        } else {
+          completer.complete(await fn());
+        }
       } catch (e, st) {
-        completer.completeError(e, st);
+        if (!completer.isCompleted) completer.completeError(e, st);
+      } finally {
+        widget.store.bridgeExit(app.uuid);
       }
     });
     return completer.future;
+  }
+
+  /// Shared executor for db.query / py.db.query (T9-07 dedup): the two
+  /// former copies differed only in executor, log tag and prefix.
+  Future<dynamic> _execBridgeQuery(
+    dynamic exec,
+    String sql,
+    List<dynamic> params,
+    String tag,
+  ) async {
+    final first = stripSqlComments(
+      sql,
+    ).trim().split(RegExp(r'\s+')).first.toUpperCase();
+    try {
+      if (first == 'SELECT' || first == 'WITH') {
+        var rows = await exec.rawQuery(capReadStatement(sql), params);
+        if (rows.length > kMaxBridgeRows) {
+          rows = rows.sublist(0, kMaxBridgeRows);
+          _log('$tag SELECT -> truncated at $kMaxBridgeRows row(s)');
+        } else {
+          _log('$tag SELECT -> ${rows.length} row(s)');
+        }
+        return rows
+            .map((r) => r.map((k, v) => MapEntry(k, _jsonSafe(v))))
+            .toList();
+      }
+      final affected = await exec.rawUpdate(sql, params);
+      _log('$tag $first -> $affected row(s) affected');
+      return {'affected': affected};
+    } catch (e) {
+      _log('$tag error: ${logSafeLine(e)}');
+      return {'error': e.toString()};
+    }
+  }
+
+  /// Total-size guard for bridge params (DS7-13): the 1 MB SQL-text
+  /// cap never bounded bound values, so a single 200 MB blob param
+  /// (or 1000 large executemany sets) could OOM the host.
+  bool _argsTooLarge(List<dynamic> params) {
+    var total = 0;
+    void walk(dynamic v) {
+      if (total > kMaxKvValueChars) return;
+      if (v is Uint8List) {
+        total += v.length;
+      } else if (v is List) {
+        for (final e in v) {
+          walk(e);
+        }
+      } else if (v is Map) {
+        v.forEach((k, val) {
+          walk(k);
+          walk(val);
+        });
+      } else if (v is String) {
+        total += v.length;
+      } else {
+        total += 16;
+      }
+    }
+
+    for (final p in params) {
+      walk(p);
+    }
+    return total > kMaxKvValueChars;
   }
 
   dynamic _jsonSafe(dynamic v) {
@@ -422,6 +548,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   Future<dynamic> _handleBridge(Map<String, dynamic> payload) async {
+    if (_disposed) return {'error': 'app closed'}; // S8-14
     if (payload['token'] != _token) return {'error': 'invalid bridge token'};
     // Upgrade/rollback in flight from the library screen: refuse bridge
     // work so the snapshot/dry-run sees a quiesced database (D60).
@@ -438,6 +565,15 @@ class _RunnerScreenState extends State<RunnerScreen>
     switch (method) {
       case 'log':
         final level = args['level']?.toString() ?? 'info';
+        if (level == 'interactive') {
+          if (!_interactiveLogged) {
+            _interactiveLogged = true;
+            debugPrint(
+              'monofile interactive ms=${_cold.elapsedMilliseconds} app=${app.format}',
+            );
+          }
+          return {'ok': true};
+        }
         if (level == 'ping') {
           _lastPing = DateTime.now();
         } else {
@@ -458,9 +594,15 @@ class _RunnerScreenState extends State<RunnerScreen>
         final codeText = await widget.store.codeFile(app).readAsString();
         return {'code': stripExportBlock(codeText)};
       case 'py.db.query':
-        return _pyQuery(args);
+        // Non-transaction relay calls serialize with JS db.query
+        // (DS7-12); in-transaction calls run inside the open txn.
+        return _pyTxn != null
+            ? _pyQuery(args)
+            : _serialized(() => _dbQuery(args));
       case 'py.db.executemany':
-        return _pyExecutemany(args);
+        return _pyTxn != null
+            ? _pyExecutemany(args)
+            : _serialized(() => _pyExecutemany(args));
       case 'py.db.begin':
         return _pyBegin();
       case 'py.db.commit':
@@ -478,18 +620,21 @@ class _RunnerScreenState extends State<RunnerScreen>
           // the open sqflite transaction (Stage-1 F6).
           final stale = await _pyTxnStaleRollback();
           if (stale != null) return stale;
-          return _kvExec(txn, m, args);
+          widget.store.bridgeEnter(app.uuid);
+          try {
+            return await _kvExec(txn, m, args);
+          } finally {
+            widget.store.bridgeExit(app.uuid);
+          }
         }
-        return _handleBridge({
-          'token': _token,
-          'method': m,
-          'args': args,
-        });
+        return _handleBridge({'token': _token, 'method': m, 'args': args});
       case 'py.net.post':
         return _netPost(args);
       case 'py.net.sleep':
         final secs = ((args['seconds'] as num?)?.toDouble() ?? 0).clamp(0, 120);
-        await Future<void>.delayed(Duration(milliseconds: (secs * 1000).round()));
+        await Future<void>.delayed(
+          Duration(milliseconds: (secs * 1000).round()),
+        );
         return {'ok': true};
       case 'py.notify':
         return _notify(args);
@@ -508,11 +653,16 @@ class _RunnerScreenState extends State<RunnerScreen>
   /// transaction) so py.kv inside monofile.transaction() commits and
   /// rolls back with the surrounding transaction (Stage-1 F6).
   Future<dynamic> _kvExec(
-      dynamic exec, String method, Map<String, dynamic> args) async {
+    dynamic exec,
+    String method,
+    Map<String, dynamic> args,
+  ) async {
     switch (method) {
       case 'kv.get':
         final rows = await exec.rawQuery(
-            'SELECT v FROM _monofile_kv WHERE k = ?', [args['key']?.toString()]);
+          'SELECT v FROM _monofile_kv WHERE k = ?',
+          [args['key']?.toString()],
+        );
         if (rows.isEmpty) return null;
         try {
           return jsonDecode(rows.first['v']?.toString() ?? 'null');
@@ -520,18 +670,29 @@ class _RunnerScreenState extends State<RunnerScreen>
           return rows.first['v'];
         }
       case 'kv.set':
+        final key = args['key']?.toString();
+        // A null/oversized key previously inserted a NULL-primary-key
+        // row that kv.get could never match (WHERE k = NULL) — the
+        // Python helper happily passed None through (DS7-13).
+        if (key == null || key.isEmpty || key.length > 1024) {
+          return {'error': 'invalid kv key'};
+        }
         final encoded = jsonEncode(args['value']);
         if (encoded.length > kMaxKvValueChars) {
           _log('kv.set rejected (value over 1 MB cap)');
           return {'error': 'kv value too large (1 MB cap)'};
         }
-        await exec.insert(
-            '_monofile_kv', {'k': args['key']?.toString(), 'v': encoded},
-            conflictAlgorithm: ConflictAlgorithm.replace);
+        await exec.insert('_monofile_kv', {
+          'k': key,
+          'v': encoded,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
         return {'ok': true};
       case 'kv.delete':
-        await exec.delete('_monofile_kv',
-            where: 'k = ?', whereArgs: [args['key']?.toString()]);
+        await exec.delete(
+          '_monofile_kv',
+          where: 'k = ?',
+          whereArgs: [args['key']?.toString()],
+        );
         return {'ok': true};
       default:
         return {'error': 'unknown kv method: $method'};
@@ -551,39 +712,18 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   Future<dynamic> _dbQuery(Map<String, dynamic> args) async {
     final sql = (args['sql'] ?? '').toString();
-    final params = (args['params'] as List?) ?? [];
+    final params = ((args['params'] as List?) ?? []).cast<dynamic>();
     if (!statementAllowed(sql)) {
       _log('db.query rejected (statement not allowed)');
       return {'error': 'Statement type not allowed through the bridge'};
     }
+    if (_argsTooLarge(params)) {
+      _log('db.query rejected (parameters over 1 MB cap)');
+      return {'error': 'bridge parameters too large (1 MB cap)'};
+    }
     final db = await widget.store.dbFor(app);
     await widget.store.ensureKvTable(db);
-    final first = stripSqlComments(sql)
-        .trim()
-        .split(RegExp(r'\s+'))
-        .first
-        .toUpperCase();
-    try {
-      if (first == 'SELECT' || first == 'WITH') {
-        var rows =
-            await db.rawQuery(capReadStatement(sql), params.cast<dynamic>());
-        if (rows.length > kMaxBridgeRows) {
-          rows = rows.sublist(0, kMaxBridgeRows);
-          _log('db.query SELECT -> truncated at $kMaxBridgeRows row(s)');
-        } else {
-          _log('db.query SELECT -> ${rows.length} row(s)');
-        }
-        return rows
-            .map((r) => r.map((k, v) => MapEntry(k, _jsonSafe(v))))
-            .toList();
-      }
-      final affected = await db.rawUpdate(sql, params.cast<dynamic>());
-      _log('db.query $first -> $affected row(s) affected');
-      return {'affected': affected};
-    } catch (e) {
-      _log('db.query error: ${logSafeLine(e)}');
-      return {'error': e.toString()};
-    }
+    return _execBridgeQuery(db, sql, params, 'db.query');
   }
 
   // --- Python relay session (D55): worker -> page shim -> here. ---
@@ -598,28 +738,15 @@ class _RunnerScreenState extends State<RunnerScreen>
       _log('py db.query rejected (statement not allowed)');
       return {'error': 'Statement type not allowed through the bridge'};
     }
-    final first = stripSqlComments(sql)
-        .trim()
-        .split(RegExp(r'\s+'))
-        .first
-        .toUpperCase();
+    if (_argsTooLarge(params)) {
+      _log('py db.query rejected (parameters over 1 MB cap)');
+      return {'error': 'bridge parameters too large (1 MB cap)'};
+    }
+    widget.store.bridgeEnter(app.uuid);
     try {
-      if (first == 'SELECT' || first == 'WITH') {
-        var rows = await txn.rawQuery(capReadStatement(sql), params);
-        if (rows.length > kMaxBridgeRows) {
-          rows = rows.sublist(0, kMaxBridgeRows);
-          _log('py db.query SELECT -> truncated at $kMaxBridgeRows row(s)');
-        } else {
-          _log('py db.query SELECT -> ${rows.length} row(s)');
-        }
-        return rows.map((r) => r.map((k, v) => MapEntry(k, _jsonSafe(v)))).toList();
-      }
-      final affected = await txn.rawUpdate(sql, params);
-      _log('py db.query $first -> $affected row(s) affected');
-      return {'affected': affected};
-    } catch (e) {
-      _log('py db.query error: ${logSafeLine(e)}');
-      return {'error': e.toString()};
+      return await _execBridgeQuery(txn, sql, params, 'py db.query');
+    } finally {
+      widget.store.bridgeExit(app.uuid);
     }
   }
 
@@ -628,8 +755,21 @@ class _RunnerScreenState extends State<RunnerScreen>
     final sets = ((args['paramsList'] as List?) ?? []).cast<dynamic>();
     if (sets.length > 1000) return {'error': 'executemany capped at 1000 rows'};
     if (!statementAllowed(sql)) {
-      _log('py executemany rejected (statement not allowed), sets=${sets.length}');
+      _log(
+        'py executemany rejected (statement not allowed), sets=${sets.length}',
+      );
       return {'error': 'Statement type not allowed through the bridge'};
+    }
+    if (_argsTooLarge(sets)) {
+      _log('py executemany rejected (parameters over 1 MB cap)');
+      return {'error': 'bridge parameters too large (1 MB cap)'};
+    }
+    // The stale-transaction rollback was missing on this path: a
+    // Python loop could executemany-write inside a >120s transaction
+    // forever (DS7-12).
+    if (_pyTxn != null) {
+      final stale = await _pyTxnStaleRollback();
+      if (stale != null) return stale;
     }
     // One native batch instead of up to 1000 sequential round-trips
     // (Stage-1 perf).
@@ -646,6 +786,8 @@ class _RunnerScreenState extends State<RunnerScreen>
       return total;
     }
 
+    final inTxn = _pyTxn != null;
+    if (inTxn) widget.store.bridgeEnter(app.uuid);
     try {
       final txn = _pyTxn;
       final int total;
@@ -660,6 +802,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     } catch (e) {
       _log('py db.executemany error: ${logSafeLine(e)}');
       return {'error': e.toString()};
+    } finally {
+      if (inTxn) widget.store.bridgeExit(app.uuid);
     }
   }
 
@@ -687,10 +831,12 @@ class _RunnerScreenState extends State<RunnerScreen>
       });
       // Retain the failure for commit/rollback honesty (Stage-1 F6):
       // a failed commit must surface to Python, never a false ok.
-      _pyTxnFuture = _pyTxnFuture!.then((_) {},
-          onError: (Object e) {
-            _pyTxnError = e;
-          });
+      _pyTxnFuture = _pyTxnFuture!.then(
+        (_) {},
+        onError: (Object e) {
+          _pyTxnError = e;
+        },
+      );
       await started.future.timeout(const Duration(seconds: 10));
     } catch (e) {
       if (!completer.isCompleted) {
@@ -744,24 +890,17 @@ class _RunnerScreenState extends State<RunnerScreen>
   /// Hardened (S-01): HTTPS only, redirects are followed manually (max 3)
   /// with scheme + approved-host + resolved-IP re-validation on every
   /// hop, and the whole body read runs against one deadline.
-  bool _isPrivateAddress(InternetAddress a) {
-    final b = a.rawAddress;
-    if (b.length == 4) {
-      if (b[0] == 10) return true;
-      if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
-      if (b[0] == 192 && b[1] == 168) return true;
-      if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
-    } else if (b.length == 16) {
-      if ((b[0] & 0xfe) == 0xfc) return true; // fc00::/7 unique-local
-    }
-    return false;
-  }
+  // Full range table (incl. ::ffff:v4-mapped, 0/8, multicast) lives in
+  // models.isPrivateAddress — the single implementation (S8-04).
+  bool _isPrivateAddress(InternetAddress a) => isPrivateAddress(a);
 
   Future<bool> _hostAllowedForNet(Uri uri) async {
     if (uri.scheme != 'https') return false;
-    if (!app.approvedHosts.contains(uri.host)) return false;
+    if (uri.port != 443) return false; // approved-host grants https:443
+    if (!hostAllowed(uri.host, app.approvedHosts)) return false;
     try {
       final addrs = await InternetAddress.lookup(uri.host);
+      if (addrs.isEmpty) return false;
       for (final a in addrs) {
         if (a.isLoopback || a.isLinkLocal || _isPrivateAddress(a)) {
           return false;
@@ -778,7 +917,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (uri == null || uri.scheme != 'https') {
       return {'error': 'bad url (https required)'};
     }
-    if (!app.approvedHosts.contains(uri.host)) {
+    if (!hostAllowed(uri.host, app.approvedHosts)) {
       _log('network blocked: ${uri.host}');
       return {'error': 'host not approved: ${uri.host}'};
     }
@@ -788,10 +927,16 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     var method = ((args['method'] ?? 'POST') as String).toUpperCase();
     final body = (args['body'] ?? '').toString();
+    if (body.length > 2 * 1024 * 1024) {
+      return {'error': 'request body too large (2 MB cap)'};
+    }
     final headersIn = <String, dynamic>{
       ...((args['headers'] as Map?)?.cast<String, dynamic>() ?? {}),
     };
-    final timeoutSecs = ((args['timeout'] as num?)?.toInt() ?? 30).clamp(1, 120);
+    final timeoutSecs = ((args['timeout'] as num?)?.toInt() ?? 30).clamp(
+      1,
+      120,
+    );
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 15);
     var currentUri = uri;
@@ -805,7 +950,13 @@ class _RunnerScreenState extends State<RunnerScreen>
           req.write(body);
         }
         final resp = await req.close().timeout(
-            Duration(milliseconds: deadline.difference(DateTime.now()).inMilliseconds.clamp(1, 120000)));
+          Duration(
+            milliseconds: deadline
+                .difference(DateTime.now())
+                .inMilliseconds
+                .clamp(1, 120000),
+          ),
+        );
         if (resp.statusCode >= 300 && resp.statusCode < 400) {
           final loc = resp.headers.value('location');
           await resp.drain<void>().catchError((_) {});
@@ -841,7 +992,8 @@ class _RunnerScreenState extends State<RunnerScreen>
         }
         final headers = <String, String>{};
         resp.headers.forEach(
-            (k, vs) => headers[k.toLowerCase()] = vs.join(','));
+          (k, vs) => headers[k.toLowerCase()] = vs.join(','),
+        );
         _log('net $method ${currentUri.host} -> ${resp.statusCode}');
         return {
           'status': resp.statusCode,
@@ -865,12 +1017,25 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     var granted = false;
     try {
-      granted = await const MethodChannel('com.jjjardev.monofile/intake')
-              .invokeMethod<bool>('requestNotifications') ??
+      granted =
+          await const MethodChannel(
+            'com.jjjardev.monofile/intake',
+          ).invokeMethod<bool>('requestNotifications') ??
           false;
     } catch (_) {}
     final title = (args['title'] ?? 'Monofile').toString();
     final body = (args['body'] ?? '').toString();
+    // Bridge resource caps (S8-10): an installed app must not be able
+    // to spam notifications or post unbounded text.
+    if (title.length > 500 || body.length > 5000) {
+      return {'error': 'notification title/body too long'};
+    }
+    final now = DateTime.now();
+    if (_lastNotifyAt != null &&
+        now.difference(_lastNotifyAt!).inMilliseconds < 1000) {
+      return {'error': 'notification rate limit (1 per second)'};
+    }
+    _lastNotifyAt = now;
     if (!granted) {
       // OS permission denied/not yet granted: do not post (Stage-0 fix;
       // previously the denial was ignored and the post silently dropped).
@@ -878,21 +1043,24 @@ class _RunnerScreenState extends State<RunnerScreen>
       return {
         'ok': false,
         'permission': false,
-        'error': 'OS notification permission not granted'
+        'error': 'OS notification permission not granted',
       };
     }
     // Title/body are app content; logs record lengths only.
     _log('notify: title ${title.length} chars, body ${body.length} chars');
     var posted = false;
     try {
-      posted = await const MethodChannel('com.jjjardev.monofile/intake')
-              .invokeMethod<bool>('notify', {'title': title, 'body': body}) ??
+      posted =
+          await const MethodChannel(
+            'com.jjjardev.monofile/intake',
+          ).invokeMethod<bool>('notify', {'title': title, 'body': body}) ??
           false;
     } catch (_) {}
     _log('notify posted=$posted permission=$granted');
     if (!posted && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(body.isEmpty ? title : '$title\n$body')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(body.isEmpty ? title : '$title\n$body')),
+      );
     }
     return {'ok': posted, 'permission': granted};
   }
@@ -901,40 +1069,68 @@ class _RunnerScreenState extends State<RunnerScreen>
     final files = await FilePicker.pickFiles(type: FileType.any);
     final f = files.isEmpty ? null : files.single;
     if (f == null) return null;
-    // Cap BEFORE reading bytes into memory (R-03). This file_picker
-    // version has no PlatformFile.size: use path length / known bytes.
-    final knownSize = f.path != null ? await File(f.path!).length() : 0;
-    if (knownSize > 10 * 1024 * 1024) return {'error': 'file too large (10 MB cap)'};
+    // Cap counted DURING the read (DS7-07): metadata pre-check when a
+    // path is known, then a streamed read that aborts past the cap
+    // instead of materializing an oversized file first.
+    if (f.path != null) {
+      final knownSize = await File(f.path!).length();
+      if (knownSize > kMaxPickedFileBytes) {
+        return {'error': 'file too large (10 MB cap)'};
+      }
+      final out = BytesBuilder(copy: false);
+      var total = 0;
+      await for (final chunk in File(f.path!).openRead()) {
+        total += chunk.length;
+        if (total > kMaxPickedFileBytes) {
+          return {'error': 'file too large (10 MB cap)'};
+        }
+        out.add(chunk);
+      }
+      return {'name': f.name, 'bytesB64': base64Encode(out.takeBytes())};
+    }
     final Uint8List bytes = await f.readAsBytes();
-    if (bytes.length > 10 * 1024 * 1024) return {'error': 'file too large (10 MB cap)'};
+    if (bytes.length > kMaxPickedFileBytes) {
+      return {'error': 'file too large (10 MB cap)'};
+    }
     return {'name': f.name, 'bytesB64': base64Encode(bytes)};
   }
 
   Future<dynamic> _exportText(Map<String, dynamic> args) async {
     // App-supplied filename is untrusted: reduce to a flat basename (F1).
-    var filename = (args['filename'] ?? 'export.txt').toString();
-    filename = filename
-        .split('/')
-        .last
-        .split('\\')
-        .last
-        .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
-        .replaceAll(RegExp(r'^\.+'), '');
-    if (filename.isEmpty) filename = 'export.txt';
-    if (filename.length > 80) filename = filename.substring(0, 80);
+    final filename = safeFileName(
+      (args['filename'] ?? 'export.txt').toString(),
+    );
     final text = (args['text'] ?? '').toString();
+    if (text.length > kMaxExportTextChars) {
+      _log('exportText rejected (over 10 MB cap)');
+      return {'error': 'export too large (10 MB cap)'};
+    }
     final dir = Directory('${widget.store.root.path}/exports');
     await dir.create(recursive: true);
     final file = File('${dir.path}/$filename');
     await file.writeAsString(text);
-    await SharePlus.instance.share(ShareParams(files: [XFile(file.path)], text: 'Export from ${app.name}'));
+    await SharePlus.instance.share(
+      ShareParams(files: [XFile(file.path)], text: 'Export from ${app.name}'),
+    );
     return {'ok': true};
   }
 
   void _startWatchdog() {
     _watchdog?.cancel();
     _watchdog = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!_loaded || _killDialogOpen || !mounted) return;
+      if (_disposed || _killDialogOpen || !mounted) return;
+      // Armed from WebView creation (S8-06): a script blocking
+      // parse/load never reaches onLoadStop, so gating on _loaded
+      // meant the 10s kill prompt never fired for exactly the apps
+      // that need it. While merely loading, suppress the prompt
+      // until the load itself exceeds the no-ping window.
+      if (!_loaded) {
+        final started = _loadStartedAt;
+        if (started == null ||
+            DateTime.now().difference(started).inSeconds < 10) {
+          return;
+        }
+      }
       if (DateTime.now().difference(_lastPing).inSeconds >= 10) {
         _killDialogOpen = true;
         final kill = await showDialog<bool>(
@@ -943,14 +1139,17 @@ class _RunnerScreenState extends State<RunnerScreen>
           builder: (ctx) => AlertDialog(
             title: const Text('App is not responding'),
             content: Text(
-                '${app.name} has not responded for 10 seconds. Killing it will not lose saved database rows.'),
+              '${app.name} has not responded for 10 seconds. Killing it will not lose saved database rows.',
+            ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Keep waiting')),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Keep waiting'),
+              ),
               FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Kill app')),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Kill app'),
+              ),
             ],
           ),
         );
@@ -981,20 +1180,26 @@ class _RunnerScreenState extends State<RunnerScreen>
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       _fsPoke();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
             content: Text(
-                'Full screen. Tap the screen for controls; Back exits.')));
+              'Full screen. Tap the screen for controls; Back exits.',
+            ),
+          ),
+        );
       }
     } else {
       _fsHideTimer?.cancel();
       _fsChromeVisible = true;
-      await SystemChrome.setEnabledSystemUIMode(
-          SystemUiMode.edgeToEdge);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
   }
 
-  Future<void> _copyForAi(
-      {required bool full, BuildContext? dialogContext, String? logOverride}) async {
+  Future<void> _copyForAi({
+    required bool full,
+    BuildContext? dialogContext,
+    String? logOverride,
+  }) async {
     _log('copy-for-AI tapped full=$full');
     // Optional user message collected first, so every copied prompt ends
     // with the user's own description slot filled in (standard format).
@@ -1010,7 +1215,8 @@ class _RunnerScreenState extends State<RunnerScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                  'Optional: describe what you were doing when this happened, and what you want fixed. It goes at the end of the copied prompt.'),
+                'Optional: describe what you were doing when this happened, and what you want fixed. It goes at the end of the copied prompt.',
+              ),
               const SizedBox(height: 12),
               Expanded(
                 child: TextField(
@@ -1019,8 +1225,9 @@ class _RunnerScreenState extends State<RunnerScreen>
                   expands: true,
                   autofocus: true,
                   decoration: const InputDecoration(
-                      hintText: 'e.g. It crashes when I tap Add…',
-                      border: OutlineInputBorder()),
+                    hintText: 'e.g. It crashes when I tap Add…',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
             ],
@@ -1028,15 +1235,19 @@ class _RunnerScreenState extends State<RunnerScreen>
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, msgController.text),
-              child: const Text('Copy for AI')),
+            onPressed: () => Navigator.pop(ctx, msgController.text),
+            child: const Text('Copy for AI'),
+          ),
         ],
       ),
     );
-    _log('copy-for-AI dialog result: ${userMessage == null ? 'cancelled' : 'message=${userMessage.length} chars'}');
+    _log(
+      'copy-for-AI dialog result: ${userMessage == null ? 'cancelled' : 'message=${userMessage.length} chars'}',
+    );
     if (userMessage == null || !mounted) return;
     final log = logOverride ?? _console.join('\n');
     final String text;
@@ -1078,10 +1289,15 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(full
-              ? 'Copied: file + prompt + log. Paste it into a fresh AI chat.'
-              : 'Copied: prompt + log. Paste it into the AI chat that has this app\'s context.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            full
+                ? 'Copied: file + prompt + log. Paste it into a fresh AI chat.'
+                : 'Copied: prompt + log. Paste it into the AI chat that has this app\'s context.',
+          ),
+        ),
+      );
     }
   }
 
@@ -1100,187 +1316,212 @@ class _RunnerScreenState extends State<RunnerScreen>
         });
         return StatefulBuilder(
           builder: (ctx, setSheet) => SizedBox(
-        height: MediaQuery.of(ctx).size.height * 0.7,
-        child: Column(
-          children: [
-            Center(
-              child: Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 2),
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(ctx).colorScheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Row(
+            height: MediaQuery.of(ctx).size.height * 0.7,
+            child: Column(
               children: [
-                const SizedBox(width: 16),
-                Text('Console',
-                    style: Theme.of(ctx)
-                        .textTheme
-                        .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w600)),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.copy),
-                  tooltip: 'Copy all console text',
-                  onPressed: () async {
-                    await Clipboard.setData(
-                        ClipboardData(text: _console.join('\n')));
-                    if (ctx.mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
-                          content: Text('Console copied.')));
-                    }
-                  },
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 10, bottom: 2),
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.share),
-                  tooltip: 'Export log (row values are never logged)',
-                  onPressed: () async {
-                    final dir = Directory('${widget.store.root.path}/exports');
-                    await dir.create(recursive: true);
-                    final safeName = app.name
-                        .replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
-                    final f = File('${dir.path}/$safeName-console.log');
-                    await f.writeAsString(_console.join('\n'));
-                    await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], text: 'Console log from ${app.name}'));
-                  },
+                Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    Text(
+                      'Console',
+                      style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.copy),
+                      tooltip: 'Copy all console text',
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: _console.join('\n')),
+                        );
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(content: Text('Console copied.')),
+                          );
+                        }
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.share),
+                      tooltip: 'Export log (row values are never logged)',
+                      onPressed: () async {
+                        final dir = Directory(
+                          '${widget.store.root.path}/exports',
+                        );
+                        await dir.create(recursive: true);
+                        final safeName = app.name.replaceAll(
+                          RegExp(r'[^A-Za-z0-9_-]+'),
+                          '_',
+                        );
+                        final f = File('${dir.path}/$safeName-console.log');
+                        await f.writeAsString(_console.join('\n'));
+                        await SharePlus.instance.share(
+                          ShareParams(
+                            files: [XFile(f.path)],
+                            text: 'Console log from ${app.name}',
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: const Text('Errors only'),
+                        selected: errorsOnly,
+                        onSelected: (v) => setSheet(() => errorsOnly = v),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        icon: const Icon(Icons.arrow_downward),
+                        label: const Text('Latest'),
+                        onPressed: () {
+                          if (_consoleScroll.hasClients) {
+                            _consoleScroll.jumpTo(
+                              _consoleScroll.position.maxScrollExtent,
+                            );
+                          }
+                        },
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.clear_all),
+                        label: const Text('Clear'),
+                        onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dctx) => AlertDialog(
+                              title: const Text('Clear the console?'),
+                              content: const Text(
+                                'This deletes the log lines shown for this run. Copy-for-AI afterwards will only include newer lines.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dctx, false),
+                                  child: const Text('Keep log'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(dctx, true),
+                                  child: const Text('Clear'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm != true) return;
+                          setState(() => _console.clear());
+                          setSheet(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _consoleRev,
+                    builder: (context, value, child) {
+                      final lines = errorsOnly
+                          ? _console.where(_isErrorLine).toList()
+                          : _console;
+                      if (lines.isEmpty) {
+                        return Center(
+                          child: Text(
+                            errorsOnly
+                                ? 'No errors.'
+                                : 'No console output yet.',
+                          ),
+                        );
+                      }
+                      return SelectionArea(
+                        child: ListView.builder(
+                          controller: _consoleScroll,
+                          itemCount: lines.length,
+                          itemBuilder: (itemCtx, i) => Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 3,
+                            ),
+                            child: SelectableText(
+                              lines[i],
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                                color: _isErrorLine(lines[i])
+                                    ? Theme.of(itemCtx).colorScheme.error
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'New AI chat → file + prompt + log. Same AI chat that already built this → prompt + log.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.copy_all),
+                          label: const Text('Copy: file + prompt + log'),
+                          onPressed: () async {
+                            Navigator.of(ctx).pop();
+                            await Future<void>.delayed(
+                              const Duration(milliseconds: 300),
+                            );
+                            if (mounted) {
+                              _copyForAi(full: true, logOverride: null);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.copy),
+                          label: const Text('Copy: prompt + log'),
+                          onPressed: () async {
+                            Navigator.of(ctx).pop();
+                            await Future<void>.delayed(
+                              const Duration(milliseconds: 300),
+                            );
+                            if (mounted) {
+                              _copyForAi(full: false, logOverride: null);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-              child: Row(
-                children: [
-                  FilterChip(
-                    label: const Text('Errors only'),
-                    selected: errorsOnly,
-                    onSelected: (v) => setSheet(() => errorsOnly = v),
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
-                    icon: const Icon(Icons.arrow_downward),
-                    label: const Text('Latest'),
-                    onPressed: () {
-                      if (_consoleScroll.hasClients) {
-                        _consoleScroll.jumpTo(
-                            _consoleScroll.position.maxScrollExtent);
-                      }
-                    },
-                  ),
-                  TextButton.icon(
-                    icon: const Icon(Icons.clear_all),
-                    label: const Text('Clear'),
-                    onPressed: () async {
-                      final confirm = await showDialog<bool>(
-                        context: ctx,
-                        builder: (dctx) => AlertDialog(
-                          title: const Text('Clear the console?'),
-                          content: const Text(
-                              'This deletes the log lines shown for this run. Copy-for-AI afterwards will only include newer lines.'),
-                          actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(dctx, false),
-                                child: const Text('Keep log')),
-                            FilledButton(
-                                onPressed: () => Navigator.pop(dctx, true),
-                                child: const Text('Clear')),
-                          ],
-                        ),
-                      );
-                      if (confirm != true) return;
-                      setState(() => _console.clear());
-                      setSheet(() {});
-                    },
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ValueListenableBuilder<int>(
-                valueListenable: _consoleRev,
-                builder: (context, value, child) {
-                final lines = errorsOnly
-                    ? _console.where(_isErrorLine).toList()
-                    : _console;
-                if (lines.isEmpty) {
-                  return Center(
-                      child: Text(
-                          errorsOnly ? 'No errors.' : 'No console output yet.'));
-                }
-                return SelectionArea(
-                  child: ListView.builder(
-                    controller: _consoleScroll,
-                    itemCount: lines.length,
-                    itemBuilder: (itemCtx, i) => Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 3),
-                      child: SelectableText(lines[i],
-                          style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 13,
-                              color: _isErrorLine(lines[i])
-                                  ? Theme.of(itemCtx).colorScheme.error
-                                  : null)),
-                    ),
-                  ),
-                );
-              }),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                    'New AI chat → file + prompt + log. Same AI chat that already built this → prompt + log.',
-                    style: TextStyle(fontSize: 12)),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.copy_all),
-                      label: const Text('Copy: file + prompt + log'),
-                      onPressed: () async {
-                        Navigator.of(ctx).pop();
-                        await Future<void>.delayed(
-                            const Duration(milliseconds: 300));
-                        if (mounted) {
-                          _copyForAi(
-                              full: true,
-                              logOverride: null);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.copy),
-                      label: const Text('Copy: prompt + log'),
-                      onPressed: () async {
-                        Navigator.of(ctx).pop();
-                        await Future<void>.delayed(
-                            const Duration(milliseconds: 300));
-                        if (mounted) {
-                          _copyForAi(
-                              full: false,
-                              logOverride: null);
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        ),
+          ),
         );
       },
     );
@@ -1293,7 +1534,8 @@ class _RunnerScreenState extends State<RunnerScreen>
   bool _isOwnOrigin(Uri uri) =>
       uri.scheme == 'monofile' && uri.host == app.uuid;
 
-  String get _shim => '''
+  String get _shim =>
+      '''
 window.monofile = (() => {
   const token = '$_token';
   async function call(method, args) {
@@ -1310,6 +1552,7 @@ window.monofile = (() => {
   setInterval(function() {
     try { window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'ping', message: 'ping'}}); } catch (err) {}
   }, 2000);
+  try { if (window.requestAnimationFrame) window.requestAnimationFrame(function(){ try { window.flutter_inappwebview.callHandler('MonofileBridge', {token: token, method: 'log', args: {level: 'interactive', message: 'interactive'}}); } catch (err) {} }); } catch (err) {}
   return {
     version: '$kHostVersion',
     _rawCall: call,
@@ -1329,6 +1572,7 @@ window.monofile = (() => {
 
   @override
   void dispose() {
+    _disposed = true; // bridge gate: no post-close callbacks may write (S8-14)
     WidgetsBinding.instance.removeObserver(this);
     if (_fullscreen) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1351,47 +1595,49 @@ window.monofile = (() => {
       appBar: _fullscreen
           ? null
           : AppBar(
-        title: Text(app.name),
-        actions: [
-          Semantics(
-            liveRegion: _unreadErrors > 0,
-            label: _unreadErrors > 0
-                ? 'Console, $_unreadErrors new errors'
-                : 'Console',
-            child: Badge(
-              isLabelVisible: _unreadErrors > 0,
-              label: Text('$_unreadErrors'),
-              child: IconButton(
-                  icon: const Icon(Icons.terminal),
-                  tooltip: 'Console',
-                  onPressed: _showConsole),
+              title: Text(app.name),
+              actions: [
+                Semantics(
+                  liveRegion: _unreadErrors > 0,
+                  label: _unreadErrors > 0
+                      ? 'Console, $_unreadErrors new errors'
+                      : 'Console',
+                  child: Badge(
+                    isLabelVisible: _unreadErrors > 0,
+                    label: Text('$_unreadErrors'),
+                    child: IconButton(
+                      icon: const Icon(Icons.terminal),
+                      tooltip: 'Console',
+                      onPressed: _showConsole,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                  ),
+                  tooltip: _fullscreen ? 'Exit full screen' : 'Full screen',
+                  onPressed: () => _setFullscreen(!_fullscreen),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Reload',
+                  onPressed: () {
+                    _lastPing = DateTime.now();
+                    _controller?.reload();
+                  },
+                ),
+              ],
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(3),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _progress,
+                  builder: (_, v, _) => v > 0 && v < 1
+                      ? LinearProgressIndicator(value: v)
+                      : const SizedBox(height: 3),
+                ),
+              ),
             ),
-          ),
-          IconButton(
-            icon: Icon(
-                _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
-            tooltip: _fullscreen ? 'Exit full screen' : 'Full screen',
-            onPressed: () => _setFullscreen(!_fullscreen),
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Reload',
-            onPressed: () {
-              _lastPing = DateTime.now();
-              _controller?.reload();
-            },
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(3),
-          child: ValueListenableBuilder<double>(
-            valueListenable: _progress,
-            builder: (_, v, _) => v > 0 && v < 1
-                ? LinearProgressIndicator(value: v)
-                : const SizedBox(height: 3),
-          ),
-        ),
-      ),
       body: !_prepared
           ? Center(
               child: Column(
@@ -1420,6 +1666,16 @@ window.monofile = (() => {
                 javaScriptEnabled: true,
                 allowFileAccess: false,
                 allowContentAccess: false,
+                // Pinned OFF (S8-01): plugin defaults are true, so
+                // DOM/WebSQL storage persisted per-origin in the
+                // shared profile, outside bridge DB/export/delete.
+                domStorageEnabled: false,
+                databaseEnabled: false,
+                allowFileAccessFromFileURLs: false,
+                allowUniversalAccessFromFileURLs: false,
+                // Pinned ON (S8-02): default-on in pinned 6.1.5, but an
+                // upgrade could flip it; D86's "not exposed" was wrong.
+                safeBrowsingEnabled: true,
                 javaScriptCanOpenWindowsAutomatically: false,
                 supportMultipleWindows: false,
                 mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
@@ -1428,23 +1684,29 @@ window.monofile = (() => {
                 useHybridComposition: true,
               ),
               initialUrlRequest: URLRequest(
-                  url: WebUri.uri(Uri.parse('$_origin/index.html'))),
+                url: WebUri.uri(Uri.parse('$_origin/index.html')),
+              ),
               initialUserScripts: UnmodifiableListView<UserScript>([
                 UserScript(
-                    source: _shim,
-                    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                    forMainFrameOnly: true),
+                  source: _shim,
+                  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                  forMainFrameOnly: true,
+                ),
               ]),
               onWebViewCreated: (controller) {
                 _controller = controller;
+                _lastPing = DateTime.now();
+                _startWatchdog(); // arm before load: head-blocking scripts (S8-06)
+                debugPrint(
+                  'monofile webview-created ms=${_cold.elapsedMilliseconds} app=${app.format}',
+                );
                 controller.addJavaScriptHandler(
                   handlerName: 'MonofileBridge',
                   callback: (args) async {
                     if (args.isEmpty || args.first is! Map) {
                       return {'error': 'bad bridge payload'};
                     }
-                    final payload =
-                        (args.first as Map).cast<String, dynamic>();
+                    final payload = (args.first as Map).cast<String, dynamic>();
                     return _handleBridge(payload);
                   },
                 );
@@ -1453,24 +1715,30 @@ window.monofile = (() => {
                 _progress.value = progress / 100;
               },
               onReceivedError: (_, request, error) {
-                _log('load error: ${error.description} (${_urlForLog(request.url.toString())})');
+                _log(
+                  'load error: ${error.description} (${_urlForLog(request.url.toString())})',
+                );
               },
               onReceivedHttpError: (_, request, response) {
                 _log(
-                    'http error ${response.statusCode}: ${_urlForLog(request.url.toString())}');
+                  'http error ${response.statusCode}: ${_urlForLog(request.url.toString())}',
+                );
               },
               onLoadStart: (_, _) {
                 _loaded = false;
+                _loadStartedAt = DateTime.now();
                 _lastPing = DateTime.now();
                 _progress.value = 0;
               },
               onLoadStop: (_, _) async {
                 _loaded = true;
+                _loadStartedAt = null;
                 _progress.value = 1;
                 if (!_coldLogged) {
                   _coldLogged = true;
                   debugPrint(
-                      'monofile coldstart ms=${_cold.elapsedMilliseconds}');
+                    'monofile coldstart ms=${_cold.elapsedMilliseconds}',
+                  );
                 }
                 _lastPing = DateTime.now();
                 _startWatchdog();
@@ -1479,17 +1747,21 @@ window.monofile = (() => {
                 // (Stage-1 perf; was full-res on every open).
                 if (!_thumbDone && _controller != null && !app.thumbReady) {
                   _thumbDone = true;
-                  unawaited(Future<void>.delayed(
-                      const Duration(milliseconds: 700), () async {
-                    if (!mounted || _controller == null) return;
-                    try {
-                      final shot = await _controller!.takeScreenshot();
-                      if (shot == null) return;
-                      final small = await _downscaleThumb(shot) ?? shot;
-                      await widget.store.thumbFile(app).writeAsBytes(small);
-                      app.thumbReady = true;
-                    } catch (_) {}
-                  }));
+                  unawaited(
+                    Future<void>.delayed(
+                      const Duration(milliseconds: 700),
+                      () async {
+                        if (!mounted || _controller == null) return;
+                        try {
+                          final shot = await _controller!.takeScreenshot();
+                          if (shot == null) return;
+                          final small = await _downscaleThumb(shot) ?? shot;
+                          await widget.store.thumbFile(app).writeAsBytes(small);
+                          app.thumbReady = true;
+                        } catch (_) {}
+                      },
+                    ),
+                  );
                 }
               },
               onConsoleMessage: (_, msg) {
@@ -1501,16 +1773,20 @@ window.monofile = (() => {
               onRenderProcessGone: (_, _) {
                 _log('renderer process died; app data is intact');
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
                       content: const Text(
-                          'The app view crashed. Your saved data is intact.'),
+                        'The app view crashed. Your saved data is intact.',
+                      ),
                       action: SnackBarAction(
                         label: 'Reload',
                         onPressed: () {
                           _lastPing = DateTime.now();
                           _controller?.reload();
                         },
-                      )));
+                      ),
+                    ),
+                  );
                 }
               },
               shouldOverrideUrlLoading: (controller, action) async {
@@ -1523,99 +1799,137 @@ window.monofile = (() => {
                 return NavigationActionPolicy.CANCEL;
               },
               shouldInterceptRequest: (controller, request) async {
-                final url = request.url.toString();
-                final uri = Uri.parse(url);
-                // Host-owned Pyodide payload + worker, served same-origin
-                // from bundled assets with CORS so module workers load (D17).
-                final lastSeg =
-                    uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
-                const pyFiles = {
-                  'pyodide.mjs',
-                  'pyodide.asm.mjs',
-                  'pyodide.asm.wasm',
-                  'python_stdlib.zip',
-                  'pyodide-lock.json',
-                };
-                if (pyFiles.contains(lastSeg) &&
-                    uri.pathSegments.contains('pyodide')) {
-                  final bytes = await _pyAsset(lastSeg);
-                  final mime = lastSeg.endsWith('.wasm')
-                      ? 'application/wasm'
-                      : lastSeg.endsWith('.mjs')
-                          ? 'text/javascript'
-                          : lastSeg.endsWith('.zip')
-                              ? 'application/zip'
-                              : 'application/json';
-                  _log('py asset serve $lastSeg ($mime, ${bytes.length} bytes)');
-                  return WebResourceResponse(
-                    contentType: mime,
-                    contentEncoding:
-                        (mime == 'application/wasm' || mime == 'application/zip')
-                            ? null
-                            : 'utf-8',
-                    statusCode: 200,
-                    reasonPhrase: 'OK',
-                    headers: {
-                      'Content-Type': mime,
-                      'Access-Control-Allow-Origin': '*',
-                      'Cross-Origin-Resource-Policy': 'cross-origin',
-                      'Cache-Control': 'private, immutable',
-                    },
-                    data: bytes,
-                  );
-                }
-                if (lastSeg == 'py-worker.mjs') {
-                  _log('py asset serve py-worker.mjs');
-                  return WebResourceResponse(
-                    contentType: 'text/javascript',
-                    contentEncoding: 'utf-8',
-                    statusCode: 200,
-                    reasonPhrase: 'OK',
-                    headers: const {
-                      'Content-Type': 'text/javascript',
-                      'Access-Control-Allow-Origin': '*',
-                    },
-                    data: Uint8List.fromList(utf8.encode(pyWorkerSource)),
-                  );
-                }
-                if (_isOwnOrigin(uri)) {
-                  if (uri.pathSegments.isNotEmpty &&
-                      uri.pathSegments.last == 'index.html') {
+                // Fail-closed (S8-15): any exception in this callback
+                // must become a 403, never fall through to a real load.
+                try {
+                  final url = request.url.toString();
+                  final uri = Uri.parse(url);
+                  // Host-owned Pyodide payload + worker, served same-origin
+                  // from bundled assets with CORS so module workers load (D17).
+                  final lastSeg = uri.pathSegments.isEmpty
+                      ? ''
+                      : uri.pathSegments.last;
+                  const pyFiles = {
+                    'pyodide.mjs',
+                    'pyodide.asm.mjs',
+                    'pyodide.asm.wasm',
+                    'python_stdlib.zip',
+                    'pyodide-lock.json',
+                  };
+                  // Origin gate (S8-03): the payload is trusted code.
+                  // loadPyodide is configured with the appassets host
+                  // (python_host indexURL), so that exact prefix is
+                  // legitimate; everything else must be our own origin,
+                  // and a mismatched Origin header is refused outright.
+                  final reqOrigin =
+                      request.headers?['Origin'] ?? request.headers?['origin'];
+                  final originOk =
+                      reqOrigin == null ||
+                      reqOrigin == _origin ||
+                      reqOrigin == 'https://appassets.androidplatform.net';
+                  final isAssetHost =
+                      uri.scheme == 'https' &&
+                      uri.host == 'appassets.androidplatform.net' &&
+                      uri.path.startsWith('/assets/pyodide/');
+                  if (pyFiles.contains(lastSeg) &&
+                      originOk &&
+                      (_isOwnOrigin(uri) || isAssetHost) &&
+                      uri.pathSegments.contains('pyodide')) {
+                    final bytes = await _pyAsset(lastSeg);
+                    final mime = lastSeg.endsWith('.wasm')
+                        ? 'application/wasm'
+                        : lastSeg.endsWith('.mjs')
+                        ? 'text/javascript'
+                        : lastSeg.endsWith('.zip')
+                        ? 'application/zip'
+                        : 'application/json';
+                    _log(
+                      'py asset serve $lastSeg ($mime, ${bytes.length} bytes)',
+                    );
                     return WebResourceResponse(
-                      contentType: 'text/html',
+                      contentType: mime,
+                      contentEncoding:
+                          (mime == 'application/wasm' ||
+                              mime == 'application/zip')
+                          ? null
+                          : 'utf-8',
+                      statusCode: 200,
+                      reasonPhrase: 'OK',
+                      headers: {
+                        'Content-Type': mime,
+                        'Access-Control-Allow-Origin': reqOrigin ?? _origin,
+                        'Cache-Control': 'private, immutable',
+                      },
+                      data: bytes,
+                    );
+                  }
+                  if (lastSeg == 'py-worker.mjs' &&
+                      _isOwnOrigin(uri) &&
+                      originOk) {
+                    _log('py asset serve py-worker.mjs');
+                    return WebResourceResponse(
+                      contentType: 'text/javascript',
                       contentEncoding: 'utf-8',
                       statusCode: 200,
                       reasonPhrase: 'OK',
                       headers: {
-                        'Content-Type': 'text/html; charset=utf-8',
-                        // Header CSP applies even if meta insertion missed
-                        // a commented-out <head> (F10).
-                        'Content-Security-Policy':
-                            app.format == 'html' ? _csp() : _pyCsp(),
+                        'Content-Type': 'text/javascript',
+                        'Access-Control-Allow-Origin': reqOrigin ?? _origin,
                       },
-                      data: Uint8List.fromList(utf8.encode(_servedHtml)),
+                      data: Uint8List.fromList(utf8.encode(pyWorkerSource)),
                     );
                   }
-                  return WebResourceResponse(
+                  if (_isOwnOrigin(uri)) {
+                    if (uri.pathSegments.isNotEmpty &&
+                        uri.pathSegments.last == 'index.html') {
+                      return WebResourceResponse(
+                        contentType: 'text/html',
+                        contentEncoding: 'utf-8',
+                        statusCode: 200,
+                        reasonPhrase: 'OK',
+                        headers: {
+                          'Content-Type': 'text/html; charset=utf-8',
+                          // Header CSP applies even if meta insertion missed
+                          // a commented-out <head> (F10).
+                          'Content-Security-Policy': app.format == 'html'
+                              ? _csp()
+                              : _pyCsp(),
+                        },
+                        data: Uint8List.fromList(utf8.encode(_servedHtml)),
+                      );
+                    }
+                    return WebResourceResponse(
                       contentType: 'text/plain',
                       statusCode: 404,
                       reasonPhrase: 'Not Found',
                       headers: const {'Content-Type': 'text/plain'},
-                      data: Uint8List(0));
-                }
-                if (uri.scheme == 'data' || uri.scheme == 'blob') return null;
-                final host = uri.host;
-                if (app.approvedHosts.contains(host) &&
-                    (uri.scheme == 'https' || uri.scheme == 'wss')) {
-                  return null;
-                }
-                _log('network blocked: $host');
-                return WebResourceResponse(
+                      data: Uint8List(0),
+                    );
+                  }
+                  if (uri.scheme == 'data' || uri.scheme == 'blob') return null;
+                  final host = uri.host;
+                  if (hostAllowed(host, app.approvedHosts) &&
+                      uri.port == 443 &&
+                      (uri.scheme == 'https' || uri.scheme == 'wss')) {
+                    return null;
+                  }
+                  _log('network blocked: $host');
+                  return WebResourceResponse(
                     contentType: 'text/plain',
                     statusCode: 403,
                     reasonPhrase: 'Forbidden',
                     headers: const {'Content-Type': 'text/plain'},
-                    data: Uint8List(0));
+                    data: Uint8List(0),
+                  );
+                } catch (_) {
+                  return WebResourceResponse(
+                    contentType: 'text/plain',
+                    statusCode: 403,
+                    reasonPhrase: 'Forbidden',
+                    headers: const {'Content-Type': 'text/plain'},
+                    data: Uint8List(0),
+                  );
+                }
               },
             ),
     );
@@ -1658,16 +1972,18 @@ window.monofile = (() => {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _floatBtn(
-                                Icons.terminal, 'Console', _showConsole),
+                            _floatBtn(Icons.terminal, 'Console', _showConsole),
                             const SizedBox(width: 8),
                             _floatBtn(Icons.refresh, 'Reload', () {
                               _lastPing = DateTime.now();
                               _controller?.reload();
                             }),
                             const SizedBox(width: 8),
-                            _floatBtn(Icons.fullscreen_exit, 'Exit full screen',
-                                () => _setFullscreen(false)),
+                            _floatBtn(
+                              Icons.fullscreen_exit,
+                              'Exit full screen',
+                              () => _setFullscreen(false),
+                            ),
                           ],
                         ),
                       ),
@@ -1693,8 +2009,10 @@ window.monofile = (() => {
           foregroundColor: scheme.onInverseSurface,
         ),
         icon: Icon(icon, color: scheme.onInverseSurface, size: 18),
-        label: Text(tip,
-            style: TextStyle(color: scheme.onInverseSurface, fontSize: 12)),
+        label: Text(
+          tip,
+          style: TextStyle(color: scheme.onInverseSurface, fontSize: 12),
+        ),
         onPressed: onPressed,
       ),
     );

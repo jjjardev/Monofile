@@ -22,8 +22,65 @@ class MonofileStore {
   /// calls are refused so snapshots/dry-runs see a quiesced database
   /// (Stage-1, D60 single-writer across screens).
   bool isQuiesced(String uuid) => _quiesced.contains(uuid);
-  void quiesceApp(String uuid) => _quiesced.add(uuid);
+
+  /// In-flight bridge DB operations per app, incremented synchronously
+  /// in the bridge handler BEFORE work is enqueued (runner
+  /// `_serialized` / py non-transaction paths). Quiesce is a barrier,
+  /// not just a flag: jobs already queued when quiesce starts are
+  /// counted here and re-check [isQuiesced] at execution time, and
+  /// [quiesceApp] waits for the count to drain to zero so an
+  /// acknowledged write can never land after the snapshot and be
+  /// overwritten by the swap (DS7-01).
+  final Map<String, int> _bridgeInflight = {};
+  void bridgeEnter(String uuid) =>
+      _bridgeInflight[uuid] = (_bridgeInflight[uuid] ?? 0) + 1;
+  void bridgeExit(String uuid) {
+    final n = (_bridgeInflight[uuid] ?? 1) - 1;
+    if (n <= 0) {
+      _bridgeInflight.remove(uuid);
+    } else {
+      _bridgeInflight[uuid] = n;
+    }
+  }
+
+  int bridgeInflightCount(String uuid) => _bridgeInflight[uuid] ?? 0;
+
+  /// Refuse new bridge work, then wait for already-accepted work to
+  /// finish (bounded so a wedged job cannot hang an upgrade forever;
+  /// on timeout the upgrade proceeds but logs — the queued jobs
+  /// themselves re-check quiesce at execution and abort).
+  Future<void> quiesceApp(String uuid) async {
+    _quiesced.add(uuid);
+    final sw = Stopwatch()..start();
+    while (bridgeInflightCount(uuid) > 0) {
+      if (sw.elapsed > const Duration(seconds: 30)) {
+        debugPrint(
+          'monofile: quiesce drain timed out for $uuid '
+          '(${bridgeInflightCount(uuid)} op(s) still in flight)',
+        );
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
   void unquiesceApp(String uuid) => _quiesced.remove(uuid);
+
+  /// Per-app mutex serializing open/close of the cached connection so
+  /// a rapid close→reopen cannot hand back a closing handle (DS7-14).
+  final Map<String, Future<void>> _dbLocks = {};
+  Future<T> _withDbLock<T>(String uuid, Future<T> Function() fn) {
+    final prev = _dbLocks[uuid] ?? Future<void>.value();
+    final completer = Completer<T>();
+    _dbLocks[uuid] = prev.then((_) async {
+      try {
+        completer.complete(await fn());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   Directory get root => _root!;
 
@@ -52,8 +109,10 @@ class MonofileStore {
               }
             }
             if (skipped > 0) {
-              debugPrint('monofile library: skipped $skipped corrupt entr'
-                  '${skipped == 1 ? 'y' : 'ies'}');
+              debugPrint(
+                'monofile library: skipped $skipped corrupt entr'
+                '${skipped == 1 ? 'y' : 'ies'}',
+              );
             }
             return out;
           }
@@ -76,7 +135,8 @@ class MonofileStore {
         } else {
           try {
             await _libraryFile.copy(
-                '${_libraryFile.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}');
+              '${_libraryFile.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}',
+            );
           } catch (_) {}
         }
       }
@@ -85,10 +145,59 @@ class MonofileStore {
     // Crash-safe upgrade reconciliation (Stage-1 F4): finish rolling
     // back any upgrade that died mid-swap before touching anything else.
     await reconcileUpgradeIntents();
-    for (final a in apps) {
-      a.thumbReady = await File('${appDir(a.uuid).path}/thumb.png').exists();
-    }
-    await pruneExports();
+    await _sweepOrphans();
+    await Future.wait(
+      apps.map((a) async {
+        a.thumbReady = await File('${appDir(a.uuid).path}/thumb.png').exists();
+        final dir = snapshotsDir(a);
+        a.hasSnapshot =
+            await dir.exists() &&
+            await dir.list().any(
+              (f) => f.path.contains('preupgrade-') && f.path.endsWith('.db'),
+            );
+      }),
+    );
+    // Deferred: exports pruning must not block the first frame
+    // (PERF6-05); it self-catches internally.
+    unawaited(pruneExports());
+  }
+
+  /// Removes on-disk state no live metadata points at: staged-delete
+  /// app dirs whose purge timer died with the process (undo window),
+  /// failed-install leftovers, and stray temp files from interrupted
+  /// snapshots/upgrades (DS7-10). Runs at init after reconcile, so a
+  /// "deleted" app never retains its database forever.
+  Future<void> _sweepOrphans() async {
+    try {
+      final keep = apps.map((a) => a.uuid).toSet();
+      await for (final e in root.list()) {
+        if (e is! Directory) continue;
+        final name = e.path.split('/').last;
+        if (name == 'exports') continue;
+        if (!keep.contains(name)) {
+          try {
+            await e.delete(recursive: true);
+          } catch (_) {}
+          continue;
+        }
+        try {
+          final strays = <File>[];
+          await for (final f in e.list(recursive: true)) {
+            if (f is File &&
+                (f.path.endsWith('.tmp') ||
+                    f.path.endsWith('.replace-tmp') ||
+                    f.path.endsWith('upgrade-copy.db'))) {
+              strays.add(f);
+            }
+          }
+          for (final f in strays) {
+            try {
+              await f.delete();
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   Future<void> _saveLock = Future.value();
@@ -134,18 +243,24 @@ class MonofileStore {
   Directory snapshotsDir(AppMeta a) =>
       Directory('${appDir(a.uuid).path}/snapshots');
 
-  Future<Database> dbFor(AppMeta a) async {
-    final existing = _openDbs[a.uuid];
-    if (existing != null && existing.isOpen) return existing;
-    final db = await openDatabase(dbFile(a).path); // singleInstance: one writer (F6)
-    _openDbs[a.uuid] = db;
-    return db;
+  Future<Database> dbFor(AppMeta a) {
+    return _withDbLock(a.uuid, () async {
+      final existing = _openDbs[a.uuid];
+      if (existing != null && existing.isOpen) return existing;
+      final db = await openDatabase(
+        dbFile(a).path,
+      ); // singleInstance: one writer (F6)
+      _openDbs[a.uuid] = db;
+      return db;
+    });
   }
 
-  Future<void> closeDb(String uuid) async {
-    final db = _openDbs.remove(uuid);
-    _kvReady.removeWhere((k) => k.contains(uuid));
-    if (db != null && db.isOpen) await db.close();
+  Future<void> closeDb(String uuid) {
+    return _withDbLock(uuid, () async {
+      final db = _openDbs.remove(uuid);
+      _kvReady.removeWhere((k) => k.contains(uuid));
+      if (db != null && db.isOpen) await db.close();
+    });
   }
 
   /// DDL once per open database (Stage-1 perf): the bridge used to pay
@@ -153,7 +268,8 @@ class MonofileStore {
   Future<void> ensureKvTable(Database db) async {
     if (_kvReady.contains(db.path)) return;
     await db.execute(
-        'CREATE TABLE IF NOT EXISTS _monofile_kv (k TEXT PRIMARY KEY, v TEXT)');
+      'CREATE TABLE IF NOT EXISTS _monofile_kv (k TEXT PRIMARY KEY, v TEXT)',
+    );
     _kvReady.add(db.path);
   }
 
@@ -161,7 +277,8 @@ class MonofileStore {
     for (final m in migrations) {
       if (!migrationSqlAllowed(m.sql)) {
         throw FormatException(
-            'Migration to version ${m.to} uses a denied SQL operation');
+          'Migration to version ${m.to} uses a denied SQL operation',
+        );
       }
     }
     // FK enforcement must be set BEFORE the transaction (the pragma is
@@ -169,7 +286,13 @@ class MonofileStore {
     await db.execute('PRAGMA foreign_keys = ON');
     await db.transaction((txn) async {
       for (final m in migrations) {
-        await txn.execute(m.sql);
+        // One statement per execute: sqflite's Android path compiles a
+        // single statement, so a multi-statement migration string
+        // would silently run only its first statement (DS7-02).
+        // splitSqlStatements is trigger/string-aware.
+        for (final stmt in splitSqlStatements(m.sql)) {
+          await txn.execute(stmt);
+        }
       }
     });
   }
@@ -187,7 +310,9 @@ class MonofileStore {
     }
     try {
       final fk = await db.rawQuery('PRAGMA foreign_key_check');
-      if (fk.isNotEmpty) problems.add('foreign_key_check: ${fk.length} violation(s)');
+      if (fk.isNotEmpty) {
+        problems.add('foreign_key_check: ${fk.length} violation(s)');
+      }
     } catch (e) {
       problems.add('foreign_key_check failed: $e');
     }
@@ -208,7 +333,8 @@ class MonofileStore {
           .split('.')
           .map((p) => int.tryParse(p) ?? 0)
           .toList();
-      final canVacuum = parts.length >= 2 &&
+      final canVacuum =
+          parts.length >= 2 &&
           (parts[0] > 3 || (parts[0] == 3 && parts[1] >= 27));
       if (canVacuum) {
         final esc = dest.path.replaceAll("'", "''");
@@ -219,10 +345,38 @@ class MonofileStore {
       copied = false;
     }
     if (!copied) {
-      try {
-        await db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch (_) {}
+      // Checkpoint-and-close fallback (D60): a busy checkpoint returns
+      // busy=1 as a ROW, not an error — discarding it (the old code)
+      // copied a main file missing WAL-committed rows, and integrity
+      // checks still passed because the stale file is internally
+      // consistent (DS7-08). Retry briefly, then fail the snapshot.
+      var checkpointOk = false;
+      for (var attempt = 0; attempt < 20 && !checkpointOk; attempt++) {
+        try {
+          final rows = await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+          final busy = rows.isNotEmpty
+              ? ((rows.first['busy'] as num?)?.toInt() ?? 1)
+              : 1;
+          checkpointOk = busy == 0;
+        } catch (_) {
+          checkpointOk = false;
+        }
+        if (!checkpointOk) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
       await db.close();
+      if (!checkpointOk) {
+        throw StateError(
+          'snapshot failed: database busy (checkpoint did not complete)',
+        );
+      }
+      final wal = File('${source.path}-wal');
+      if (await wal.exists() && await wal.length() > 0) {
+        throw StateError(
+          'snapshot failed: uncheckpointed write-ahead data remains',
+        );
+      }
       await source.copy(dest.path);
       copied = true;
     } else {
@@ -249,7 +403,10 @@ class MonofileStore {
   /// on success so the upgrade applies the already-verified result
   /// instead of re-running migrations against the live file (F4).
   Future<List<String>> applyMigrationsToCopy(
-      File snapshot, List<Migration> migrations, File destCopy) async {
+    File snapshot,
+    List<Migration> migrations,
+    File destCopy,
+  ) async {
     await destCopy.parent.create(recursive: true);
     if (await destCopy.exists()) await destCopy.delete();
     await snapshot.copy(destCopy.path);
@@ -278,14 +435,15 @@ class MonofileStore {
     final tmpDir = Directory('${snapshot.parent.path}/drytmp');
     await tmpDir.create(recursive: true);
     final tmp = File(
-        '${tmpDir.path}/dry-${DateTime.now().millisecondsSinceEpoch}.db');
+      '${tmpDir.path}/dry-${DateTime.now().millisecondsSinceEpoch}.db',
+    );
     final problems = await applyMigrationsToCopy(snapshot, migrations, tmp);
     for (final suffix in ['', '-wal', '-shm']) {
       final f = File('${tmp.path}$suffix');
       if (await f.exists()) await f.delete();
     }
     try {
-      await tmpDir.delete();
+      await tmpDir.delete(recursive: true);
     } catch (_) {}
     return problems;
   }
@@ -303,34 +461,46 @@ class MonofileStore {
     final base = '$label-$ts-v${a.schemaVersion}';
     final dest = File('${dir.path}/$base.db');
     final tmpDb = File('${dir.path}/$base.db.tmp');
+    final tmpCode = File('${dir.path}/$base.html.tmp');
     final sw = Stopwatch()..start();
-    await snapshotDb(dbFile(a), tmpDb);
-    // Verify before the snapshot counts (Stage-1 F3): a truncated copy
-    // must never shadow rollback as "newest".
-    final problems = await fileIntegrityProblems(tmpDb);
-    if (problems.isNotEmpty) {
-      try {
-        await tmpDb.delete();
-      } catch (_) {}
-      throw StateError(
-          'Snapshot failed its integrity check (${problems.first})');
-    }
-    await tmpDb.rename(dest.path);
-    // PT-5 metering receipt (visible in logcat during device runs).
-    debugPrint(
-        'monofile snapshot label=$label ms=${sw.elapsedMilliseconds} bytes=${await dest.length()}');
     try {
-      final tmpCode = File('${dir.path}/$base.html.tmp');
-      await codeFile(a).copy(tmpCode.path);
-      await tmpCode.rename('${dir.path}/$base.html');
-    } catch (e) {
-      // A snapshot without its code companion cannot support rollback;
-      // fail the snapshot instead of silently keeping a db-only pair.
+      await snapshotDb(dbFile(a), tmpDb);
+      // Verify before the snapshot counts (Stage-1 F3): a truncated copy
+      // must never shadow rollback as "newest".
+      final problems = await fileIntegrityProblems(tmpDb);
+      if (problems.isNotEmpty) {
+        throw StateError(
+          'Snapshot failed its integrity check (${problems.first})',
+        );
+      }
+      await tmpDb.rename(dest.path);
+      // PT-5 metering receipt (visible in logcat during device runs).
+      debugPrint(
+        'monofile snapshot label=$label ms=${sw.elapsedMilliseconds} bytes=${await dest.length()}',
+      );
       try {
-        if (await dest.exists()) await dest.delete();
-      } catch (_) {}
+        await codeFile(a).copy(tmpCode.path);
+        await tmpCode.rename('${dir.path}/$base.html');
+      } catch (e) {
+        // A snapshot without its code companion cannot support rollback;
+        // fail the snapshot instead of silently keeping a db-only pair.
+        try {
+          if (await dest.exists()) await dest.delete();
+        } catch (_) {}
+        rethrow;
+      }
+    } catch (_) {
+      // Failure-path temp cleanup (DS7-15): a partial snapshot temp is
+      // DB-sized; leaking one per retry on a full disk makes the
+      // disk-full condition self-perpetuating.
+      for (final f in [tmpDb, tmpCode]) {
+        try {
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
       rethrow;
     }
+    if (label == 'preupgrade') a.hasSnapshot = true;
     await pruneSnapshots(a);
     return dest;
   }
@@ -342,16 +512,22 @@ class MonofileStore {
     final target = dbFile(a);
     final tmp = File('${target.path}.replace-tmp');
     if (await tmp.exists()) await tmp.delete();
-    await snapshot.copy(tmp.path);
-    for (final suffix in ['-wal', '-shm']) {
-      final sidecar = File('${target.path}$suffix');
-      if (await sidecar.exists()) await sidecar.delete();
+    try {
+      await snapshot.copy(tmp.path);
+      for (final suffix in ['-wal', '-shm']) {
+        final sidecar = File('${target.path}$suffix');
+        if (await sidecar.exists()) await sidecar.delete();
+      }
+      await tmp.rename(target.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      rethrow;
     }
-    await tmp.rename(target.path);
   }
 
-  String snapshotPrefix(File f) =>
-      f.path.split('/').last.split('-').first;
+  String snapshotPrefix(File f) => f.path.split('/').last.split('-').first;
 
   int snapshotSchema(File f) {
     final m = RegExp(r'-v(\d+)\.db$').firstMatch(f.path);
@@ -385,8 +561,9 @@ class MonofileStore {
         if (prune) {
           try {
             await list[i].delete();
-            final code =
-                File(list[i].path.replaceAll(RegExp(r'\.db$'), '.html'));
+            final code = File(
+              list[i].path.replaceAll(RegExp(r'\.db$'), '.html'),
+            );
             if (await code.exists()) await code.delete();
           } catch (e) {
             debugPrint('monofile prune failed: $e');
@@ -402,12 +579,14 @@ class MonofileStore {
     try {
       final dir = Directory('${root.path}/exports');
       if (!await dir.exists()) return;
-      final files =
-          await dir.list().where((e) => e is File).cast<File>().toList();
-      final withAge = <(File, DateTime)>[];
-      for (final f in files) {
-        withAge.add((f, await f.lastModified()));
-      }
+      final files = await dir
+          .list()
+          .where((e) => e is File)
+          .cast<File>()
+          .toList();
+      final withAge = await Future.wait(
+        files.map((f) async => (f, await f.lastModified())),
+      );
       withAge.sort((x, y) => y.$2.compareTo(x.$2));
       for (var i = 5; i < withAge.length; i++) {
         try {
@@ -423,10 +602,12 @@ class MonofileStore {
     if (!await dir.exists()) return null;
     final files = await dir
         .list()
-        .where((e) =>
-            e is File &&
-            e.path.endsWith('.db') &&
-            snapshotPrefix(e) == 'preupgrade')
+        .where(
+          (e) =>
+              e is File &&
+              e.path.endsWith('.db') &&
+              snapshotPrefix(e) == 'preupgrade',
+        )
         .cast<File>()
         .toList();
     if (files.isEmpty) return null;
@@ -434,29 +615,37 @@ class MonofileStore {
     return files.first;
   }
 
-  Future<void> installFreshDb(AppMeta a, Manifest? manifest,
-      Uint8List? embeddedDb, int embeddedSchema) async {
+  Future<void> installFreshDb(
+    AppMeta a,
+    Manifest? manifest,
+    Uint8List? embeddedDb,
+    int embeddedSchema,
+  ) async {
     final dir = appDir(a.uuid);
     await dir.create(recursive: true);
     final f = dbFile(a);
     if (embeddedDb != null) {
       if (embeddedSchema < 0) {
-        throw const FormatException('Corrupt embedded data (bad schema version)');
+        throw const FormatException(
+          'Corrupt embedded data (bad schema version)',
+        );
       }
       if (manifest != null && embeddedSchema > manifest.schemaVersion) {
         throw FormatException(
-            'Embedded data (schema $embeddedSchema) is newer than this app (schema ${manifest.schemaVersion})');
+          'Embedded data (schema $embeddedSchema) is newer than this app (schema ${manifest.schemaVersion})',
+        );
       }
       if (embeddedSchema > 0 && manifest == null) {
         throw FormatException(
-            'Embedded data (schema $embeddedSchema) has no app manifest to migrate against');
+          'Embedded data (schema $embeddedSchema) has no app manifest to migrate against',
+        );
       }
       // Validate before trusting (Stage-1 F8): the block checksum is
       // sender-computable, so prove the bytes are a sound database.
       const magic = 'SQLite format 3\x00';
-      final headOk = embeddedDb.length >= 16 &&
-          utf8.decode(embeddedDb.sublist(0, 16), allowMalformed: true) ==
-              magic;
+      final headOk =
+          embeddedDb.length >= 16 &&
+          utf8.decode(embeddedDb.sublist(0, 16), allowMalformed: true) == magic;
       if (!headOk) {
         throw const FormatException('Corrupt embedded data (not a database)');
       }
@@ -467,20 +656,28 @@ class MonofileStore {
           await f.delete();
         } catch (_) {}
         throw FormatException(
-            'Corrupt embedded data (${embeddedProblems.first})');
+          'Corrupt embedded data (${embeddedProblems.first})',
+        );
       }
       if (manifest != null && manifest.schemaVersion > embeddedSchema) {
         if (!chainComplete(
-            manifest.migrations, embeddedSchema, manifest.schemaVersion)) {
+          manifest.migrations,
+          embeddedSchema,
+          manifest.schemaVersion,
+        )) {
           // Never stamp a target schema the chain does not reach (F9).
           try {
             await f.delete();
           } catch (_) {}
           throw FormatException(
-              'Migration chain must be complete from version $embeddedSchema to ${manifest.schemaVersion}');
+            'Migration chain must be complete from version $embeddedSchema to ${manifest.schemaVersion}',
+          );
         }
         final plan = planMigrations(
-            manifest.migrations, embeddedSchema, manifest.schemaVersion);
+          manifest.migrations,
+          embeddedSchema,
+          manifest.schemaVersion,
+        );
         final db = await dbFor(a);
         await runChain(db, plan);
         final afterProblems = await integrityProblems(db);
@@ -490,7 +687,8 @@ class MonofileStore {
             await f.delete();
           } catch (_) {}
           throw FormatException(
-              'Embedded data failed its integrity check after migration (${afterProblems.first})');
+            'Embedded data failed its integrity check after migration (${afterProblems.first})',
+          );
         }
         a.schemaVersion = manifest.schemaVersion;
       } else {
@@ -503,35 +701,43 @@ class MonofileStore {
     if (manifest != null && manifest.schemaVersion > 0) {
       if (!chainComplete(manifest.migrations, 0, manifest.schemaVersion)) {
         throw FormatException(
-            'Migration chain must be complete from version 0 to ${manifest.schemaVersion}');
+          'Migration chain must be complete from version 0 to ${manifest.schemaVersion}',
+        );
       }
-      await runChain(db, planMigrations(
-          manifest.migrations, 0, manifest.schemaVersion));
+      await runChain(
+        db,
+        planMigrations(manifest.migrations, 0, manifest.schemaVersion),
+      );
       a.schemaVersion = manifest.schemaVersion;
     }
   }
 
   /// Sample rows for the Improve prompt (opt-in only, D32). Shape-only,
   /// capped at 3 rows per table, values truncated.
-  Future<String> sampleSchemaAndRows(AppMeta a, {bool includeRows = false}) async {
+  Future<String> sampleSchemaAndRows(
+    AppMeta a, {
+    bool includeRows = false,
+  }) async {
     final db = await dbFor(a);
     final tables = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    );
     final buf = StringBuffer();
     for (final t in tables) {
       final name = t['name'].toString();
       final cols = await db.rawQuery('PRAGMA table_info("$name")');
-      buf.writeln(
-          'TABLE $name (${cols.map((c) => c['name']).join(', ')})');
+      buf.writeln('TABLE $name (${cols.map((c) => c['name']).join(', ')})');
       if (includeRows) {
         try {
           final rows = await db.rawQuery('SELECT * FROM "$name" LIMIT 3');
           for (final r in rows) {
-            final cells = r.entries.map((e) {
-              var v = '${e.value}';
-              if (v.length > 40) v = '${v.substring(0, 40)}…';
-              return '${e.key}=$v';
-            }).join(' ');
+            final cells = r.entries
+                .map((e) {
+                  var v = '${e.value}';
+                  if (v.length > 40) v = '${v.substring(0, 40)}…';
+                  return '${e.key}=$v';
+                })
+                .join(' ');
             buf.writeln('  $cells');
           }
         } catch (_) {}
@@ -548,11 +754,40 @@ class MonofileStore {
   File intentFile(AppMeta a) =>
       File('${appDir(a.uuid).path}/upgrade-intent.json');
 
+  /// Atomic, durable file write: temp file + flush (fsync-class sync
+  /// to media) + rename. Plain writeAsString can leave a truncated or
+  /// reordered intent file after power loss — exactly the window the
+  /// journal exists to cover (DS7-05).
+  Future<void> _writeFileAtomic(File dest, String contents) async {
+    final tmp = File('${dest.path}.tmp');
+    final raf = await tmp.open(mode: FileMode.write);
+    try {
+      await raf.writeString(contents);
+      await raf.flush();
+    } finally {
+      await raf.close();
+    }
+    await tmp.rename(dest.path);
+  }
+
   Future<void> writeUpgradeIntent(AppMeta a, String snapshotPath) async {
-    await intentFile(a).writeAsString(jsonEncode({
-      'snapshot': snapshotPath,
-      'at': DateTime.now().toIso8601String(),
-    }));
+    // Record the pre-swap metadata: reconcile restores these exact
+    // fields, so a half-swapped app can be put back field-for-field
+    // even when the snapshot companion's manifest derivation differs
+    // (no-manifest old code) — see reconcileUpgradeIntents.
+    await _writeFileAtomic(
+      intentFile(a),
+      jsonEncode({
+        'snapshot': snapshotPath,
+        'at': DateTime.now().toIso8601String(),
+        'meta': {
+          'version': a.version,
+          'schemaVersion': a.schemaVersion,
+          'manifestId': a.manifestId,
+          'format': a.format,
+        },
+      }),
+    );
   }
 
   Future<void> clearUpgradeIntent(AppMeta a) async {
@@ -567,18 +802,46 @@ class MonofileStore {
     for (final a in apps) {
       final f = intentFile(a);
       if (!await f.exists()) continue;
+      // The journal is deleted ONLY after a verified, complete
+      // rollback (DS7-05). The former code deleted it unconditionally
+      // — including on parse failure or a missing snapshot — stranding
+      // a half-swapped app with no recovery record.
+      var done = false;
       try {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
         final snap = File(j['snapshot'].toString());
-        final companion =
-            File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
-        if (await snap.exists() && await companion.exists()) {
-          await closeDb(a.uuid);
-          await replaceDbFile(snap, a);
-          final code = await companion.readAsString();
-          final tmp = File('${codeFile(a).path}.tmp');
-          await tmp.writeAsString(code);
-          await tmp.rename(codeFile(a).path);
+        final companion = File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
+        if (!await snap.exists() || !await companion.exists()) {
+          debugPrint(
+            'monofile: upgrade intent for ${a.uuid} kept '
+            '(snapshot/companion missing); app may need manual recovery',
+          );
+          continue;
+        }
+        // Never roll back onto a corrupt snapshot (same pre-validation
+        // the UI rollback performs).
+        final problems = await fileIntegrityProblems(snap);
+        if (problems.isNotEmpty) {
+          debugPrint(
+            'monofile: upgrade intent for ${a.uuid} kept '
+            '(snapshot failed integrity check: ${problems.first})',
+          );
+          continue;
+        }
+        await closeDb(a.uuid);
+        await replaceDbFile(snap, a);
+        final code = await companion.readAsString();
+        await _writeFileAtomic(codeFile(a), code);
+        final meta = j['meta'];
+        if (meta is Map) {
+          final m = meta.cast<String, dynamic>();
+          a.schemaVersion =
+              (m['schemaVersion'] as num?)?.toInt() ?? snapshotSchema(snap);
+          a.version = m['version']?.toString() ?? a.version;
+          a.manifestId = m['manifestId']?.toString();
+          a.format = m['format']?.toString() ?? a.format;
+        } else {
+          // Pre-D99 journals: derive from the snapshot companion.
           a.schemaVersion = snapshotSchema(snap);
           final m = parseManifest(code);
           if (m != null) {
@@ -586,15 +849,18 @@ class MonofileStore {
             a.manifestId = m.id;
           }
           a.format = detectFormat(code).name;
-          reconciled = true;
-          debugPrint('monofile: rolled back interrupted upgrade for ${a.uuid}');
         }
+        done = true;
+        reconciled = true;
+        debugPrint('monofile: rolled back interrupted upgrade for ${a.uuid}');
       } catch (e) {
         debugPrint('monofile: upgrade-intent reconcile failed: $e');
       }
-      try {
-        await f.delete();
-      } catch (_) {}
+      if (done) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
     }
     if (reconciled) await save();
   }

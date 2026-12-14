@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
@@ -68,8 +69,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (p == null) return;
     if (p.source == '__error_too_large__') {
       widget.intake.value = null;
-      _errorDialog('File too large',
-          'That shared file is larger than the 32 MB intake cap. Nothing was installed.');
+      _errorDialog(
+        'File too large',
+        'That shared file is larger than the 32 MB intake cap. Nothing was installed.',
+      );
       return;
     }
     if (p.text.trim().isEmpty) return;
@@ -94,23 +97,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<AppMeta> get _visible {
     final q = _query.trim().toLowerCase();
-    final list = store.apps.where((a) {
-      if (q.isEmpty) return true;
-      return a.name.toLowerCase().contains(q) ||
-          a.format.toLowerCase().contains(q) ||
-          a.tags.any((t) => t.toLowerCase().contains(q));
-    }).toList()
-      ..sort((a, b) {
-        if (_sortMode == 1) {
+    final list =
+        store.apps.where((a) {
+          if (q.isEmpty) return true;
+          return a.name.toLowerCase().contains(q) ||
+              a.format.toLowerCase().contains(q) ||
+              a.tags.any((t) => t.toLowerCase().contains(q));
+        }).toList()..sort((a, b) {
+          if (_sortMode == 1) {
+            return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          }
+          if (_sortMode == 2) {
+            return b.createdAt.compareTo(a.createdAt);
+          }
+          final byOpened = b.lastOpenedAt.compareTo(a.lastOpenedAt);
+          if (byOpened != 0) return byOpened;
           return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-        }
-        if (_sortMode == 2) {
-          return b.createdAt.compareTo(a.createdAt);
-        }
-        final byOpened = b.lastOpenedAt.compareTo(a.lastOpenedAt);
-        if (byOpened != 0) return byOpened;
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      });
+        });
     return list;
   }
 
@@ -125,19 +128,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Unified 32 MB intake cap (Stage-1 F1): an export-with-data of a
     // large app DB must be re-importable through every path.
     final knownSize = f.path != null ? await File(f.path!).length() : 0;
-    if (knownSize > 32 * 1024 * 1024) {
-      await _errorDialog('File too large',
-          'This file is larger than the 32 MB intake cap. Nothing was installed.');
+    if (knownSize > kMaxIntakeBytes) {
+      await _errorDialog(
+        'File too large',
+        'This file is larger than the 32 MB intake cap. Nothing was installed.',
+      );
       return;
     }
-    String text;
-    final bytes = await f.readAsBytes();
-    if (bytes.length > 32 * 1024 * 1024) {
-      await _errorDialog('File too large',
-          'This file is larger than the 32 MB intake cap. Nothing was installed.');
-      return;
+    // Streamed counted read (DS7-07): the cap is enforced DURING the
+    // read, never after materializing a potentially huge file.
+    final Uint8List bytes;
+    if (f.path != null) {
+      final out = BytesBuilder(copy: false);
+      var total = 0;
+      await for (final chunk in File(f.path!).openRead()) {
+        total += chunk.length;
+        if (total > kMaxIntakeBytes) {
+          await _errorDialog(
+            'File too large',
+            'This file is larger than the 32 MB intake cap. Nothing was installed.',
+          );
+          return;
+        }
+        out.add(chunk);
+      }
+      bytes = out.takeBytes();
+    } else {
+      bytes = await f.readAsBytes();
+      if (bytes.length > kMaxIntakeBytes) {
+        await _errorDialog(
+          'File too large',
+          'This file is larger than the 32 MB intake cap. Nothing was installed.',
+        );
+        return;
+      }
     }
-    text = utf8.decode(bytes, allowMalformed: true);
+    final text = utf8.decode(bytes, allowMalformed: true);
     await _importText(text, 'file: ${f.name}');
   }
 
@@ -154,10 +180,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                  'Paste the AI\'s whole reply here. Monofile cleans it '
-                  'automatically: its self-check notes, markdown fences, '
-                  'and any words before or after the file are removed. '
-                  'Only the app file is installed.'),
+                'Paste the AI\'s whole reply here. Monofile cleans it '
+                'automatically: its self-check notes, markdown fences, '
+                'and any words before or after the file are removed. '
+                'Only the app file is installed.',
+              ),
               const SizedBox(height: 12),
               Expanded(
                 child: TextField(
@@ -166,8 +193,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   expands: true,
                   autofocus: true,
                   decoration: const InputDecoration(
-                      hintText: 'Paste the complete app file from your AI…',
-                      border: OutlineInputBorder()),
+                    hintText: 'Paste the complete app file from your AI…',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
             ],
@@ -175,21 +203,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: controller,
             builder: (_, v, _) => FilledButton(
-                onPressed: v.text.trim().isEmpty
-                    ? null
-                    : () => Navigator.pop(ctx, controller.text),
-                child: const Text('Install app')),
+              onPressed: v.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, controller.text),
+              child: const Text('Check this app'),
+            ),
           ),
         ],
       ),
     );
-    if (text != null && text.length > 32 * 1024 * 1024 && mounted) {
-      await _errorDialog('Paste too large',
-          'That paste is larger than the 32 MB intake cap. Nothing was installed.');
+    controller.dispose();
+    // Byte-accurate cap (DS7-07): UTF-16 char count undercounts UTF-8
+    // bytes by up to 4x, so measure the encoded form.
+    if (text != null &&
+        (text.length > kMaxIntakeBytes ||
+            utf8.encode(text).length > kMaxIntakeBytes) &&
+        mounted) {
+      await _errorDialog(
+        'Paste too large',
+        'That paste is larger than the 32 MB intake cap. Nothing was installed.',
+      );
       return;
     }
     if (text != null && text.trim().isNotEmpty && mounted) {
@@ -203,13 +242,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const Center(
-        child: Column(
+      // Same surface treatment as the upgrade/rollback busy dialogs
+      // (V3-02/A5-9): theme-surface card, onSurface text — the former
+      // bare white-on-scrim label had no surface of its own.
+      builder: (_) => const AlertDialog(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             CircularProgressIndicator(),
             SizedBox(height: 16),
-            Text('Installing…', style: TextStyle(color: Colors.white)),
+            Text('Installing…'),
           ],
         ),
       ),
@@ -223,8 +265,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       } on FormatException catch (e) {
         if (mounted) {
           Navigator.pop(context);
-          await _errorDialog('This file\'s embedded data is corrupt.',
-              '${e.message}\nThe app was not installed. Ask the sender to re-export it.');
+          await _errorDialog(
+            'This file\'s embedded data is corrupt.',
+            '${e.message}\nThe app was not installed. Ask the sender to re-export it.',
+          );
         }
         return;
       }
@@ -241,12 +285,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (manifest != null && !minHostAllowed(manifest.minHost, kHostVersion)) {
         if (mounted) {
           Navigator.pop(context);
-          await _errorDialog('This app needs a newer Monofile.',
-              'It requires host version ${manifest.minHost} or newer; you have $kHostVersion. Update Monofile, then share the file again.');
+          await _errorDialog(
+            'This app needs a newer Monofile.',
+            'It requires Monofile version ${manifest.minHost} or newer; you have $kHostVersion. Update Monofile, then share the file again.',
+          );
         }
         return;
       }
-      final name = manifest?.name ??
+      final name =
+          manifest?.name ??
           header['Intent']?.split('\u2014').first.trim() ??
           titleOf(code) ??
           'Untitled app';
@@ -275,51 +322,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
           builder: (ctx) => AlertDialog(
             title: const Text('An app like this already exists'),
             content: Text(
-                'Existing: ${existing!.name} v${existing.version}\n'
-                'Source: ${existing.source} · first hash ${existing.contentHash.substring(0, 12)}…\n\n'
-                'New file from: $source\n'
-                'Hash: ${hash.substring(0, 12)}…\n\n'
-                'Upgrade replaces the code but keeps (and migrates) the existing database. Install as copy creates a separate app with its own database.'
-                '${existingById ? '' : '\n\nThis file matches by name only (no app-id match), so it is not treated as an upgrade of that app by default. Install as copy is recommended.'}'),
+              'Existing: ${existing!.name} v${existing.version}\n'
+              'Source: ${existing.source} · first hash ${existing.contentHash.substring(0, 12)}…\n\n'
+              'New file from: $source\n'
+              'Hash: ${hash.substring(0, 12)}…\n\n'
+              'Upgrade replaces the code but keeps (and migrates) the existing database. Install as copy creates a separate app with its own database.'
+              '${existingById ? '' : '\n\nThis file matches by name only (no app-id match), so it is not treated as an upgrade of that app by default. Install as copy is recommended.'}',
+            ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx, 'cancel'),
-                  child: const Text('Cancel')),
+                onPressed: () => Navigator.pop(ctx, 'cancel'),
+                child: const Text('Cancel'),
+              ),
               if (existingById)
                 TextButton(
-                    onPressed: () => Navigator.pop(ctx, 'copy'),
-                    child: const Text('Install as copy'))
+                  onPressed: () => Navigator.pop(ctx, 'copy'),
+                  child: const Text('Install as copy'),
+                )
               else
                 FilledButton(
-                    onPressed: () => Navigator.pop(ctx, 'copy'),
-                    child: const Text('Install as copy')),
+                  onPressed: () => Navigator.pop(ctx, 'copy'),
+                  child: const Text('Install as copy'),
+                ),
               if (existingById)
                 FilledButton(
-                    onPressed: () => Navigator.pop(ctx, 'upgrade'),
-                    child: const Text('Upgrade existing'))
+                  onPressed: () => Navigator.pop(ctx, 'upgrade'),
+                  child: const Text('Upgrade existing'),
+                )
               else
                 TextButton(
-                    onPressed: () => Navigator.pop(ctx, 'upgrade'),
-                    child: const Text('Upgrade existing')),
+                  onPressed: () => Navigator.pop(ctx, 'upgrade'),
+                  child: const Text('Upgrade existing'),
+                ),
             ],
           ),
         );
         if (choice == null || choice == 'cancel') return;
         if (choice == 'upgrade') {
-          await _upgrade(existing, code, manifest, source,
-              hasEmbeddedData: embedded != null);
+          await _upgrade(
+            existing,
+            code,
+            manifest,
+            source,
+            hasEmbeddedData: embedded != null,
+          );
           return;
         }
       }
       // Confirm-and-run sheet before first install (F3/G2, D36/D8):
       // nothing runs or persists until the user confirms what arrived.
       if (!mounted) return;
-      final perms = (manifest?.permissions ?? const <String>[])
-          .where((p) => p == 'notifications')
-          .toList();
-      final hosts = (manifest?.networkAllowlist ?? const <String>[])
-          .where(isValidHost)
-          .toList();
+      final perms = manifest?.declaredPermissions ?? const <String>[];
+      final hosts = manifest?.declaredHosts ?? const <String>[];
       final choice = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -331,7 +385,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${formatLabel(format.name)} · version ${manifest?.version ?? '1.0'}'),
+                Text(
+                  '${formatLabel(format.name)} · version ${manifest?.version ?? '1.0'}',
+                ),
                 if (embedded != null)
                   const Padding(
                     padding: EdgeInsets.only(top: 4),
@@ -339,11 +395,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 const SizedBox(height: 14),
                 if (perms.isEmpty)
-                  const Row(children: [
-                    Icon(Icons.shield_outlined, size: 20),
-                    SizedBox(width: 10),
-                    Expanded(child: Text('No permissions requested')),
-                  ])
+                  const Row(
+                    children: [
+                      Icon(Icons.shield_outlined, size: 20),
+                      SizedBox(width: 10),
+                      Expanded(child: Text('No permissions requested')),
+                    ],
+                  )
                 else
                   for (final p in perms)
                     Padding(
@@ -354,17 +412,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           const Icon(Icons.notifications_outlined, size: 20),
                           const SizedBox(width: 10),
                           Expanded(
-                              child: Text(
-                                  '${permissionLabel(p)}: this app may show system notifications')),
+                            child: Text(
+                              '${permissionLabel(p)}: this app may show system notifications',
+                            ),
+                          ),
                         ],
                       ),
                     ),
                 if (hosts.isEmpty)
-                  const Row(children: [
-                    Icon(Icons.wifi_off_outlined, size: 20),
-                    SizedBox(width: 10),
-                    Expanded(child: Text('No network access (fully offline)')),
-                  ])
+                  const Row(
+                    children: [
+                      Icon(Icons.wifi_off_outlined, size: 20),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text('No network access (fully offline)'),
+                      ),
+                    ],
+                  )
                 else
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -374,17 +438,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         const Icon(Icons.language, size: 20),
                         const SizedBox(width: 10),
                         Expanded(
-                            child: Text(
-                                'Contact ${hosts.join(', ')} to fetch this app\'s data and images')),
+                          child: Text(
+                            'Contact ${hosts.join(', ')} to fetch this app\'s data and images',
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 if (hosts.isNotEmpty)
                   const Text(
-                      'Denying network keeps the app offline; features that fetch data will be limited.'),
+                    'Denying network keeps the app offline; features that fetch data will be limited.',
+                  ),
                 const SizedBox(height: 12),
                 const Text(
-                    'Runs in its own sandbox with a private database. You can change permissions later beside the app in your library.'),
+                  'Runs in its own private space with its own database. You can change permissions later: tap ⋮ beside the app in your library, then Permissions.',
+                ),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   childrenPadding: EdgeInsets.zero,
@@ -392,14 +460,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   children: [
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: Text('Source: $source',
-                          style: Theme.of(ctx).textTheme.bodySmall),
+                      child: Text(
+                        'Source: $source',
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
                     ),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                          'File ID (tells versions of this app apart): ${hash.substring(0, 16)}…',
-                          style: Theme.of(ctx).textTheme.bodySmall),
+                        'File ID (tells versions of this app apart): ${hash.substring(0, 16)}…',
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
                     ),
                   ],
                 ),
@@ -408,44 +479,71 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
             if (perms.isNotEmpty || hosts.isNotEmpty)
               TextButton(
-                  onPressed: () => Navigator.pop(ctx, 'deny'),
-                  child: const Text('Install without permissions')),
+                onPressed: () => Navigator.pop(ctx, 'deny'),
+                child: const Text('Run without permissions'),
+              ),
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, 'approve'),
-                child: const Text('Install')),
+              onPressed: () => Navigator.pop(ctx, 'approve'),
+              child: const Text('Install and run'),
+            ),
           ],
         ),
       );
       if (choice == null) return;
-      await _installFresh(code, format, manifest, embedded, name, hash, source,
-          approvePermissions: choice == 'approve');
+      final created = await _installFresh(
+        code,
+        format,
+        manifest,
+        embedded,
+        name,
+        hash,
+        source,
+        approvePermissions: choice == 'approve',
+      );
+      // The sheet promised confirm-and-RUN (spec §3.1/AC-1): open the
+      // app now instead of stranding the user on "tap it to run".
+      if (mounted) {
+        unawaited(
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => RunnerScreen(store: store, app: created),
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted && Navigator.canPop(context)) Navigator.pop(context);
       if (mounted) {
         await _errorDialog(
-            isOutOfSpaceError(e) ? 'Not enough free space' : 'Install failed',
-            isOutOfSpaceError(e)
-                ? 'There is not enough free space to install this app. Free up some space, then share the file again. Nothing was installed.'
-                : 'This file could not be installed. It may be incomplete or not a Monofile app. Nothing was changed.\n\nDetails: ${logSafeLine(e)}');
+          isOutOfSpaceError(e) ? 'Not enough free space' : 'Install failed',
+          isOutOfSpaceError(e)
+              ? 'There is not enough free space to install this app. Free up some space, then share the file again. Nothing was installed.'
+              : 'This file could not be installed. It may be incomplete or not a Monofile app. Nothing was changed.\n\nDetails: ${logSafeLine(e)}',
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _installFresh(String code, AppFormat format, Manifest? manifest,
-      ExportData? embedded, String name, String hash, String source,
-      {bool approvePermissions = true}) async {
-    final declaredPerms = (manifest?.permissions ?? const <String>[])
-        .where((p) => p == 'notifications')
-        .toList();
-    final declaredHosts = (manifest?.networkAllowlist ?? const <String>[])
-        .where(isValidHost)
-        .toList();
+  Future<AppMeta> _installFresh(
+    String code,
+    AppFormat format,
+    Manifest? manifest,
+    ExportData? embedded,
+    String name,
+    String hash,
+    String source, {
+    bool approvePermissions = true,
+  }) async {
+    final declaredPerms = manifest?.declaredPermissions ?? const <String>[];
+    final declaredHosts = manifest?.declaredHosts ?? const <String>[];
     final meta = AppMeta(
       uuid: newUuid(),
       manifestId: manifest?.id,
@@ -465,7 +563,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await store.codeFile(meta).writeAsString(code);
     try {
       await store.installFreshDb(
-          meta, manifest, embedded?.bytes, embedded?.schemaVersion ?? 0);
+        meta,
+        manifest,
+        embedded?.bytes,
+        embedded?.schemaVersion ?? 0,
+      );
     } catch (_) {
       // No half-installed app dirs left behind on failure (R-12/F-12).
       try {
@@ -477,18 +579,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await store.save();
     if (mounted) {
       setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${meta.name} installed. Tap it to run.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${meta.name} installed.')));
     }
+    return meta;
   }
 
-  Future<void> _upgrade(AppMeta meta, String code, Manifest? manifest,
-      String source,
-      {bool hasEmbeddedData = false}) async {
+  Future<void> _upgrade(
+    AppMeta meta,
+    String code,
+    Manifest? manifest,
+    String source, {
+    bool hasEmbeddedData = false,
+  }) async {
     final newSchema = manifest?.schemaVersion ?? meta.schemaVersion;
     if (newSchema < meta.schemaVersion) {
-      await _errorDialog('Upgrade blocked',
-          'This file uses an older database version ($newSchema) than the installed app (${meta.schemaVersion}). Downgrades are not applied; your app is unchanged.');
+      await _errorDialog(
+        'Upgrade blocked',
+        'This file uses ${schemaLabel(newSchema)}, which is older than the installed app (${schemaLabel(meta.schemaVersion)}). Downgrades are not applied; your app is unchanged.',
+      );
       return;
     }
     final plan = manifest == null
@@ -497,111 +607,200 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (manifest != null &&
         newSchema > meta.schemaVersion &&
         !chainComplete(manifest.migrations, meta.schemaVersion, newSchema)) {
-      await _errorDialog('Upgrade blocked',
-          'The new file\'s migration chain is incomplete (must go from version ${meta.schemaVersion} to $newSchema without gaps). Your current app is unchanged.');
+      await _errorDialog(
+        'Upgrade blocked',
+        'The new file is missing a step needed to move your saved data from ${schemaLabel(meta.schemaVersion)} to ${schemaLabel(newSchema)}. Ask the AI that built this app to include the missing step, then share the file again. Your current app is unchanged.',
+      );
       return;
     }
     // Summary FIRST (UX-08): the user decides from the plan alone,
     // before any snapshot is taken. Deltas vs currently approved
     // permissions/hosts and the embedded-data caveat are shown here.
     final summary = migrationSummary(plan);
-    final newPerms = (manifest?.permissions ?? const <String>[])
-        .where((p) =>
-            p == 'notifications' &&
-            !meta.approvedPermissions.contains(p) &&
-            !meta.deniedPermissions.contains(p))
+    final newPerms = (manifest?.declaredPermissions ?? const <String>[])
+        .where(
+          (p) =>
+              !meta.approvedPermissions.contains(p) &&
+              !meta.deniedPermissions.contains(p),
+        )
         .toList();
-    final newHosts = (manifest?.networkAllowlist ?? const <String>[])
-        .where(isValidHost)
-        .where((h) =>
-            !meta.approvedHosts.contains(h) &&
-            !meta.deniedHosts.contains(h))
+    final newHosts = (manifest?.declaredHosts ?? const <String>[])
+        .where(
+          (h) =>
+              !meta.approvedHosts.contains(h) && !meta.deniedHosts.contains(h),
+        )
         .toList();
     // Stage-1 F12: approvals for capabilities the new file no longer
     // declares are pruned at apply time (and disclosed here).
-    final declaredPermSet = (manifest?.permissions ?? const <String>[])
-        .where((p) => p == 'notifications')
+    final declaredPermSet = (manifest?.declaredPermissions ?? const <String>[])
         .toSet();
-    final declaredHostSet = (manifest?.networkAllowlist ?? const <String>[])
-        .where(isValidHost)
+    final declaredHostSet = (manifest?.declaredHosts ?? const <String>[])
         .toSet();
-    final removedPerms =
-        meta.approvedPermissions.where((p) => !declaredPermSet.contains(p)).toList();
-    final removedHosts =
-        meta.approvedHosts.where((h) => !declaredHostSet.contains(h)).toList();
+    final removedPerms = meta.approvedPermissions
+        .where((p) => !declaredPermSet.contains(p))
+        .toList();
+    final removedHosts = meta.approvedHosts
+        .where((h) => !declaredHostSet.contains(h))
+        .toList();
     if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Upgrade ${meta.name}?'),
         content: Text(
-            '${plan.isEmpty ? 'Only the code changes. Your data stays as-is.' : 'What will change:\n${summary.map((s) => '• $s').join('\n')}'}'
-            '${newPerms.isEmpty && newHosts.isEmpty ? '' : '\n\nNew asks that will need your approval when the app next opens:\n${[...newPerms.map((p) => '• permission: $p'), ...newHosts.map((h) => '• network host: $h')].join('\n')}'}'
-            '${removedPerms.isEmpty && removedHosts.isEmpty ? '' : '\n\nCapabilities this file no longer declares will be turned off:\n${[...removedPerms.map((p) => '• permission: $p'), ...removedHosts.map((h) => '• network host: $h')].join('\n')}'}'
-            '${manifest == null && (meta.manifestId != null || meta.schemaVersion > 0) ? '\n\nNote: this file has no manifest, so its declared permissions and network access will be removed.' : ''}'
-            '${hasEmbeddedData ? '\n\nNote: data embedded in the new file will not be imported by an upgrade.' : ''}'
-            '\n\nA snapshot will be taken first; you can roll back from the app menu.'),
+          '${plan.isEmpty ? 'Only the code changes. Your saved data stays as-is.' : 'What will change:\n${summary.map((s) => '• $s').join('\n')}'}'
+          '${newPerms.isEmpty && newHosts.isEmpty ? '' : '\n\nNew in this update — you will be asked to approve these next, before anything is applied:\n${[...newPerms.map((p) => '• ${permissionLabel(p)}'), ...newHosts.map((h) => '• Network access to $h')].join('\n')}'}'
+          '${removedPerms.isEmpty && removedHosts.isEmpty ? '' : '\n\nCapabilities this file no longer declares will be turned off:\n${[...removedPerms.map((p) => '• ${permissionLabel(p)}'), ...removedHosts.map((h) => '• Network access to $h')].join('\n')}'}'
+          '${manifest == null && (meta.manifestId != null || meta.schemaVersion > 0) ? '\n\nNote: this file does not include a permission/network list, so its declared permissions and network access will be removed.' : ''}'
+          '${hasEmbeddedData ? '\n\nNote: data embedded in the new file will not be imported by an upgrade.' : ''}'
+          '\n\nA safety copy of your saved data will be taken first; you can roll back from the app menu.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Apply upgrade')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Apply upgrade'),
+          ),
         ],
       ),
     );
     if (ok != true) return;
     if (!mounted) return;
+    // One permission conversation (UX4-03): new asks are decided HERE,
+    // before Apply — not deferred to a third ask at next open. Each
+    // capability defaults to the manifest declaration (on).
+    final approvedNewPerms = <String>{...newPerms};
+    final approvedNewHosts = <String>{...newHosts};
+    if (newPerms.isNotEmpty || newHosts.isNotEmpty) {
+      final picked = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('New permissions in this update'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final p in newPerms)
+                    SwitchListTile(
+                      title: Text(permissionLabel(p)),
+                      subtitle: const Text(
+                        'This app may show system notifications',
+                      ),
+                      value: approvedNewPerms.contains(p),
+                      onChanged: (v) => setDialogState(() {
+                        v
+                            ? approvedNewPerms.add(p)
+                            : approvedNewPerms.remove(p);
+                      }),
+                    ),
+                  for (final h in newHosts)
+                    SwitchListTile(
+                      title: Text('Network access to $h'),
+                      subtitle: const Text(
+                        'This app may contact this host (https only)',
+                      ),
+                      value: approvedNewHosts.contains(h),
+                      onChanged: (v) => setDialogState(() {
+                        v
+                            ? approvedNewHosts.add(h)
+                            : approvedNewHosts.remove(h);
+                      }),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel upgrade'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Apply with these approvals'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (picked != true) return;
+    }
+    if (!mounted) return;
     // Crash-safe apply (Stage-1 F4): quiesce the bridge, snapshot
     // (pruned + integrity-verified inside takeSnapshot), migrate the
     // verified COPY, then swap db -> code -> meta with an intent
     // journal on disk so a kill mid-swap rolls back on next launch (D34).
-    store.quiesceApp(meta.uuid);
-    final stage = ValueNotifier<String>('Taking snapshot…');
+    // Quiesce (with in-flight drain) happens inside the try below,
+    // after the busy dialog is up, so the wait is visible (DS7-01).
+    final stage = ValueNotifier<String>(
+      'Making a safety copy of your saved data…',
+    );
     BuildContext? busyCtx;
-    unawaited(showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dctx) {
-        busyCtx = dctx;
-        return AlertDialog(
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: 16),
-              ValueListenableBuilder<String>(
-                valueListenable: stage,
-                builder: (_, v, _) => Text(v),
-              ),
-            ],
-          ),
-        );
-      },
-    ));
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dctx) {
+          busyCtx = dctx;
+          return AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                ValueListenableBuilder<String>(
+                  valueListenable: stage,
+                  builder: (_, v, _) => Text(v),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
     void closeBusy() {
       if (busyCtx != null && busyCtx!.mounted) {
         Navigator.of(busyCtx!).pop();
       }
     }
 
+    // Pre-mutation metadata snapshot: the catch path restores these
+    // fields before clearing the journal, so a failed save() after
+    // the swap can never stamp the new schema over the old DB
+    // (DS7-03 — formerly meta was left mutated in memory).
+    final preVersion = meta.version;
+    final preSchema = meta.schemaVersion;
+    final preManifestId = meta.manifestId;
+    final preFormat = meta.format;
+    final preLastOpened = meta.lastOpenedAt;
+    final preApprovedPerms = List<String>.of(meta.approvedPermissions);
+    final preApprovedHosts = List<String>.of(meta.approvedHosts);
+    final preDeniedPerms = List<String>.of(meta.deniedPermissions);
+    final preDeniedHosts = List<String>.of(meta.deniedHosts);
     File? migratedCopy;
     var swapped = false;
     String? snapshotPath;
     try {
+      await store.quiesceApp(meta.uuid); // drains in-flight bridge work
       final snapshot = await store.takeSnapshot(meta, 'preupgrade');
       snapshotPath = snapshot.path;
       if (plan.isNotEmpty) {
-        stage.value = 'Trial migration on a copy…';
-        migratedCopy =
-            File('${store.appDir(meta.uuid).path}/upgrade-copy.db');
-        final problems =
-            await store.applyMigrationsToCopy(snapshot, plan, migratedCopy);
+        stage.value = 'Checking the update on a copy…';
+        migratedCopy = File('${store.appDir(meta.uuid).path}/upgrade-copy.db');
+        final problems = await store.applyMigrationsToCopy(
+          snapshot,
+          plan,
+          migratedCopy,
+        );
         if (problems.isNotEmpty) {
           closeBusy();
-          await _errorDialog('Upgrade refused: nothing changed',
-              'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.');
+          await _errorDialog(
+            'Upgrade refused: nothing changed',
+            'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.',
+          );
           return;
         }
       }
@@ -621,11 +820,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ..manifestId = manifest?.id ?? meta.manifestId
         ..format = detectFormat(code).name
         ..lastOpenedAt = DateTime.now()
-        ..approvedPermissions = meta.approvedPermissions
-            .where(declaredPermSet.contains)
-            .toList()
-        ..approvedHosts =
-            meta.approvedHosts.where(declaredHostSet.contains).toList();
+        ..approvedPermissions = [
+          ...meta.approvedPermissions.where(declaredPermSet.contains),
+          ...approvedNewPerms.where(
+            (p) => !meta.approvedPermissions.contains(p),
+          ),
+        ]
+        ..deniedPermissions = [
+          ...meta.deniedPermissions,
+          ...newPerms.where((p) => !approvedNewPerms.contains(p)),
+        ]
+        ..approvedHosts = [
+          ...meta.approvedHosts.where(declaredHostSet.contains),
+          ...approvedNewHosts.where((h) => !meta.approvedHosts.contains(h)),
+        ]
+        ..deniedHosts = [
+          ...meta.deniedHosts,
+          ...newHosts.where((h) => !approvedNewHosts.contains(h)),
+        ];
       await store.save();
       await store.clearUpgradeIntent(meta);
     } catch (e) {
@@ -635,8 +847,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (snapshotPath != null) {
         try {
           final snap = File(snapshotPath);
-          final companion =
-              File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
+          final companion = File(
+            snap.path.replaceAll(RegExp(r'\.db$'), '.html'),
+          );
           await store.closeDb(meta.uuid);
           await store.replaceDbFile(snap, meta);
           if (await companion.exists()) {
@@ -645,6 +858,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
             await tmpCode.writeAsString(oldCode);
             await tmpCode.rename(store.codeFile(meta).path);
           }
+          // Restore pre-upgrade metadata BEFORE clearing the journal
+          // and re-save it, so in-memory/persisted meta matches the
+          // rolled-back files (DS7-03).
+          meta
+            ..version = preVersion
+            ..schemaVersion = preSchema
+            ..manifestId = preManifestId
+            ..format = preFormat
+            ..lastOpenedAt = preLastOpened
+            ..approvedPermissions = preApprovedPerms
+            ..approvedHosts = preApprovedHosts
+            ..deniedPermissions = preDeniedPerms
+            ..deniedHosts = preDeniedHosts;
+          try {
+            await store.save();
+          } catch (_) {}
           await store.clearUpgradeIntent(meta);
           restored = true;
         } catch (_) {}
@@ -652,16 +881,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       closeBusy();
       if (mounted) {
         await _errorDialog(
-            isOutOfSpaceError(e)
-                ? 'Not enough free space'
-                : (restored || !swapped
+          isOutOfSpaceError(e)
+              ? 'Not enough free space'
+              : (restored || !swapped
                     ? 'Upgrade failed: nothing changed'
                     : 'Upgrade failed'),
-            isOutOfSpaceError(e)
-                ? 'There is not enough free space to upgrade safely. Free up some space, then share the file again. Your app is unchanged.'
-                : restored
-                    ? 'The upgrade hit a problem and was rolled back. Your app and data are as they were.'
-                    : 'The upgrade was interrupted. Reopen Monofile and it will finish rolling back from the snapshot automatically; your app may be temporarily unavailable until then.');
+          isOutOfSpaceError(e)
+              ? 'There is not enough free space to upgrade safely. Free up some space, then share the file again. Your app is unchanged.'
+              : restored
+              ? 'The upgrade hit a problem and was rolled back. Your app and data are as they were.'
+              : 'The upgrade was interrupted. Reopen Monofile and it will finish rolling back from the snapshot automatically; your app may be temporarily unavailable until then.',
+        );
       }
       return;
     } finally {
@@ -679,7 +909,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${meta.name} upgraded. Data preserved.')));
+        SnackBar(content: Text('${meta.name} upgraded. Data preserved.')),
+      );
     }
   }
 
@@ -707,8 +938,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   title: const Text('Details'),
                   children: [
                     Align(
-                        alignment: Alignment.centerLeft,
-                        child: SelectableText(details)),
+                      alignment: Alignment.centerLeft,
+                      child: SelectableText(details),
+                    ),
                   ],
                 ),
             ],
@@ -716,28 +948,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         actions: [
           FilledButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('OK'))
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
         ],
       ),
     );
   }
 
-  Future<void> _export(AppMeta meta, {required bool withData}) async {
+  Future<bool> _export(AppMeta meta, {required bool withData}) async {
     try {
       final shared = await _exportInner(meta, withData: withData);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(shared
-                ? 'Exported ${meta.name}${withData ? ' with data' : ''}. Pick where to save it in the share sheet.'
-                : 'Share cancelled: nothing was saved outside the app.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              shared
+                  ? 'Exported ${meta.name}${withData ? ' with data' : ''}. Pick where to save it in the share sheet.'
+                  : 'Share cancelled: nothing was saved outside the app.',
+            ),
+          ),
+        );
       }
+      return shared;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(isOutOfSpaceError(e)
-                ? 'Export failed: not enough free space on this device.'
-                : 'Export failed: ${logSafeLine(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isOutOfSpaceError(e)
+                  ? 'Export failed: not enough free space on this device.'
+                  : 'Export failed: ${logSafeLine(e)}',
+            ),
+          ),
+        );
       }
+      return false;
     }
   }
 
@@ -746,6 +992,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String out;
     var mime = 'text/html';
     if (withData) {
+      // Backup honesty (DS7-06): an export larger than the intake cap
+      // can never be re-imported — and export is the ONLY backup path
+      // (Auto Backup excluded, D87). Refuse BEFORE snapshotting with a
+      // plain explanation instead of producing a dead file (worst
+      // case: "export then delete" trusting an un-restorable backup).
+      final dbF = store.dbFile(meta);
+      var projected = code.length;
+      if (await dbF.exists()) {
+        projected += ((await dbF.length()) * 4 / 3).ceil();
+        final wal = File('${dbF.path}-wal');
+        if (await wal.exists()) {
+          projected += ((await wal.length()) * 4 / 3).ceil();
+        }
+      }
+      if (projected + 1024 > kMaxIntakeBytes) {
+        throw const FormatException(
+          'This app\'s saved data is too large to export in one file (over the 32 MB limit another Monofile can open). Export code only, or free space inside the app first.',
+        );
+      }
       final snap = await store.takeSnapshot(meta, 'export');
       final bytes = await snap.readAsBytes();
       out = await encodeExportIsolated(
@@ -766,9 +1031,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final file = File('${dir.path}/$safe-$stamp.$ext');
     await file.writeAsString(out);
-    final result = await SharePlus.instance.share(ShareParams(
+    final result = await SharePlus.instance.share(
+      ShareParams(
         files: [XFile(file.path, mimeType: mime)],
-        text: '${meta.name} (Monofile export${withData ? ', with data' : ''})'));
+        text: '${meta.name} (Monofile export${withData ? ', with data' : ''})',
+      ),
+    );
     return result.status == ShareResultStatus.success;
   }
 
@@ -781,16 +1049,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
         content: TextField(
           controller: controller,
           decoration: const InputDecoration(
-              hintText: 'Separate tags with commas, e.g. health, work',
-              border: OutlineInputBorder()),
+            hintText: 'Separate tags with commas, e.g. health, work',
+            border: OutlineInputBorder(),
+          ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save'),
+          ),
         ],
       ),
     );
@@ -807,14 +1078,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Clear all tags?'),
           content: Text(
-              'This removes every tag from ${meta.name}. This cannot be undone.'),
+            'This removes every tag from ${meta.name}. This cannot be undone.',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Keep tags')),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep tags'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Clear tags')),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Clear tags'),
+            ),
           ],
         ),
       );
@@ -824,8 +1098,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await store.save();
     if (mounted) {
       setState(() {});
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Tags saved.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Tags saved.')));
     }
   }
 
@@ -834,17 +1109,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (snap == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No snapshot to roll back to.')));
+        const SnackBar(content: Text('No snapshot to roll back to.')),
+      );
       return;
     }
     // Companion code file is mandatory: without it rollback would pair
     // an old database with new code (R-06). Abort BEFORE touching data.
-    final companion =
-        File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
+    final companion = File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
     if (!await companion.exists()) {
       if (!mounted) return;
-      await _errorDialog('Roll back unavailable',
-          'This snapshot has no saved app code, so rolling back safely is not possible. Your app and data are unchanged.');
+      await _errorDialog(
+        'Roll back unavailable',
+        'This snapshot has no saved app code, so rolling back safely is not possible. Your app and data are unchanged.',
+      );
       return;
     }
     // Never roll back onto a corrupt snapshot (Stage-1 F3): verify the
@@ -852,8 +1129,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final snapProblems = await store.fileIntegrityProblems(snap);
     if (snapProblems.isNotEmpty) {
       if (!mounted) return;
-      await _errorDialog('Roll back unavailable',
-          'This snapshot failed its integrity check (${snapProblems.first}), so rolling back to it could lose data. Your app is unchanged.');
+      await _errorDialog(
+        'Roll back unavailable',
+        'This snapshot failed its integrity check (${snapProblems.first}), so rolling back to it could lose data. Your app is unchanged.',
+      );
       return;
     }
     if (!mounted) return;
@@ -865,39 +1144,48 @@ class _LibraryScreenState extends State<LibraryScreen> {
       builder: (ctx) => AlertDialog(
         title: Text('Roll back ${meta.name}?'),
         content: Text(
-            'This restores the snapshot from $whenText (saved-data version ${store.snapshotSchema(snap)}), taken before the last upgrade. Both app code and data return to that point; changes since then will be lost.'),
+          'This restores the snapshot from $whenText (saved-data version ${store.snapshotSchema(snap)}), taken before the last upgrade. Both app code and data return to that point; changes since then will be lost.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Roll back')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Roll back'),
+          ),
         ],
       ),
     );
     if (ok != true || !mounted) return;
     // Busy indicator during the restore copy (UX-22).
     BuildContext? busyCtx;
-    unawaited(showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dctx) {
-        busyCtx = dctx;
-        return const AlertDialog(
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('Rolling back…'),
-            ],
-          ),
-        );
-      },
-    ));
-    store.quiesceApp(meta.uuid);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dctx) {
+          busyCtx = dctx;
+          return const AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Rolling back…'),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    final rbPreVersion = meta.version;
+    final rbPreSchema = meta.schemaVersion;
+    final rbPreManifestId = meta.manifestId;
+    final rbPreFormat = meta.format;
     try {
+      await store.quiesceApp(meta.uuid); // drains in-flight bridge work
       // Same intent journal as upgrades (Stage-1 F4): a kill mid-restore
       // reconciles to this exact snapshot on next launch.
       await store.writeUpgradeIntent(meta, snap.path);
@@ -918,12 +1206,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await store.save();
       await store.clearUpgradeIntent(meta);
     } catch (e) {
+      // Restore pre-rollback meta in memory; the retained journal
+      // reconciles files+meta from its recorded snapshot at next
+      // launch if this restore also failed partway (DS7-03 shape).
+      meta
+        ..version = rbPreVersion
+        ..schemaVersion = rbPreSchema
+        ..manifestId = rbPreManifestId
+        ..format = rbPreFormat;
       if (busyCtx != null && busyCtx!.mounted) {
         Navigator.of(busyCtx!).pop();
       }
       if (mounted) {
-        await _errorDialog('Roll back failed',
-            'The restore hit a problem. Your app may be unchanged; reopening Monofile will finish the roll back from the snapshot automatically.\n\nDetails: ${logSafeLine(e)}');
+        await _errorDialog(
+          'Roll back failed',
+          'The restore hit a problem. Your app may be unchanged; reopening Monofile will finish the roll back from the snapshot automatically.\n\nDetails: ${logSafeLine(e)}',
+        );
       }
       return;
     } finally {
@@ -934,8 +1232,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     if (mounted) {
       setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${meta.name} rolled back.')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${meta.name} rolled back.')));
     }
   }
 
@@ -948,12 +1247,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       manifest = parseManifest(await store.codeFile(meta).readAsString());
     } catch (_) {}
-    final declaredPerms = (manifest?.permissions ?? const <String>[])
-        .where((p) => p == 'notifications')
-        .toList();
-    final declaredHosts = (manifest?.networkAllowlist ?? const <String>[])
-        .where(isValidHost)
-        .toList();
+    final declaredPerms = manifest?.declaredPermissions ?? const <String>[];
+    final declaredHosts = manifest?.declaredHosts ?? const <String>[];
     final allPerms = <String>{
       ...declaredPerms,
       ...meta.approvedPermissions,
@@ -984,66 +1279,82 @@ class _LibraryScreenState extends State<LibraryScreen> {
               children: [
                 if (allPerms.isEmpty && allHosts.isEmpty)
                   const Text(
-                      'This app asks for no permissions and runs fully offline.'),
-                ...allPerms.map((p) => SwitchListTile(
-                      title: Text(p == 'notifications'
-                          ? 'Notifications'
-                          : p),
-                      subtitle: Text(meta.approvedPermissions.contains(p)
+                    'This app asks for no permissions and runs fully offline.',
+                  ),
+                ...allPerms.map(
+                  (p) => SwitchListTile(
+                    title: Text(p == 'notifications' ? 'Notifications' : p),
+                    subtitle: Text(
+                      meta.approvedPermissions.contains(p)
                           ? 'Allowed: this app may show system notifications.'
-                          : 'Denied: notifications from this app are blocked.'),
-                      value: meta.approvedPermissions.contains(p),
-                      onChanged: (v) async {
-                        if (v) {
-                          meta.approvedPermissions = {
-                            ...meta.approvedPermissions,
-                            p
-                          }.toList();
-                          meta.deniedPermissions =
-                              meta.deniedPermissions.where((x) => x != p).toList();
-                        } else {
-                          meta.approvedPermissions =
-                              meta.approvedPermissions.where((x) => x != p).toList();
-                          meta.deniedPermissions = {
-                            ...meta.deniedPermissions,
-                            p
-                          }.toList();
-                        }
-                        await apply();
-                        setLocal(() {});
-                      },
-                    )),
-                ...allHosts.map((h) => SwitchListTile(
-                      title: Text('Network: $h'),
-                      subtitle: Text(meta.approvedHosts.contains(h)
+                          : 'Denied: notifications from this app are blocked.',
+                    ),
+                    value: meta.approvedPermissions.contains(p),
+                    onChanged: (v) async {
+                      if (v) {
+                        meta.approvedPermissions = {
+                          ...meta.approvedPermissions,
+                          p,
+                        }.toList();
+                        meta.deniedPermissions = meta.deniedPermissions
+                            .where((x) => x != p)
+                            .toList();
+                      } else {
+                        meta.approvedPermissions = meta.approvedPermissions
+                            .where((x) => x != p)
+                            .toList();
+                        meta.deniedPermissions = {
+                          ...meta.deniedPermissions,
+                          p,
+                        }.toList();
+                      }
+                      await apply();
+                      setLocal(() {});
+                    },
+                  ),
+                ),
+                ...allHosts.map(
+                  (h) => SwitchListTile(
+                    title: Text('Network: $h'),
+                    subtitle: Text(
+                      meta.approvedHosts.contains(h)
                           ? 'Allowed: this app may contact this host.'
-                          : 'Denied: contact with this host is blocked.'),
-                      value: meta.approvedHosts.contains(h),
-                      onChanged: (v) async {
-                        if (v) {
-                          meta.approvedHosts = {...meta.approvedHosts, h}.toList();
-                          meta.deniedHosts =
-                              meta.deniedHosts.where((x) => x != h).toList();
-                        } else {
-                          meta.approvedHosts =
-                              meta.approvedHosts.where((x) => x != h).toList();
-                          meta.deniedHosts = {...meta.deniedHosts, h}.toList();
-                        }
-                        await apply();
-                        setLocal(() {});
-                      },
-                    )),
+                          : 'Denied: contact with this host is blocked.',
+                    ),
+                    value: meta.approvedHosts.contains(h),
+                    onChanged: (v) async {
+                      if (v) {
+                        meta.approvedHosts = {
+                          ...meta.approvedHosts,
+                          h,
+                        }.toList();
+                        meta.deniedHosts = meta.deniedHosts
+                            .where((x) => x != h)
+                            .toList();
+                      } else {
+                        meta.approvedHosts = meta.approvedHosts
+                            .where((x) => x != h)
+                            .toList();
+                        meta.deniedHosts = {...meta.deniedHosts, h}.toList();
+                      }
+                      await apply();
+                      setLocal(() {});
+                    },
+                  ),
+                ),
                 const SizedBox(height: 8),
                 const Text(
-                    'Changes take effect the next time the app is opened. Denied features simply stop working; the app keeps running.',
-                    style: TextStyle(fontSize: 12)),
+                  'Changes take effect the next time the app is opened. Denied features simply stop working; the app keeps running.',
+                  style: TextStyle(fontSize: 12),
+                ),
               ],
             ),
           ),
           actions: [
             FilledButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Done')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
           ],
         ),
       ),
@@ -1063,33 +1374,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-                'This permanently deletes the app, its database, and all snapshots.'),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                  onPressed: () => Navigator.pop(ctx, 'export'),
-                  child: const Text('Export with data first')),
+              'This permanently deletes the app, its database, and all snapshots. You can undo this for a few seconds after deleting.',
             ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, 'export'),
+            child: const Text('Export with data first'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: scheme.error,
-                  foregroundColor: scheme.onError),
-              onPressed: () => Navigator.pop(ctx, 'delete'),
-              child: const Text('Delete app and its data')),
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, 'delete'),
+            child: const Text('Delete app and its data'),
+          ),
         ],
       ),
     );
     if (action == 'export') {
-      await _export(meta, withData: true);
-      // Offer the delete decision again instead of dead-ending (UX-09).
-      if (mounted) await _delete(meta);
+      final exported = await _export(meta, withData: true);
+      // Offer the delete decision again ONLY if the backup actually
+      // left the device (UX4-12/DS7-06): a cancelled or refused export
+      // must never funnel into deletion.
+      if (exported && mounted) await _delete(meta);
       return;
     }
     if (action != 'delete') return;
@@ -1099,46 +1413,72 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!mounted) return;
     setState(() {});
     var restored = false;
-    messenger.showSnackBar(SnackBar(
-      content: Text('Deleted ${meta.name}.'),
-      duration: const Duration(seconds: 5),
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () {
-          restored = true;
-          unawaited(store.unstageDelete(meta).then((_) {
-            if (mounted) setState(() {});
-          }));
-        },
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Deleted ${meta.name}.'),
+        // 15s (A5-2): a 5s window is not operable by TalkBack/switch
+        // scanning; purge follows at 16s. Amends D93's 5s (see D99).
+        duration: const Duration(seconds: 15),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            restored = true;
+            unawaited(
+              store.unstageDelete(meta).then((_) {
+                if (mounted) setState(() {});
+              }),
+            );
+          },
+        ),
       ),
-    ));
-    unawaited(Future<void>.delayed(const Duration(seconds: 6), () async {
-      if (!restored) await store.purgeAppDir(meta.uuid);
-    }));
+    );
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 16), () async {
+        if (!restored) await store.purgeAppDir(meta.uuid);
+      }),
+    );
   }
 
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
     final scheme = Theme.of(context).colorScheme;
-    final dir = store.snapshotsDir(a);
-    final hasSnapshot = dir.existsSync() &&
-        dir
-            .listSync()
-            .any((f) => f.path.contains('preupgrade-') && f.path.endsWith('.db'));
-    Row item(IconData icon, String label, [Color? color]) => Row(children: [
-          Icon(icon, color: color),
-          const SizedBox(width: 12),
-          Text(label, style: TextStyle(color: color)),
-        ]);
+    // Cached flag (PERF6-11): no sync directory IO while building a menu.
+    final hasSnapshot = a.hasSnapshot;
+    Row item(IconData icon, String label, [Color? color]) => Row(
+      children: [
+        Icon(icon, color: color),
+        const SizedBox(width: 12),
+        Text(label, style: TextStyle(color: color)),
+      ],
+    );
     return [
-      PopupMenuItem(value: 'export_data', child: item(Icons.upload_file, 'Export with data')),
-      PopupMenuItem(value: 'export_code', child: item(Icons.code, 'Export code only')),
-      PopupMenuItem(value: 'permissions', child: item(Icons.shield_outlined, 'Permissions')),
-      PopupMenuItem(value: 'tags', child: item(Icons.sell_outlined, 'Edit tags')),
       PopupMenuItem(
-          value: 'rollback',
-          enabled: hasSnapshot,
-          child: item(Icons.history, hasSnapshot ? 'Roll back database' : 'Roll back (no snapshot yet)')),
-      PopupMenuItem(value: 'delete', child: item(Icons.delete_outline, 'Delete app', scheme.error)),
+        value: 'export_data',
+        child: item(Icons.upload_file, 'Export with data'),
+      ),
+      PopupMenuItem(
+        value: 'export_code',
+        child: item(Icons.code, 'Export code only'),
+      ),
+      PopupMenuItem(
+        value: 'permissions',
+        child: item(Icons.shield_outlined, 'Permissions'),
+      ),
+      PopupMenuItem(
+        value: 'tags',
+        child: item(Icons.sell_outlined, 'Edit tags'),
+      ),
+      PopupMenuItem(
+        value: 'rollback',
+        enabled: hasSnapshot,
+        child: item(
+          Icons.history,
+          hasSnapshot ? 'Roll back database' : 'Roll back (no snapshot yet)',
+        ),
+      ),
+      PopupMenuItem(
+        value: 'delete',
+        child: item(Icons.delete_outline, 'Delete app', scheme.error),
+      ),
     ];
   }
 
@@ -1167,8 +1507,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (diff <= 0) return 'opened today';
     if (diff == 1) return 'opened yesterday';
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return 'opened ${d.day} ${months[d.month - 1]}';
   }
@@ -1210,14 +1560,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(13),
-          child: Image.file(store.thumbFile(a),
-              width: 52,
-              height: 52,
-              cacheWidth: 104,
-              cacheHeight: 104,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              errorBuilder: (_, _, _) => _initialTile(a)),
+          child: Image.file(
+            store.thumbFile(a),
+            width: 52,
+            height: 52,
+            cacheWidth: 104,
+            cacheHeight: 104,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            errorBuilder: (_, _, _) => _initialTile(a),
+          ),
         ),
       );
     }
@@ -1238,9 +1590,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: Text(
         a.name.isEmpty ? '?' : a.name.characters.first.toUpperCase(),
         style: TextStyle(
-            color: scheme.onSecondaryContainer,
-            fontSize: 22,
-            fontWeight: FontWeight.w600),
+          color: scheme.onSecondaryContainer,
+          fontSize: 22,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }
@@ -1267,8 +1620,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             label: const Text('Builder'),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(
-                  builder: (_) => PromptKitScreen(store: store)),
+              MaterialPageRoute(builder: (_) => PromptKitScreen(store: store)),
             ),
           ),
         ],
@@ -1276,63 +1628,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
       body: Column(
         children: [
           if (store.apps.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: SearchBar(
-              hintText: 'Search apps and tags',
-              leading: const Icon(Icons.search),
-              trailing: [
-                if (_query.isNotEmpty)
-                  IconButton(
-                    icon: const Icon(Icons.clear),
-                    tooltip: 'Clear search',
-                    onPressed: () {
-                      _search.clear();
-                      setState(() => _query = '');
-                    },
-                  ),
-                PopupMenuButton<int>(
-                  icon: const Icon(Icons.sort),
-                  tooltip: 'Sort apps',
-                  initialValue: _sortMode,
-                  onSelected: (v) => setState(() => _sortMode = v),
-                  itemBuilder: (_) => [
-                    for (final (value, label) in const [
-                      (0, 'Recently opened'),
-                      (1, 'Name A-Z'),
-                      (2, 'Recently added'),
-                    ])
-                      PopupMenuItem(
-                        value: value,
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 24,
-                              child: value == _sortMode
-                                  ? const Icon(Icons.check, size: 18)
-                                  : null,
-                            ),
-                            Text(label),
-                          ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: SearchBar(
+                hintText: 'Search apps and tags',
+                leading: const Icon(Icons.search),
+                trailing: [
+                  if (_query.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Clear search',
+                      onPressed: () {
+                        _search.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+                  PopupMenuButton<int>(
+                    icon: const Icon(Icons.sort),
+                    tooltip: 'Sort apps',
+                    initialValue: _sortMode,
+                    onSelected: (v) => setState(() => _sortMode = v),
+                    itemBuilder: (_) => [
+                      for (final (value, label) in const [
+                        (0, 'Recently opened'),
+                        (1, 'Name A-Z'),
+                        (2, 'Recently added'),
+                      ])
+                        PopupMenuItem(
+                          value: value,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 24,
+                                child: value == _sortMode
+                                    ? const Icon(Icons.check, size: 18)
+                                    : null,
+                              ),
+                              Text(label),
+                            ],
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
-              controller: _search,
-              onChanged: (v) => setState(() => _query = v),
+                    ],
+                  ),
+                ],
+                controller: _search,
+                onChanged: (v) => setState(() => _query = v),
+              ),
             ),
-          ),
           // Version/offline reassurance shows in both states (Stage-2:
           // previously hidden exactly on first run).
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text('Monofile $kHostVersion · works fully offline',
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              child: Text(
+                'Monofile $kHostVersion · works fully offline',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
           ),
           if (store.apps.any((a) => a.tags.isNotEmpty))
@@ -1342,9 +1697,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 children: [
-                  for (final tag in {
-                    for (final a in store.apps) ...a.tags,
-                  })
+                  for (final tag in {for (final a in store.apps) ...a.tags})
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: FilterChip(
@@ -1375,31 +1728,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         children: [
                           Container(
                             decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .primaryContainer,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.primaryContainer,
                               shape: BoxShape.circle,
                             ),
                             padding: const EdgeInsets.all(20),
-                            child: Icon(Icons.folder_open,
-                                size: 40,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onPrimaryContainer),
+                            child: Icon(
+                              Icons.folder_open,
+                              size: 40,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onPrimaryContainer,
+                            ),
                           ),
                           const SizedBox(height: 16),
-                          Text('No apps yet',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .headlineSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600)),
+                          Text(
+                            'No apps yet',
+                            style: Theme.of(context).textTheme.headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
                           const SizedBox(height: 8),
-                          _emptyStep(1,
-                              'Copy a Monofile Builder prompt and describe your app idea right in the setup.'),
-                          _emptyStep(2,
-                              'Paste the prompt into any AI and send it.'),
-                          _emptyStep(3,
-                              'Paste the AI\'s reply back here: Monofile cleans it and installs only the app file.'),
+                          _emptyStep(
+                            1,
+                            'Copy a Monofile Builder prompt and describe your app idea right in the setup.',
+                          ),
+                          _emptyStep(
+                            2,
+                            'Paste the prompt into any AI and send it.',
+                          ),
+                          _emptyStep(
+                            3,
+                            'Paste the AI\'s reply back here: Monofile cleans it and installs only the app file.',
+                          ),
                           const SizedBox(height: 16),
                           FilledButton.icon(
                             icon: const Icon(Icons.auto_fix_high),
@@ -1407,8 +1768,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             onPressed: () => Navigator.push(
                               context,
                               MaterialPageRoute(
-                                  builder: (_) =>
-                                      PromptKitScreen(store: store)),
+                                builder: (_) => PromptKitScreen(store: store),
+                              ),
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -1432,29 +1793,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               padding: const EdgeInsets.all(16),
                               child: Column(
                                 children: [
-                                  const Text('Or try a real app first',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w600)),
+                                  const Text(
+                                    'Or try a real app first',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                   const SizedBox(height: 8),
                                   const Text(
-                                      'Example apps live in the Monofile Apps depository at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Download a file there, then open it here or share it into Monofile.',
-                                      textAlign: TextAlign.center),
+                                    'Example apps live in the Monofile Apps depository at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Download a file there, then open it here or share it into Monofile.',
+                                    textAlign: TextAlign.center,
+                                  ),
                                   const SizedBox(height: 12),
                                   TextButton.icon(
                                     icon: const Icon(Icons.link),
-                                    label:
-                                        const Text('Copy depository link'),
+                                    label: const Text('Copy depository link'),
                                     onPressed: () async {
-                                      final messenger =
-                                          ScaffoldMessenger.of(context);
+                                      final messenger = ScaffoldMessenger.of(
+                                        context,
+                                      );
                                       await Clipboard.setData(
-                                          const ClipboardData(
-                                              text:
-                                                  'https://github.com/jjjardev/monofile-apps'));
+                                        const ClipboardData(
+                                          text:
+                                              'https://github.com/jjjardev/monofile-apps',
+                                        ),
+                                      );
                                       if (!mounted) return;
-                                      messenger.showSnackBar(const SnackBar(
-                                          content:
-                                              Text('Depository link copied.')));
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Depository link copied.',
+                                          ),
+                                        ),
+                                      );
                                     },
                                   ),
                                 ],
@@ -1466,81 +1837,89 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   )
                 : visible.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.search_off,
-                                size: 40,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant),
-                            const SizedBox(height: 12),
-                            const Text('Nothing matches your search.'),
-                            TextButton(
-                              onPressed: () {
-                                _search.clear();
-                                setState(() => _query = '');
-                              },
-                              child: const Text('Clear search'),
-                            ),
-                          ],
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.search_off,
+                          size: 40,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
-                      )
-                    : ListView.builder(
-                        itemCount: visible.length,
-                        itemBuilder: (ctx, i) {
-                          final a = visible[i];
-                          return ListTile(
-                            leading: ExcludeSemantics(child: _thumb(a)),
-                            title: Text(a.name),
-                            subtitle: Text(
-                                'v${a.version} · ${formatLabel(a.format)} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis),
-                            trailing: PopupMenuButton<String>(
-                              tooltip: 'App options',
-                              onSelected: (v) => _onAppAction(a, v),
-                              itemBuilder: (_) => _appMenuItems(a),
+                        const SizedBox(height: 12),
+                        const Text('Nothing matches your search.'),
+                        TextButton(
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _query = '');
+                          },
+                          child: const Text('Clear search'),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (ctx, i) {
+                      final a = visible[i];
+                      return ListTile(
+                        leading: ExcludeSemantics(child: _thumb(a)),
+                        title: Text(a.name),
+                        subtitle: Text(
+                          'v${a.version} · ${formatLabel(a.format)} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: PopupMenuButton<String>(
+                          tooltip: 'App options',
+                          onSelected: (v) => _onAppAction(a, v),
+                          itemBuilder: (_) => _appMenuItems(a),
+                        ),
+                        onTap: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  RunnerScreen(store: store, app: a),
                             ),
-                            onTap: () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                    builder: (_) => RunnerScreen(
-                                        store: store, app: a)),
-                              );
-                              if (mounted) setState(() {});
-                            },
                           );
+                          if (mounted) setState(() {});
                         },
-                      ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
       floatingActionButton: store.apps.isEmpty
           ? null
           : PopupMenuButton<String>(
-        tooltip: 'Add an app',
-        onSelected: (v) {
-          if (v == 'file') _importFromFile();
-          if (v == 'paste') _importFromPaste();
-        },
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'file', child: Text('Open .html/.py file')),
-          PopupMenuItem(value: 'paste', child: Text('Paste AI output')),
-        ],
-        child: SizedBox(
-          width: 56,
-          height: 56,
-          child: Card(
-            shape: const CircleBorder(),
-            color: Theme.of(context).colorScheme.primary,
-            child: Icon(Icons.add,
-                color: Theme.of(context).colorScheme.onPrimary, size: 28),
-          ),
-        ),
-      ),
+              tooltip: 'Add an app',
+              onSelected: (v) {
+                if (v == 'file') _importFromFile();
+                if (v == 'paste') _importFromPaste();
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'file',
+                  child: Text('Open .html/.py file'),
+                ),
+                PopupMenuItem(value: 'paste', child: Text('Paste AI output')),
+              ],
+              child: SizedBox(
+                width: 56,
+                height: 56,
+                child: Card(
+                  shape: const CircleBorder(),
+                  color: Theme.of(context).colorScheme.primary,
+                  child: Icon(
+                    Icons.add,
+                    color: Theme.of(context).colorScheme.onPrimary,
+                    size: 28,
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

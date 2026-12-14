@@ -215,8 +215,11 @@ void main() {
         const Migration(4, 'CREATE VIEW v AS SELECT * FROM t;'),
       ]).join(' ');
       expect(s, contains('WARNING: drops table users'));
-      expect(s, contains('Adds a trigger: trg'));
-      expect(s, contains('Adds a view: v'));
+      // DC-4 (UX4-04): indexes/triggers/views collapse to one grouped
+      // plain-language line instead of per-object jargon.
+      expect(s, contains('behind-the-scenes technical changes'));
+      expect(s, isNot(contains('Adds a trigger')));
+      expect(s, isNot(contains('Adds a view')));
     });
   });
 

@@ -32,13 +32,33 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
   try{ monofile._rawCall('log',{level:'info',message:'hybrid runtime script loaded'}); }catch(e){}
   var worker=null, pending=new Map(), seq=0, ready=null;
   var handlers={};
+  var lastProgress=Date.now(), netPending=new Map(), activeSession=null;
   function ensureWorker(){
     if(worker) return ready;
     try{ monofile._rawCall('log',{level:'info',message:'hybrid creating worker'}); }catch(e){}
+    activeSession='h'+Date.now()+'-'+Math.random().toString(36).slice(2);
     worker=new Worker('py-worker.mjs',{type:'module'});
+    // Hung-call watchdog (S8-05): the Dart-side watchdog keys on
+    // main-thread shim pings, which keep firing while the worker
+    // spins. Progress = bridge activity / call results; in-flight
+    // host-mediated net.* calls are exempt (they wait on the host).
+    setInterval(function(){
+      if(worker && pending.size>0 && netPending.size===0 && Date.now()-lastProgress>10000){
+        try{ monofile._rawCall('log',{level:'error',message:'python call timed out: 10s no progress; worker restarted'}); }catch(e){}
+        var old=pending; pending=new Map();
+        worker.terminate(); worker=null; ready=null;
+        old.forEach(function(pr){ pr.rej(new Error('python timed out (10s no progress)')); });
+      }
+    },1000);
     worker.onmessage=function(e){
       var d=e.data;
+      if(d.t==='bridge.req' && d.session!==undefined && d.session!==activeSession){
+        try{ monofile._rawCall('log',{level:'error',message:'dropped stale-session bridge.req'}); }catch(e){}
+        return;
+      }
       if(d.t==='bridge.req'){
+        lastProgress=Date.now();
+        if(String(d.method).indexOf('net.')===0) netPending.set(d.id,1);
         var method=d.method, args=d.args||{};
         var p;
         try{ var safe=method; if(args&&args.sql) safe+=' sql='+String(args.sql).replace(/'([^']|'')*'/g,"''").slice(0,120); else if(args) safe+=' keys='+Object.keys(args).join(','); monofile._rawCall('log',{level:'info',message:'bridge.req '+safe}); }catch(e){}
@@ -49,11 +69,12 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
         } else {
           p = monofile._rawCall('py.'+method,args);
         }
-        p.then(function(res){ worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res}); })
-         .catch(function(err){ worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)}); });
+        p.then(function(res){ netPending.delete(d.id); lastProgress=Date.now(); worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res}); })
+         .catch(function(err){ netPending.delete(d.id); lastProgress=Date.now(); worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)}); });
       } else if(d.t==='out'||d.t==='err'){
         try{ monofile._rawCall('log',{level:d.t==='err'?'error':'info',message:'python: '+d.s}); }catch(e){}
       } else if(d.t==='callres'){
+        lastProgress=Date.now();
         var pr=pending.get(d.id);
         if(pr){ pending.delete(d.id); if(d.ok) pr.res(d.result); else pr.rej(new Error(d.error||'python call failed')); }
       }
@@ -67,7 +88,7 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
     var orig=worker.onmessage;
     worker.onmessage=function(e){ if(e.data.t==='ready'){ worker.__ready=true; } orig(e); };
     worker.onerror=function(ev){ try{ monofile._rawCall('log',{level:'error',message:'hybrid worker error: '+(ev.message||ev.type)}); }catch(e){} };
-    worker.postMessage({t:'init',mode:'hybrid',code:blocks.join('\\n'),argv:[],stdin:''});
+    worker.postMessage({t:'init',mode:'hybrid',session:activeSession,code:blocks.join('\\n'),argv:[],stdin:''});
     return ready;
   }
   window.monofile.py = {
@@ -123,6 +144,7 @@ try {
 } catch (e) {}
 let py = null;
 let loadPromise = null;
+let sessionToken = null; // per-init relay identity (D55/S8-08)
 const pending = new Map();
 let seq = 0;
 let callChain = Promise.resolve();
@@ -142,7 +164,7 @@ function relay(method, args) {
   }
   return new Promise(function (res, rej) {
     pending.set(id, { res: res, rej: rej });
-    self.postMessage({ t: "bridge.req", id: id, method: method, args: plain });
+    self.postMessage({ t: "bridge.req", id: id, session: sessionToken, method: method, args: plain });
   });
 }
 const BOOTSTRAP = [
@@ -278,6 +300,7 @@ self.onmessage = async function (e) {
   }
   if (d.t !== "init") return;
   const t0 = Date.now();
+  sessionToken = d.session || null;
   const hb = setInterval(function () { self.postMessage({ t: "loading" }); }, 2000);
   try {
     if (!py) {
@@ -287,6 +310,14 @@ self.onmessage = async function (e) {
       py = await loadPromise;
     }
     clearInterval(hb);
+    // JS-global lockdown (D55/S8-13): Python must reach the network
+    // only via the host-mediated relay (monofile.net.*). Pyodide's js
+    // module would otherwise expose WorkerGlobalScope fetch/XHR/
+    // WebSocket directly, bypassing host allowlist/deadline/size
+    // guardrails. The relay itself uses postMessage, unaffected.
+    try { self.fetch = function () { throw new Error("network from Python is only via monofile.net.post"); }; } catch (e) {}
+    try { self.XMLHttpRequest = function () { throw new Error("network from Python is only via monofile.net.post"); }; } catch (e) {}
+    try { self.WebSocket = function () { throw new Error("network from Python is only via monofile.net.post"); }; } catch (e) {}
     // Per-run scratch isolation on the reused worker (D74): wipe
     // /scratch recursively (Stage-1 F13; the old two-level wipe leaked
     // nested dirs between one-shot runs).
@@ -309,9 +340,14 @@ self.onmessage = async function (e) {
     try {
       try { py.FS.mkdir("/scratch"); } catch (e) {}
       wipeDir("/scratch");
+      const leftovers = py.FS.readdir("/scratch").filter(function (n) { return n !== "." && n !== ".."; });
+      if (leftovers.length > 0) throw new Error("scratch wipe incomplete");
       py.FS.chdir("/scratch");
     } catch (e) {
-      self.postMessage({ t: "err", s: "warning: could not fully clear the scratch workspace\n" });
+      // Fail closed (D74/S8-08): running against a dirty scratch would
+      // leak the previous run's files into this one. The outer catch
+      // surfaces this as a failed run (exit 1).
+      throw new Error("could not clear the scratch workspace");
     }
     // Strip ANSI escape sequences so CLI output renders cleanly (D73):
     // full CSI/OSC forms, with a partial escape at a chunk boundary
@@ -440,11 +476,15 @@ button:disabled{opacity:.5}
  function log(level,msg){ try{ monofile._rawCall('log',{level:level,message:msg}); }catch(e){} }
   // First load can block the worker ~10s with no messages (heartbeat
  // timers queue behind WASM compile), so pre-ready grace is 30s.
+ var netPending=new Map(), sessionSeq=0, activeSession=0;
  function armWatchdog(){
    if(timer) clearTimeout(timer);
    timer=setTimeout(function(){
      var uiBox=document.getElementById('ui');
      if(uiBox && uiBox.children.length>0){ armWatchdog(); return; }
+     // In-flight host-mediated net.* calls wait on the host (up to
+     // its 120s timeout), not on worker progress (S8-07).
+     if(netPending.size>0){ armWatchdog(); return; }
      if(worker){ worker.terminate(); worker=null; }
      status.textContent='Stopped: no progress for 10 seconds.';
      log('error','python run stopped: 10s no-progress watchdog');
@@ -562,9 +602,14 @@ button:disabled{opacity:.5}
  }
  function ensureWorker(){
    if(worker) return;
+   activeSession=++sessionSeq;
    worker=new Worker('py-worker.mjs',{type:'module'});
    worker.onmessage=function(e){
      var d=e.data;
+     if(d.t==='bridge.req' && d.session!==undefined && d.session!==activeSession){
+       log('error','dropped stale-session bridge.req from an earlier run');
+       return;
+     }
       // Progress = ready/loading/bridge activity only. A tool printing
       // in a runaway loop emits out/err forever and must still trip
       // the 10s no-progress watchdog (R-15).
@@ -597,9 +642,12 @@ button:disabled{opacity:.5}
         }
       } else if(d.t==='bridge.req'){
        var handled = d.method.indexOf('ui.')===0 ? handleUi(d.method,d.args||{}) : null;
+       if(d.method.indexOf('net.')===0) netPending.set(d.id,1);
        (handled || monofile._rawCall('py.'+d.method,d.args)).then(function(res){
+         netPending.delete(d.id);
          worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res});
        }).catch(function(err){
+         netPending.delete(d.id);
          worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)});
        });
      } else if(d.t==='done'){
@@ -620,7 +668,7 @@ button:disabled{opacity:.5}
    status.textContent='Running...';
    ensureWorker();
    armWatchdog();
-   worker.postMessage({t:'init',code:code,
+   worker.postMessage({t:'init',session:activeSession,code:code,
      argv:splitArgs(document.getElementById('argv').value),
      stdin:document.getElementById('stdin').value,
       seedFiles:seedFile?[seedFile]:[]});
