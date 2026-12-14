@@ -706,6 +706,16 @@ class MonofileStore {
     }
     if (await f.exists()) await f.delete();
     final db = await dbFor(a);
+    // A schemaVersion of 0 WITH migrations present almost always means
+    // the value failed to parse as an int ("1.0" -> 0): fail loudly
+    // instead of silently installing with no tables (P5-08).
+    if (manifest != null &&
+        manifest.schemaVersion == 0 &&
+        manifest.migrations.isNotEmpty) {
+      throw const FormatException(
+        'Manifest schema version must be the highest migration number as a bare integer (got 0 with migrations present)',
+      );
+    }
     if (manifest != null && manifest.schemaVersion > 0) {
       if (!chainComplete(manifest.migrations, 0, manifest.schemaVersion)) {
         throw FormatException(
@@ -722,19 +732,61 @@ class MonofileStore {
 
   /// Sample rows for the Improve prompt (opt-in only, D32). Shape-only,
   /// capped at 3 rows per table, values truncated.
+  /// Schema-only dump (typed: types/PK/NOT NULL/DEFAULT/FK/indexes,
+  /// plus view/trigger definitions) for Improve/console prompts.
+  /// The host-internal `_monofile_kv` table is excluded — it is not
+  /// part of the app's schema and its rows are host settings.
   Future<String> sampleSchemaAndRows(
+    AppMeta a, {
+    bool includeRows = false,
+  }) async => (await schemaAndRows(a, includeRows: includeRows)).schema;
+
+  /// One-call schema (+ optional sample rows) so the Improve flow
+  /// never dumps twice (P6-04). Rows are capped at 3/table, values
+  /// truncated at 40 chars, as before.
+  Future<({String schema, String rows})> schemaAndRows(
     AppMeta a, {
     bool includeRows = false,
   }) async {
     final db = await dbFor(a);
     final tables = await db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_monofile_kv' ORDER BY name",
     );
     final buf = StringBuffer();
+    final rowsBuf = StringBuffer();
     for (final t in tables) {
       final name = t['name'].toString();
-      final cols = await db.rawQuery('PRAGMA table_info("$name")');
-      buf.writeln('TABLE $name (${cols.map((c) => c['name']).join(', ')})');
+      final cols = await db.rawQuery('PRAGMA table_xinfo("$name")');
+      final defs = cols
+          .map((c) {
+            final b = StringBuffer('${c['name']}');
+            final type = '${c['type'] ?? ''}'.trim();
+            if (type.isNotEmpty) b.write(' $type');
+            if (((c['pk'] as num?)?.toInt() ?? 0) > 0) {
+              b.write(' PRIMARY KEY');
+            }
+            if ((c['notnull'] as num?)?.toInt() == 1) b.write(' NOT NULL');
+            if (c['dflt_value'] != null) b.write(' DEFAULT ${c['dflt_value']}');
+            return b.toString();
+          })
+          .join(', ');
+      buf.writeln('TABLE $name ($defs)');
+      final fks = await db.rawQuery('PRAGMA foreign_key_list("$name")');
+      for (final fk in fks) {
+        buf.writeln(
+          '  FOREIGN KEY (${fk['from']}) REFERENCES ${fk['table']}(${fk['to']})',
+        );
+      }
+      final idxs = await db.rawQuery('PRAGMA index_list("$name")');
+      for (final ix in idxs) {
+        final iname = '${ix['name']}';
+        if (iname.startsWith('sqlite_autoindex')) continue;
+        final uniq = (ix['unique'] as num?)?.toInt() == 1 ? ' UNIQUE' : '';
+        final icols = await db
+            .rawQuery('PRAGMA index_xinfo("$iname")')
+            .then((rs) => rs.map((r) => '${r['name']}').join(', '));
+        buf.writeln('  INDEX $iname$uniq ($icols)');
+      }
       if (includeRows) {
         try {
           final rows = await db.rawQuery('SELECT * FROM "$name" LIMIT 3');
@@ -746,12 +798,19 @@ class MonofileStore {
                   return '${e.key}=$v';
                 })
                 .join(' ');
-            buf.writeln('  $cells');
+            rowsBuf.writeln('TABLE $name ROW: $cells');
           }
         } catch (_) {}
       }
     }
-    return buf.toString();
+    final others = await db.rawQuery(
+      "SELECT type, name, sql FROM sqlite_master WHERE type IN ('view', 'trigger') ORDER BY type, name",
+    );
+    for (final o in others) {
+      final sql = '${o['sql'] ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      buf.writeln('${o['type'].toString().toUpperCase()} ${o['name']}: $sql');
+    }
+    return (schema: buf.toString(), rows: rowsBuf.toString());
   }
 
   // --- Crash-safe upgrade journal (Stage-1 F4, D34 under kills) ---

@@ -85,6 +85,27 @@ String sanitizePythonDocument(String content) {
   // Cut a trailing markdown fence (```) and anything after it.
   final fenceIdx = body.indexWhere((l) => l.trimLeft().startsWith('```'));
   if (fenceIdx >= 0) body = body.sublist(0, fenceIdx);
+  // Strip trailing CHECK self-gate lines (bare or # comments): the
+  // Builder requires them after the file, but pasted whole they are a
+  // SyntaxError in Python (HTML gets the </html> strip for free).
+  // P7-07/P8-13: match the library's "self-check notes removed" promise.
+  final checkLine = RegExp(r'^\s*(#\s*)?CHECK\b');
+  // Scan from the last non-blank line backwards over CHECK lines;
+  // only when at least one is stripped do trailing blanks go too
+  // (otherwise preserve the file's exact ending — R-05).
+  var end = body.length;
+  while (end > 0 && body[end - 1].trim().isEmpty) {
+    end--;
+  }
+  var strippedCheck = false;
+  while (end > 0 && checkLine.hasMatch(body[end - 1])) {
+    end--;
+    strippedCheck = true;
+    while (end > 0 && body[end - 1].trim().isEmpty) {
+      end--;
+    }
+  }
+  if (strippedCheck) body = body.sublist(0, end);
   return body.join('\n');
 }
 

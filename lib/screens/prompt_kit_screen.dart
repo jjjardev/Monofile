@@ -259,6 +259,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       sampleRowsText: rowsText,
       schemaText: schemaText,
       changeRequest: changeRequest,
+      runtime: app.format,
     );
     if (!mounted) return;
     await _showPrompt('Improve ${app.name}', prompt);

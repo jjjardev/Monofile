@@ -30,6 +30,12 @@ class Manifest {
   final List<String> runtime;
   final List<String> permissions;
   final List<String> networkAllowlist;
+
+  /// Declared network mode as written in the file ('' when absent).
+  /// The host enforces the ALLOWLIST either way (P5-01); preserved
+  /// only so canonical re-serialization round-trips instead of
+  /// flipping every deny-mode manifest to "allowlist".
+  final String networkMode;
   final int schemaVersion;
   final List<Migration> migrations;
   const Manifest({
@@ -40,6 +46,7 @@ class Manifest {
     this.runtime = const [],
     this.permissions = const [],
     this.networkAllowlist = const [],
+    this.networkMode = '',
     this.schemaVersion = 0,
     this.migrations = const [],
   });
@@ -75,7 +82,12 @@ class Manifest {
     'minHost': minHost,
     'runtime': runtime,
     'permissions': permissions,
-    'network': {'mode': 'allowlist', 'allowlist': networkAllowlist},
+    'network': {
+      'mode': networkMode.isNotEmpty
+          ? networkMode
+          : (networkAllowlist.isEmpty ? 'deny' : 'allowlist'),
+      'allowlist': networkAllowlist,
+    },
     'schema': {
       'version': schemaVersion,
       'migrations': [
@@ -96,8 +108,11 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
   List<String> strList(Object? v) =>
       v is List ? v.map((e) => e.toString()).toList() : <String>[];
   final schemaVersion = schema?['version'];
+  final rawId = j['id']?.toString().trim();
   return Manifest(
-    id: j['id']?.toString(),
+    // Trimmed (P5-14): identity matching is exact; a stray space in
+    // the AI's id previously forked the app into a fresh empty DB.
+    id: (rawId == null || rawId.isEmpty) ? null : rawId,
     name: (j['name'] ?? 'Untitled app').toString(),
     version: (j['version'] ?? '1.0').toString(),
     minHost: (j['minHost'] ?? '1.0').toString(),
@@ -106,6 +121,9 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
     networkAllowlist: network is Map
         ? strList(network['allowlist']).map((e) => e.toLowerCase()).toList()
         : <String>[],
+    networkMode: network is Map
+        ? (network['mode']?.toString().trim().toLowerCase() ?? '')
+        : '',
     schemaVersion: schemaVersion is num
         ? schemaVersion.toInt()
         : int.tryParse(schemaVersion?.toString() ?? '') ?? 0,
@@ -176,7 +194,9 @@ Map<String, String> parseHeader(String content) {
     final m = RegExp(
       r'^\s*(?:<!--|#)?\s*([A-Za-z][A-Za-z0-9-]*):\s*(.+?)\s*(?:-->)?\s*$',
     ).firstMatch(line);
-    if (m != null) out[m.group(1)!] = m.group(2)!;
+    // First wins (P5-06): a later body/example line mentioning
+    // "Intent:" within the 8KB window must not overwrite the header.
+    if (m != null) out.putIfAbsent(m.group(1)!, () => m.group(2)!);
   }
   return out;
 }
@@ -191,8 +211,14 @@ String? titleOf(String content) {
 }
 
 /// Numeric dotted-version comparison with zero-padding.
-/// Returns true when [required] <= [host].
+/// Returns true when [required] <= [host]. A non-empty requirement
+/// with any non-numeric segment ("v2.0", "latest") is REFUSED
+/// (P5-15): it previously parsed as 0 and bypassed the gate.
 bool minHostAllowed(String required, String host) {
+  if (required.trim().isNotEmpty &&
+      required.split('.').any((s) => int.tryParse(s.trim()) == null)) {
+    return false;
+  }
   List<int> parts(String v) =>
       v.split('.').map((p) => int.tryParse(p.trim()) ?? 0).toList();
   final a = parts(required), b = parts(host);

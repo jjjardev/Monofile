@@ -176,6 +176,13 @@ Manifest syntheticManifestFor(AppMeta a) => Manifest(
   id: a.manifestId,
   name: a.name,
   version: a.version,
+  // Derived from the stored format (P6-02): an empty runtime list
+  // in a reconstructed manifest misled Improve prompts.
+  runtime: switch (a.format) {
+    'python' => const ['python'],
+    'hybrid' => const ['html', 'python'],
+    _ => const ['html'],
+  },
   schemaVersion: a.schemaVersion,
 );
 

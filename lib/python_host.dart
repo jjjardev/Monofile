@@ -83,10 +83,18 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
       var iv=setInterval(function(){
         if(worker.__ready){ clearInterval(iv); res(); }
       },50);
-      setTimeout(function(){ clearInterval(iv); rej(new Error('python runtime timed out')); },30000);
+      setTimeout(function(){
+        clearInterval(iv);
+        // Un-poison (P4-07): terminate + reset so the NEXT call retries
+        // a fresh worker instead of returning this rejected promise
+        // forever (previously only a page reload recovered).
+        try{ if(worker) worker.terminate(); }catch(e){}
+        worker=null; ready=null;
+        rej(new Error('python runtime timed out (30s startup)'));
+      },30000);
     });
     var orig=worker.onmessage;
-    worker.onmessage=function(e){ if(e.data.t==='ready'){ worker.__ready=true; } orig(e); };
+    worker.onmessage=function(e){ if(e.data.t==='ready'){ worker.__ready=true; worker.__blockError=e.data.blockError||null; } orig(e); };
     worker.onerror=function(ev){ try{ monofile._rawCall('log',{level:'error',message:'hybrid worker error: '+(ev.message||ev.type)}); }catch(e){} };
     worker.postMessage({t:'init',mode:'hybrid',session:activeSession,code:blocks.join('\\n'),argv:[],stdin:''});
     return ready;
@@ -94,6 +102,12 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
   window.monofile.py = {
     call: async function(name, args){
       await ensureWorker();
+      // Block-exec error surfaces on the FIRST call (P4-05): defs
+      // before the error line remain callable afterwards.
+      if(worker && worker.__blockError && !worker.__blockErrorSurfaced){
+        worker.__blockErrorSurfaced=true;
+        throw new Error('python block error: '+worker.__blockError);
+      }
       var id=++seq;
       return new Promise(function(res,rej){
         pending.set(id,{res:res,rej:rej});
@@ -400,12 +414,14 @@ self.onmessage = async function (e) {
     py.globals.set("_relay", relay);
     if (d.mode === "hybrid") {
       await py.runPythonAsync(HELPERS);
+      let blockError = null;
       try {
         await py.runPythonAsync("globals()['__name__'] = '__main__'\nexec(compile(_code_src, 'hybrid.py', 'exec'), globals())");
       } catch (e) {
-        self.postMessage({ t: "err", s: "python block error: " + String(e && e.message || e) });
+        blockError = String(e && e.message || e);
+        self.postMessage({ t: "err", s: "python block error: " + blockError });
       }
-      self.postMessage({ t: "ready", ms: Date.now() - t0 });
+      self.postMessage({ t: "ready", ms: Date.now() - t0, blockError: blockError });
       return;
     }
     self.postMessage({ t: "ready", ms: Date.now() - t0 });
@@ -478,12 +494,13 @@ button:disabled{opacity:.5}
  function log(level,msg){ try{ monofile._rawCall('log',{level:level,message:msg}); }catch(e){} }
   // First load can block the worker ~10s with no messages (heartbeat
  // timers queue behind WASM compile), so pre-ready grace is 30s.
- var netPending=new Map(), sessionSeq=0, activeSession=0;
+ var netPending=new Map(), sessionSeq=0, activeSession=0, uiPending=0;
  function armWatchdog(){
    if(timer) clearTimeout(timer);
    timer=setTimeout(function(){
-     var uiBox=document.getElementById('ui');
-     if(uiBox && uiBox.children.length>0){ armWatchdog(); return; }
+     // Exempt only while a BLOCKING ui dialog awaits the user
+     // (P3-13): a displayed table/chart must not shield a runaway.
+     if(uiPending>0){ armWatchdog(); return; }
      // In-flight host-mediated net.* calls wait on the host (up to
      // its 120s timeout), not on worker progress (S8-07).
      if(netPending.size>0){ armWatchdog(); return; }
@@ -560,7 +577,7 @@ button:disabled{opacity:.5}
      return new Promise(function(res){
        mkLabel(args.label||'Value','ui-field');
        var inp=document.createElement('input'); inp.type='range'; inp.id='ui-field';
-       inp.min=args.min||0; inp.max=args.max||100; inp.value=args.value||50;
+       inp.min=args.min||0; inp.max=args.max||100; inp.value=(args.value===undefined?50:args.value);
        var valOut=document.createElement('span'); valOut.textContent=String(inp.value);
        inp.oninput=function(){ valOut.textContent=String(inp.value); };
        var b=document.createElement('button'); b.className='primary'; b.textContent='OK';
@@ -645,11 +662,14 @@ button:disabled{opacity:.5}
       } else if(d.t==='bridge.req'){
        var handled = d.method.indexOf('ui.')===0 ? handleUi(d.method,d.args||{}) : null;
        if(d.method.indexOf('net.')===0) netPending.set(d.id,1);
+       var isBlockingUi = d.method==='ui.text_input'||d.method==='ui.button'||d.method==='ui.slider'||d.method==='ui.confirm';
+       if(isBlockingUi) uiPending++;
+       var doneUi=function(){ if(isBlockingUi) uiPending--; };
        (handled || monofile._rawCall('py.'+d.method,d.args)).then(function(res){
-         netPending.delete(d.id);
+         netPending.delete(d.id); doneUi();
          worker.postMessage({t:'bridge.res',id:d.id,ok:true,result:res});
        }).catch(function(err){
-         netPending.delete(d.id);
+         netPending.delete(d.id); doneUi();
          worker.postMessage({t:'bridge.res',id:d.id,ok:false,error:String(err&&err.message||err)});
        });
      } else if(d.t==='done'){

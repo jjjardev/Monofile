@@ -667,6 +667,38 @@ void main() {
         expect(p, contains('Monofile Builder'));
       }
     });
+    test('Stage-8: python CHECK-line strip + manifest contract (P5/P7)', () {
+      // Trailing CHECK lines (bare or #-comments) strip on paste;
+      // exact file endings otherwise preserved (R-05 test above).
+      expect(
+        sanitizePythonDocument(
+          'x = 1\nCHECK parses: PASS\n# CHECK y: FAIL\n',
+        ).startsWith('x = 1\nCHECK'),
+        isFalse,
+      );
+      expect(sanitizePythonDocument('x = 1\n'), 'x = 1\n');
+      // Non-numeric minHost segments are refused, not parsed as 0.
+      expect(minHostAllowed('v2.0', '1.3.0'), isFalse);
+      expect(minHostAllowed('1.10', '1.3.0'), isFalse);
+      expect(minHostAllowed('1.0', '1.3.0'), isTrue);
+      // Network mode round-trips (deny stays deny in canonical JSON).
+      final m = manifestFromMap({
+        'name': 'X',
+        'network': {'mode': 'deny', 'allowlist': <String>[]},
+      });
+      expect(m.toJson()['network'], {'mode': 'deny', 'allowlist': []});
+      final m2 = manifestFromMap({
+        'name': 'X',
+        'network': {
+          'mode': 'allowlist',
+          'allowlist': ['a.com'],
+        },
+      });
+      expect((m2.toJson()['network'] as Map)['mode'], 'allowlist');
+      // Header first-wins: later example lines cannot overwrite.
+      final h = parseHeader('<!-- Intent: First\nIntent: Second -->\n');
+      expect(h['Intent'], 'First');
+    });
     test('Stage-8 prompt contract: single-sourced rules (PK-03/04/06/12)', () {
       // One net contract everywhere it is taught (Python/Hybrid/Convert):
       // same positional order; Python spelling carries its defaults.

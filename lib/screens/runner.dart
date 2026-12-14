@@ -51,6 +51,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   // of rebuilding the whole scaffold (incl. the WebView widget) per
   // log flush.
   final ValueNotifier<int> _unreadErrors = ValueNotifier<int>(0);
+  bool _consoleTruncated = false;
   static final RegExp _newlineRe = RegExp(r'[\r\n]+');
   bool _consoleOpen = false;
   // Bumped on every log line so an open console sheet rebuilds live
@@ -410,7 +411,10 @@ class _RunnerScreenState extends State<RunnerScreen>
     final mm = stamp.minute.toString().padLeft(2, '0');
     final ss = stamp.second.toString().padLeft(2, '0');
     _console.add('[$hh:$mm:$ss] $line');
-    if (_console.length > 500) _console.removeAt(0);
+    if (_console.length > 500) {
+      _console.removeAt(0);
+      _consoleTruncated = true; // disclosed in copy-for-AI (P6-07)
+    }
     if (!_consoleOpen && _isErrorLine(line)) _pendingLogErrors++;
     if (!mounted) return;
     final now = DateTime.now();
@@ -1264,7 +1268,13 @@ class _RunnerScreenState extends State<RunnerScreen>
       'copy-for-AI dialog result: ${userMessage == null ? 'cancelled' : 'message=${userMessage.length} chars'}',
     );
     if (userMessage == null || !mounted) return;
-    final log = logOverride ?? _console.join('\n');
+    // "Full log" is the retained buffer (max 500 lines): disclose
+    // truncation instead of silently dropping the earliest lines (P6-07).
+    final log =
+        (logOverride ?? _console.join('\n')) +
+        (_consoleTruncated
+            ? '\n[earliest lines truncated — host keeps the most recent 500]'
+            : '');
     final String text;
     if (full) {
       final code = await widget.store.codeFile(app).readAsString();
@@ -1285,14 +1295,17 @@ class _RunnerScreenState extends State<RunnerScreen>
           schemaVersion: app.schemaVersion,
           schemaText: schemaText,
           changeRequest: userMessage,
+          runtime: app.format,
         ),
         consoleLog: log,
       );
     } else {
+      // Source version/schema from the parsed manifest when
+      // available (P6-09): metadata can drift from the file.
       text = buildConsolePromptLight(
         appName: app.name,
-        version: app.version,
-        schemaVersion: app.schemaVersion,
+        version: _manifest?.version ?? app.version,
+        schemaVersion: _manifest?.schemaVersion ?? app.schemaVersion,
         consoleLog: log,
         userMessage: userMessage,
       );

@@ -309,11 +309,50 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
         return;
       }
+      // Name resolution (P5-05): manifest name wins unless it is the
+      // parser's 'Untitled app' default; then <title>, then the
+      // Intent line (case-insensitive key, first segment only,
+      // truncated — a whole Intent sentence used to become the name
+      // and break identity matching).
+      final intent = header.entries
+          .where((e) => e.key.toLowerCase() == 'intent')
+          .firstOrNull
+          ?.value;
+      final intentName = intent == null
+          ? null
+          : (intent.split('\u2014').first.trim().length > 60
+                ? '${intent.split('\u2014').first.trim().substring(0, 60)}…'
+                : intent.split('\u2014').first.trim());
+      final manifestName = manifest?.name;
       final name =
-          manifest?.name ??
-          header['Intent']?.split('\u2014').first.trim() ??
-          titleOf(code) ??
-          'Untitled app';
+          (manifestName != null &&
+              manifestName.trim().isNotEmpty &&
+              manifestName != 'Untitled app')
+          ? manifestName
+          : (titleOf(code) ?? intentName ?? 'Untitled app');
+      // Header vs manifest drift note (P5-04): host reads manifest
+      // only; surface a mismatch instead of silently ignoring it.
+      final headerMismatches = <String>[];
+      if (manifest != null) {
+        String? h(String key) => header.entries
+            .where((e) => e.key.toLowerCase() == key)
+            .firstOrNull
+            ?.value
+            .trim();
+        if (h('app-id') != null &&
+            manifest.id != null &&
+            h('app-id')!.toLowerCase() != manifest.id!.toLowerCase()) {
+          headerMismatches.add('App-Id');
+        }
+        final hsv = int.tryParse(h('schema-version') ?? '');
+        if (hsv != null && hsv != manifest.schemaVersion) {
+          headerMismatches.add('Schema-Version');
+        }
+        if (h('minhost') != null &&
+            h('minhost')!.toLowerCase() != manifest.minHost.toLowerCase()) {
+          headerMismatches.add('MinHost');
+        }
+      }
       final hash = sha256.convert(utf8.encode(code)).toString();
       AppMeta? existing;
       var existingById = false;
@@ -321,7 +360,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // and must win over an earlier-listed name-only match.
       if (manifest?.id != null && manifest!.id!.isNotEmpty) {
         for (final a in store.apps) {
-          if (a.manifestId != null && a.manifestId == manifest.id) {
+          if (a.manifestId != null &&
+              a.manifestId!.toLowerCase() == manifest.id!.toLowerCase()) {
             existing = a;
             existingById = true;
             break;
@@ -465,6 +505,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 if (hosts.isNotEmpty)
                   const Text(
                     'Denying network keeps the app offline; features that fetch data will be limited.',
+                  ),
+                if ((manifest?.networkAllowlist.length ?? 0) > hosts.length)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: Text(
+                      '${(manifest?.networkAllowlist.length ?? 0) - hosts.length} declared host(s) were invalid and will be ignored (bare DNS names only — no IPs, ports, or URLs).',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                if (headerMismatches.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: Text(
+                      'Note: this file\'s header disagrees with its manifest (${headerMismatches.join(', ')}). Monofile uses the manifest.',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.error,
+                      ),
+                    ),
                   ),
                 const SizedBox(height: AppSpacing.md),
                 const Text(
