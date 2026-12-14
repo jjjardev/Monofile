@@ -17,6 +17,7 @@ import '../step_row.dart';
 import '../models.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
+import 'community_store_screen.dart';
 import 'history_screen.dart';
 import 'onboarding_screen.dart';
 import 'prompt_kit_screen.dart';
@@ -2850,8 +2851,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   ),
                                   const SizedBox(height: AppSpacing.md),
                                   FilledButton.icon(
+                                    icon: const Icon(Icons.storefront_outlined),
+                                    label: const Text('Browse example apps'),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => CommunityStoreScreen(
+                                          intake: widget.intake,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.sm),
+                                  OutlinedButton.icon(
                                     icon: const Icon(Icons.open_in_browser),
-                                    label: const Text('See example apps'),
+                                    label: const Text('Open in browser'),
                                     onPressed: () async {
                                       final messenger = ScaffoldMessenger.of(
                                         context,
@@ -2972,6 +2986,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onSelected: (v) {
                 if (v == 'file') _importFromFile();
                 if (v == 'paste') _importFromPaste();
+                if (v == 'store') {
+                  unawaited(
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            CommunityStoreScreen(intake: widget.intake),
+                      ),
+                    ),
+                  );
+                }
               },
               itemBuilder: (_) => const [
                 PopupMenuItem(
@@ -2979,6 +3004,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   child: Text('Open .html/.py file'),
                 ),
                 PopupMenuItem(value: 'paste', child: Text('Paste AI output')),
+                PopupMenuItem(
+                  value: 'store',
+                  child: Text('Browse example apps'),
+                ),
               ],
               child: SizedBox(
                 width: 56,
