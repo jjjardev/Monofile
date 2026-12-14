@@ -2,6 +2,54 @@
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-14
+
+Prompt-coherence round: an 8-agent swarm audited every Builder
+prompt against the runtime it describes; fixes below. Also closes
+the remaining Stage-8 evidence items (device-verified).
+
+### Fixed (prompts & runtime sync)
+- Hybrid example now actually runs: positional-array args (was
+  object spread = silent corruption), `js.register` documented,
+  complete hybrid mini-example with both-runtime manifest
+- Python prompts document `executemany`/`transaction()`, the
+  RuntimeError pattern, exact `ui.*` shapes, scratch/argv contracts;
+  JS-only `pickFile`/`exportText` no longer promised to Python
+- One net.post signature, one limits wording, one CHECK format and
+  one self-check list across all variants (were 3 divergent copies);
+  honest memory-cap wording (256 MB was never enforced)
+- Schema dump is typed (types/PK/NOT NULL/DEFAULT/FK/indexes/views/
+  triggers) and excludes the host `_monofile_kv` table
+- Hybrid ready-timeout no longer poisons the worker forever; block
+  errors surface on first call; CLI watchdog exempts only pending
+  blocking dialogs; slider value=0 honored
+- Python paste strips trailing CHECK lines (were a SyntaxError)
+- Manifest: network mode round-trips, id trimmed, non-numeric
+  `minHost` refused, header first-wins; intake warns on invalid
+  declared hosts and header/manifest mismatches
+- Export busy dialog could hang forever when sharing into Monofile
+  itself (now closes before the share sheet, bounded wait); intake
+  prefers shared file streams over caption text
+- `net.post` dials the DNS-validated IP (TLS SNI on the hostname),
+  closing the lookup/connect rebinding gap
+
+### Changed (Builder UX)
+- Convert tile/dialog no longer promise host-side data migration
+  (starts empty, stated plainly); picker is capped at 32 MB with
+  strict UTF-8, overwrite confirmation and honest counters
+- Python/Hybrid tiles state real first-load (~10 s) and stop limits;
+  placeholder warnings cover all three user slots and survive
+  copy/share exits; cancelled shares keep the preview
+- All em dashes removed from app source
+
+### Verification
+- PT-1 formal: 5 cold runs, tap-to-interactive median 516 ms
+- AC-8 device loop: export with data, share back into Monofile,
+  install-as-copy restores the embedded database exactly
+- S8-12/S8-13 probes executed on device (subframe handler is
+  token-gated; worker fetch stub throws, urllib blocked,
+  net.post https 200 / http blocked)
+
 ## [1.3.0] - 2026-12-14
 
 Stage-8 fix round from a 10-agent TAM swarm (architecture, debloat,
