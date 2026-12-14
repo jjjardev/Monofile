@@ -235,9 +235,28 @@ Gate receipts (main context, each batch):
   private ranges incl ::ffff:v4, CSP builders, synthetic manifest,
   kHostVersion↔pubspec, migrated-copy contents, multi-statement +
   trigger migrations, journal reconcile keep-on-failure)
-- Device receipts: see Stage-7 pass recorded below this addendum when
-  executed (cold launch, empty library, Builder, HTML example install+
-  run, Python fixture boot with py-asset loadhash stamps).
+- Device receipts (signed release APK installed over the existing
+  install, data preserved; uitap.py shots in the session evidence dir):
+  - Library: per-app menu labels ("App options for X"), About surface,
+    square FAB, persisted sort — all present in accessibility tree.
+  - HTML (Focus Board): tap→prepared 47ms, webview-created 797ms,
+    interactive (first rAF) 1432ms, onLoadStop 1491ms — single sample,
+    PT-1 <2s met on this run/device (formal multi-run metering still
+    owed per open loops).
+  - Python (CLI Smoke, fresh process): py-asset loadhash stamps
+    wasm 399ms / stdlib.zip 111ms (off-isolate SHA-256), run finished
+    exit 0 in 9.5s with bridge DB row written — first-load path;
+    steady-state remains the D86 reused-worker definition.
+  - Hybrid (Isekai Indexer): Python search through relay loads index
+    (24 entries, posters served from approved hosts); 1018-world DB
+    intact. Regression found+fixed during this pass: Chromium sends
+    Origin `monofile://` for worker module imports (gate widened,
+    URL check still binds uuid), and parameterized `LIMIT ?` is now
+    substituted with the clamped literal instead of rejected
+    (both device-verified; unit tests added).
+  - Intake: SEND-text intent → nutrition confirm sheet → "Install and
+    run" opens the app directly; delete flow shows Undo (15s window)
+    and purges after it (smoke app removed, library restored).
 
 Known residuals carried forward (see README Open loops): PT-1 formal
 metering, AC-2 beta, AC-8 device receipt, S8-12/S8-13 device probes,
