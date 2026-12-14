@@ -620,9 +620,12 @@ void main() {
 
   group('Monofile Builder prompt kit (D42-D51)', () {
     test('word budgets', () {
-      expect(wordCount(variantNewHtml()), lessThanOrEqualTo(1650));
-      expect(wordCount(variantNewPython()), lessThanOrEqualTo(1650));
-      expect(wordCount(variantHybrid()), lessThanOrEqualTo(1650));
+      // PT-3 tightened to the spec's ~1500 after the Stage-8 prompt
+      // swarm trimmed every New variant under it (measured:
+      // HTML ~1160, Python ~1425, Hybrid ~1500).
+      expect(wordCount(variantNewHtml()), lessThanOrEqualTo(1500));
+      expect(wordCount(variantNewPython()), lessThanOrEqualTo(1500));
+      expect(wordCount(variantHybrid()), lessThanOrEqualTo(1500));
     });
     test(
       'python tail carries a complete worked example + host limits (F-03/F-15)',
@@ -631,7 +634,10 @@ void main() {
         expect(py, contains('Complete mini example'));
         expect(py, contains('com.yourname.counter'));
         expect(py, contains('10 seconds'));
-        expect(py, contains('256 MB'));
+        // Honest limits (P3-01): 256 MB was never enforced (watchdog
+        // only, recorded deviation) — prompt must not claim a cap.
+        expect(py, contains('NO enforced'));
+        expect(py, isNot(contains('memory cap is 256 MB')));
         expect(variantHybrid(), contains('no pip imports'));
       },
     );
@@ -641,11 +647,103 @@ void main() {
         variantNewPython(),
         variantHybrid(),
         buildImprovePrompt(code: 'x', manifestJson: '{}', schemaVersion: 1),
+        buildConverterPrompt(sourceCode: '<html></html>'),
+        buildConsolePromptLight(
+          appName: 'A',
+          version: '1.0',
+          schemaVersion: 1,
+          consoleLog: 'x',
+        ),
+        buildConsolePromptFull(
+          improvePrompt: buildImprovePrompt(
+            code: 'x',
+            manifestJson: '{}',
+            schemaVersion: 1,
+          ),
+          consoleLog: 'x',
+        ),
       ]) {
         expect(p.contains('TAM'), isFalse);
         expect(p, contains('Monofile Builder'));
       }
     });
+    test('Stage-8 prompt contract: single-sourced rules (PK-03/04/06/12)', () {
+      // One net contract everywhere it is taught (Python/Hybrid/Convert):
+      // same positional order; Python spelling carries its defaults.
+      expect(
+        variantNewPython(),
+        contains("monofile.net.post(url, body='', headers=None"),
+      );
+      expect(
+        variantHybrid(),
+        contains('monofile.net.post(url, body, headers, timeout, method)'),
+      );
+      expect(
+        buildConverterPrompt(sourceCode: 'print(1)'),
+        contains('monofile.net.post'),
+      );
+      // Shared self-check verbatim in Improve, Convert, console-light;
+      // New variants carry the same five item lines in core §7.
+      const items = [
+        'Parses as one complete file',
+        'No undeclared network or permissions',
+        'Parameterized SQL only (? placeholders, no string-built SQL)',
+        'Migration preserves existing data (no dropped columns or rows)',
+        'Loading, empty and error states handled',
+      ];
+      final improve = buildImprovePrompt(
+        code: 'x',
+        manifestJson: '{}',
+        schemaVersion: 1,
+      );
+      final convert = buildConverterPrompt(sourceCode: '<html></html>');
+      final light = buildConsolePromptLight(
+        appName: 'A',
+        version: '1',
+        schemaVersion: 1,
+        consoleLog: 'x',
+      );
+      for (final p in [improve, convert, light, variantNewHtml()]) {
+        for (final item in items) {
+          expect(p, contains(item), reason: 'missing self-check: $item');
+        }
+        expect(p, contains('CHECK <item>: PASS'));
+      }
+      // Convert states each bridge rule once (bridgeReminder dropped).
+      final placeholders = '? placeholders'.allMatches(convert).length;
+      expect(placeholders, lessThanOrEqualTo(2));
+      // Python-only APIs the prompts must document.
+      final py = variantNewPython();
+      expect(py, contains('executemany'));
+      expect(py, contains('monofile.transaction()'));
+      expect(py, contains('NO monofile.pickFile')); // JS-only (P7-04)
+      expect(py, contains('RuntimeError as e'));
+      expect(py, contains('/scratch'));
+      // Stamp present in every builder (PK-12).
+      for (final p in [
+        variantNewHtml(),
+        variantNewPython(),
+        variantHybrid(),
+        improve,
+        convert,
+        light,
+      ]) {
+        expect(p, contains(promptVersionStamp));
+      }
+      expect(promptVersionStamp, isNot(contains('host 1.0')));
+    });
+    test(
+      'Stage-8 prompt contract: hybrid array args + register (P7-01/02)',
+      () {
+        final h = variantHybrid();
+        expect(h, contains('monofile.py.call("add_item", [box.value])'));
+        expect(h, contains('monofile.js.register'));
+        expect(h, contains('"runtime":["html","python"]'));
+        expect(h, contains('INSERT INTO items(title)'));
+        expect(h, isNot(contains('argsObject')));
+        expect(h, isNot(contains('items(name)')));
+      },
+    );
     test('improve prompt: schema by default, rows opt-in (D32)', () {
       final noRows = buildImprovePrompt(
         code: 'CODE',
