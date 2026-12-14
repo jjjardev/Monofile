@@ -234,7 +234,7 @@ class MainActivity : FlutterActivity() {
         // Unified 32 MB intake cap across picker/paste/share (Stage-1
         // F1) so export-with-data files re-import at real sizes while
         // the read stays bounded during streaming.
-        private const val MAX_INTAKE_BYTES = 32_000_000
+        private const val MAX_INTAKE_BYTES = 33_554_432
         private const val REQ_PERMISSION = 4211
         private const val REQ_NOTIFY = 4212
     }

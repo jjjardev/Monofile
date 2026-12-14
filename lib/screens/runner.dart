@@ -937,34 +937,8 @@ class _RunnerScreenState extends State<RunnerScreen>
       1,
       120,
     );
-    final client = HttpClient();
-    client.connectionTimeout = const Duration(seconds: 15);
-    client.findProxy = (_) => 'DIRECT';
-    // DNS pinning (S8-04): _hostAllowedForNet validated a lookup, but
-    // HttpClient would otherwise re-resolve at connect time — a
-    // TTL-0 rebinding answer could swap a public check result for a
-    // private dial. The factory re-resolves, keeps only public
-    // addresses, dials the validated IP, and presents the hostname
-    // for TLS SNI/cert verification via SecureSocket.secure(host:).
-    client.connectionFactory = (url, proxyHost, proxyPort) async {
-      if (proxyHost != null) {
-        throw SocketException('proxy not permitted for approved hosts');
-      }
-      final addrs = await InternetAddress.lookup(url.host);
-      final chosen = pickPublicAddress(addrs);
-      if (chosen == null) {
-        throw SocketException('no public address for ${url.host}');
-      }
-      final plain = await Socket.connect(
-        chosen,
-        url.port,
-        timeout: const Duration(seconds: 15),
-      );
-      final secure = await SecureSocket.secure(plain, host: url.host);
-      return ConnectionTask.fromSocket(Future<SecureSocket>.value(secure), () {
-        secure.destroy();
-      });
-    };
+    // DNS-pinned client (S8-04): see pinnedHttpClient in hosts.dart.
+    final client = pinnedHttpClient();
     var currentUri = uri;
     final deadline = DateTime.now().add(Duration(seconds: timeoutSecs));
     try {

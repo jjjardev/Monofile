@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
+import 'prefs.dart';
 
 /// Host-side store: library metadata JSON + per-app directories
 /// (code file, private SQLite db, snapshots). One writer connection per
@@ -82,29 +85,191 @@ class MonofileStore {
     return completer.future;
   }
 
-  /// Library sort preference (0 recent / 1 A-Z / 2 recently added),
-  /// persisted in prefs.json so the choice survives restarts (UX4-08).
-  int sortMode = 0;
+  // --- Prefs (v2, lib/prefs.dart) ---
+  // Serialized atomic saves: every setter updates memory first, then
+  // enqueues a whole-object write (the old saveSortMode rewrote the
+  // file with only {sortMode}, silently erasing any other key).
+  Prefs prefs = const Prefs();
+  final ValueNotifier<ThemeMode> themeModeNotifier = ValueNotifier<ThemeMode>(
+    ThemeMode.system,
+  );
+  List<CustomPrompt> customPrompts = [];
 
-  Future<void> _loadPrefs() async {
+  int get sortMode => prefs.sortMode;
+  Future<void> saveSortMode(int v) => setSortMode(v);
+
+  File get _prefsFile => File('${root.path}/prefs.json');
+  File get _customPromptsFile => File('${root.path}/custom_prompts.json');
+
+  Future<void> _prefsLock = Future<void>.value();
+  Future<void> _promptsLock = Future<void>.value();
+
+  Future<void> _copyToBakIfParses(File f) async {
     try {
-      final f = File('${root.path}/prefs.json');
-      if (await f.exists()) {
-        final j = jsonDecode(await f.readAsString());
-        if (j is Map && j['sortMode'] is num) {
-          sortMode = (j['sortMode'] as num).toInt().clamp(0, 2);
-        }
-      }
+      final j = jsonDecode(await f.readAsString());
+      if (j is Map || j is List) await f.copy('${f.path}.bak');
     } catch (_) {}
   }
 
-  Future<void> saveSortMode(int v) async {
-    sortMode = v;
+  Future<void> _enqueuePrefsSave() {
+    final completer = Completer<void>();
+    _prefsLock = _prefsLock.then((_) async {
+      try {
+        await _copyToBakIfParses(_prefsFile);
+        await _writeFileAtomic(_prefsFile, jsonEncode(prefs.toJson()));
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> setSortMode(int v) async {
+    prefs = prefs.copyWith(sortMode: v.clamp(0, 2));
     try {
-      await File(
-        '${root.path}/prefs.json',
-      ).writeAsString(jsonEncode({'sortMode': v}));
+      await _enqueuePrefsSave();
     } catch (_) {}
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    prefs = prefs.copyWith(themeMode: mode);
+    themeModeNotifier.value = mode;
+    try {
+      await _enqueuePrefsSave();
+    } catch (_) {}
+  }
+
+  Future<void> setOnboardingDone(bool done) async {
+    prefs = prefs.copyWith(onboardingDone: done);
+    try {
+      await _enqueuePrefsSave();
+    } catch (_) {}
+  }
+
+  Future<void> setLastDesignThemeId(String? id) async {
+    prefs = prefs.copyWith(lastDesignThemeId: id);
+    try {
+      await _enqueuePrefsSave();
+    } catch (_) {}
+  }
+
+  Future<void> _loadPrefs() async {
+    try {
+      Prefs? loaded;
+      for (final candidate in [_prefsFile, File('${_prefsFile.path}.bak')]) {
+        try {
+          if (!await candidate.exists()) continue;
+          final j = jsonDecode(await candidate.readAsString());
+          if (j is Map) {
+            loaded = Prefs.fromJson(j.cast<String, dynamic>());
+            break;
+          }
+        } catch (_) {}
+      }
+      if (loaded != null) prefs = loaded;
+    } catch (_) {}
+    themeModeNotifier.value = prefs.themeMode;
+  }
+
+  /// Loads custom_prompts.json (missing/corrupt -> empty; per-entry
+  /// corrupt entries skipped, valid siblings kept). Never throws.
+  Future<void> loadCustomPrompts() async {
+    try {
+      List<CustomPrompt>? parse(File f) {
+        try {
+          final j = jsonDecode(f.readAsStringSync());
+          final list = j is Map ? j['prompts'] : j;
+          if (list is! List) return null;
+          final out = <CustomPrompt>[];
+          final seen = <String>{};
+          for (final e in list) {
+            try {
+              final p = CustomPrompt.fromJson(
+                (e as Map).cast<String, dynamic>(),
+              );
+              if (seen.add(p.id) && out.length < CustomPrompt.maxPrompts) {
+                out.add(p);
+              }
+            } catch (_) {}
+          }
+          return out;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final loaded =
+          parse(_customPromptsFile) ??
+          parse(File('${_customPromptsFile.path}.bak'));
+      if (loaded != null) customPrompts = loaded;
+    } catch (_) {}
+  }
+
+  Future<bool> saveCustomPrompts() {
+    final completer = Completer<bool>();
+    _promptsLock = _promptsLock.then((_) async {
+      try {
+        await _copyToBakIfParses(_customPromptsFile);
+        await _writeFileAtomic(
+          _customPromptsFile,
+          jsonEncode({
+            'version': 1,
+            'prompts': customPrompts.map((p) => p.toJson()).toList(),
+          }),
+        );
+        completer.complete(true);
+      } catch (_) {
+        completer.complete(false);
+      }
+    });
+    return completer.future;
+  }
+
+  /// Validates caps; stamps updatedAtMs. Returns false without
+  /// mutating when invalid or (for a new id) at the prompt cap.
+  Future<bool> upsertCustomPrompt(CustomPrompt p) async {
+    final name = p.name.trim();
+    final isNew = !customPrompts.any((e) => e.id == p.id);
+    if (name.isEmpty ||
+        name.length > CustomPrompt.maxNameChars ||
+        p.body.trim().isEmpty ||
+        p.body.length > CustomPrompt.maxBodyChars ||
+        (isNew && customPrompts.length >= CustomPrompt.maxPrompts)) {
+      return false;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final stamped = CustomPrompt(
+      id: p.id,
+      name: name,
+      body: p.body,
+      createdAtMs: p.createdAtMs == 0 ? now : p.createdAtMs,
+      updatedAtMs: now,
+    );
+    final idx = customPrompts.indexWhere((e) => e.id == p.id);
+    if (idx >= 0) {
+      customPrompts[idx] = stamped;
+    } else {
+      customPrompts.add(stamped);
+    }
+    return saveCustomPrompts();
+  }
+
+  Future<bool> deleteCustomPrompt(String id) async {
+    final before = customPrompts.length;
+    customPrompts.removeWhere((p) => p.id == id);
+    if (customPrompts.length == before) return false;
+    return saveCustomPrompts();
+  }
+
+  static String newCustomPromptId() {
+    final r = Random.secure();
+    final b = List<int>.generate(16, (_) => r.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x0f) | 0x80;
+    final hex = b.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   Directory get root => _root!;
@@ -117,6 +282,10 @@ class MonofileStore {
     final docs = await getApplicationDocumentsDirectory();
     _root = Directory('${docs.path}/monofile');
     await root.create(recursive: true);
+    // Prefs first (before library load/reconcile): theme mode must be
+    // seeded before the first frame to avoid a brightness flash.
+    await _loadPrefs();
+    await loadCustomPrompts();
     if (await _libraryFile.exists()) {
       Future<List<AppMeta>?> tryLoad(File f) async {
         try {
@@ -170,7 +339,6 @@ class MonofileStore {
     // Crash-safe upgrade reconciliation (Stage-1 F4): finish rolling
     // back any upgrade that died mid-swap before touching anything else.
     await reconcileUpgradeIntents();
-    await _loadPrefs();
     await _sweepOrphans();
     await Future.wait(
       apps.map((a) async {

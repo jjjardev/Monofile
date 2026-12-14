@@ -172,7 +172,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     final text = utf8.decode(bytes, allowMalformed: true);
-    await _importText(text, 'file: ${f.name}');
+    if (text.trim().isEmpty) {
+      await _errorDialog(
+        'Empty file',
+        'That file has no text in it, so there is nothing to install.',
+      );
+      return;
+    }
+    // Enqueue through the notifier (INT-04): sequential with share
+    // intents, never dropped while another import is busy.
+    widget.intake.value = IntakePayload(text, 'file: ${f.name}');
   }
 
   Future<void> _importFromPaste() async {
@@ -241,7 +250,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     if (text != null && text.trim().isNotEmpty && mounted) {
-      await _importText(text, 'pasted');
+      widget.intake.value = IntakePayload(text, 'pasted');
     }
   }
 
@@ -1132,7 +1141,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       // plain explanation instead of producing a dead file (worst
       // case: "export then delete" trusting an un-restorable backup).
       final dbF = store.dbFile(meta);
-      var projected = code.length;
+      // UTF-8 bytes, not UTF-16 length (undercounts non-ASCII).
+      var projected = utf8.encode(code).length;
       if (await dbF.exists()) {
         projected += ((await dbF.length()) * 4 / 3).ceil();
         final wal = File('${dbF.path}-wal');

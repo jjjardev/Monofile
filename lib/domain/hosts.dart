@@ -65,6 +65,41 @@ InternetAddress? pickPublicAddress(List<InternetAddress> addrs) {
   return null;
 }
 
+/// HttpClient whose connections are DNS-pinned (S8-04): resolves,
+/// keeps only public addresses via [pickPublicAddress], dials the
+/// validated IP, and presents the hostname for TLS SNI/cert via
+/// SecureSocket.secure(host:). Proxies refused. Shared by the bridge
+/// net.post path (runner) and the community-store fetcher so the
+/// pinning exists in exactly one implementation.
+HttpClient pinnedHttpClient() {
+  final client = HttpClient();
+  client.connectionTimeout = const Duration(seconds: 15);
+  client.findProxy = (_) => 'DIRECT';
+  client.connectionFactory = (url, proxyHost, proxyPort) async {
+    if (proxyHost != null) {
+      throw SocketException('proxy not permitted for pinned hosts');
+    }
+    if (url.scheme != 'https') {
+      throw SocketException('pinned client is https-only');
+    }
+    final addrs = await InternetAddress.lookup(url.host);
+    final chosen = pickPublicAddress(addrs);
+    if (chosen == null) {
+      throw SocketException('no public address for ${url.host}');
+    }
+    final plain = await Socket.connect(
+      chosen,
+      url.port,
+      timeout: const Duration(seconds: 15),
+    );
+    final secure = await SecureSocket.secure(plain, host: url.host);
+    return ConnectionTask.fromSocket(Future<SecureSocket>.value(secure), () {
+      secure.destroy();
+    });
+  };
+  return client;
+}
+
 bool hostAllowed(String host, List<String> approved) {
   final h = host.toLowerCase();
   if (!isValidHost(h)) return false;
