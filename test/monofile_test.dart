@@ -397,6 +397,24 @@ void main() {
         isFalse,
       );
     });
+    test('Stage-8: pickPublicAddress skips private (S8-04 pinning)', () {
+      expect(
+        pickPublicAddress([
+          InternetAddress('10.0.0.5'),
+          InternetAddress('::ffff:127.0.0.1'),
+          InternetAddress('93.184.216.34'),
+        ])?.address,
+        '93.184.216.34',
+      );
+      expect(
+        pickPublicAddress([
+          InternetAddress('127.0.0.1'),
+          InternetAddress('::1'),
+        ]),
+        isNull,
+      );
+      expect(pickPublicAddress(const []), isNull);
+    });
     test('Stage-8: safeFileName + glossary fallbacks', () {
       expect(safeFileName('../etc/passwd'), 'passwd');
       expect(safeFileName(''), 'export.txt');

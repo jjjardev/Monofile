@@ -53,6 +53,18 @@ bool _isPrivateV4(List<int> b) {
 /// AND present (case-insensitively) in the approved list. The three
 /// former enforcers diverged - CSP re-filtered, the others trusted
 /// raw persisted values (S8-09).
+/// First public address in [addrs], or null when every resolved
+/// address is loopback/link-local/private/reserved. Used to pin the
+/// dialed IP to the validated lookup result (S8-04 TOCTOU): the
+/// connection factory dials exactly this address while TLS SNI/cert
+/// verification still uses the hostname.
+InternetAddress? pickPublicAddress(List<InternetAddress> addrs) {
+  for (final a in addrs) {
+    if (!a.isLoopback && !a.isLinkLocal && !isPrivateAddress(a)) return a;
+  }
+  return null;
+}
+
 bool hostAllowed(String host, List<String> approved) {
   final h = host.toLowerCase();
   if (!isValidHost(h)) return false;
