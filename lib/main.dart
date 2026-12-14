@@ -90,21 +90,24 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
     // Material You dynamic colour when the OS offers it, branded seed
     // fallback otherwise (Stage-2 design system).
     return DynamicColorBuilder(
-      builder: (lightDynamic, darkDynamic) => MaterialApp(
-        title: 'Monofile',
-        debugShowCheckedModeBanner: false,
-        // Harmonized (V3-04): wallpaper hue survives, but semantic
-        // roles stay anchored toward the brand hue instead of clashing.
-        theme: buildAppTheme(
-          Brightness.light,
-          dynamicScheme: lightDynamic?.harmonized(),
+      builder: (lightDynamic, darkDynamic) => ValueListenableBuilder<ThemeMode>(
+        valueListenable: widget.store.themeModeNotifier,
+        builder: (context, mode, _) => MaterialApp(
+          title: 'Monofile',
+          debugShowCheckedModeBanner: false,
+          // Harmonized (V3-04): wallpaper hue survives, but semantic
+          // roles stay anchored toward the brand hue instead of clashing.
+          theme: buildAppTheme(
+            Brightness.light,
+            dynamicScheme: lightDynamic?.harmonized(),
+          ),
+          darkTheme: buildAppTheme(
+            Brightness.dark,
+            dynamicScheme: darkDynamic?.harmonized(),
+          ),
+          themeMode: mode,
+          home: LibraryScreen(store: widget.store, intake: _intakePayload),
         ),
-        darkTheme: buildAppTheme(
-          Brightness.dark,
-          dynamicScheme: darkDynamic?.harmonized(),
-        ),
-        themeMode: ThemeMode.system,
-        home: LibraryScreen(store: widget.store, intake: _intakePayload),
       ),
     );
   }

@@ -557,14 +557,209 @@ String _ideaEnding(String idea) => _slotEnding(
   idea,
 );
 
-String variantNewHtml({String idea = ''}) =>
-    '$builderCore\n$htmlTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
+/// One selectable design theme for Builder prompts (lens 3 catalog).
+/// The fragment is prompt text only — it never touches host theming.
+class DesignTheme {
+  final String id;
+  final String label;
+  final String description;
+  final String fragment;
+  const DesignTheme({
+    required this.id,
+    required this.label,
+    required this.description,
+    required this.fragment,
+  });
+}
 
-String variantNewPython({String idea = ''}) =>
+const _a11yTail =
+    'Text contrast at least 4.5:1; controls at least 48px tall with visible focus.';
+
+const List<DesignTheme> designThemes = [
+  DesignTheme(
+    id: 'minimal-clean',
+    label: 'Minimal Clean',
+    description: 'Clean white, lots of breathing room; safe default for tools',
+    fragment:
+        'White background #FFFFFF, ink #111827 text, one restrained blue accent #2563EB. System sans, 16px body, generous 16-24px spacing, 10px radius cards with hairline borders and no shadows. Calm, uncluttered, work-focused. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'material-you',
+    label: 'Material You',
+    description: 'Soft rounded Android-style tonal colours',
+    fragment:
+        'Soft tonal lavender-grey surfaces, dark ink #1B1B24 text, purple #6750A4 primary, rounded 16-20px cards and pill buttons, clear elevation tiers. Friendly, rounded Android feel with dynamic-looking colour pairs (use this static palette). $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'retro-90s-web',
+    label: 'Retro 90s Web',
+    description: 'Silver desktop panels, bevelled buttons, navy headings',
+    fragment:
+        'Flat silver-grey #C0C0C0 panels, navy #000080 headings, black Arial/Times text, bevelled outset borders (inset fields), 2px radius, chunky padded buttons. Nostalgic desktop-web feel, no tiled background image. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'y2k-chrome',
+    label: 'Y2K Chrome',
+    description: 'Shiny silver, blue and pink bubbles',
+    fragment:
+        'Chrome gradients of silver, sky-blue and pink, bubbly rounded 18px corners, glossy metallic borders, bold rounded system headings. Playful futuristic Y2K sparkle, flat areas behind body text. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'retro-terminal',
+    label: 'Retro Terminal',
+    description: 'Pale green mono text on near-black console, always dark',
+    fragment:
+        'Near-black green #0A0F0A background (dark in both colour schemes), pale green #B7F7C5 monospace text, brighter green headings only, square 2px corners, prompt-style labels. Quiet hacker-console mood, no flicker animation. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'brutalist',
+    label: 'Brutalist Bold',
+    description: 'Black borders, hard shadows, loud poster look',
+    fragment:
+        'White or vivid yellow #FFDC00 background, pure black text, thick 3px black borders, hard offset shadows, zero radius, Arial Black headings over Arial body. Loud poster-like honesty, no gradients. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'swiss-mono',
+    label: 'Swiss Mono',
+    description: 'White, black and one red accent, strict grid',
+    fragment:
+        'White background, black Helvetica/Arial text, one Swiss-red #D92323 accent for rules and small headings only, strict grid spacing, square corners, uppercase labels. Precise international-style clarity. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'editorial',
+    label: 'Editorial',
+    description: 'Magazine serif headlines, thin rules, calm reading',
+    fragment:
+        'Warm off-white #FDFBF7, ink #1A1A1A text, Georgia serif headlines, clean sans body, thin rules, generous line-height and margins, 6px radius. Refined magazine reading feel, single column. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'dark-neon',
+    label: 'Dark Neon',
+    description: 'Deep dark background, cyan/magenta glow accents, always dark',
+    fragment:
+        'Deep navy-black #0B0B18 background (dark in both colour schemes), off-white #EEF6FF body text, cyan #22D3EE and magenta #E879F9 accents for headings and borders only, 12px radius, soft glow shadows. Electric night-club energy. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'luxury-noir',
+    label: 'Luxury Noir',
+    description:
+        'Black, ivory and muted gold, formal and spacious, always dark',
+    fragment:
+        'Black #121212 background (dark in both colour schemes), ivory #F5EFE0 body text, muted gold #C9A227 for headings, hairlines and large numbers only, 8px radius, spacious formal spacing, serif display headings. Quiet luxury. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'pastel',
+    label: 'Pastel Soft',
+    description: 'Pink, mint and lavender blocks with dark text',
+    fragment:
+        'Blush #FFF1F5 background, deep plum #332233 text, pastel pink, mint and lavender blocks (dark text on every block), pillowy 20px radius, soft spacing. Gentle, sweet, friendly. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'warm-paper',
+    label: 'Warm Paper',
+    description: 'Cream paper, terracotta accent, cosy notebook warmth',
+    fragment:
+        'Cream paper #FAF6EE background, warm ink #2A251C text, terracotta #B3552F accent, Georgia headings with sans body, 10px radius, notebook-like ruled spacing. Cozy handwritten-letter warmth without handwriting fonts. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'earth-nature',
+    label: 'Earth & Nature',
+    description: 'Sand, moss green and clay, calm outdoors',
+    fragment:
+        'Sand #F3EEE3 background, deep forest ink #26331F text, moss #4C6B43 and clay #B07A4A accents, 14px radius, airy natural spacing, serif headings. Calm outdoors feel, no leaf imagery needed. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'corporate',
+    label: 'Corporate Pro',
+    description: 'Navy and white, tidy office-tool polish',
+    fragment:
+        'White #FFFFFF background, navy ink #12263F text, corporate blue #1D5FA6 primary buttons (white text), neat 8px radius, tidy 12-16px table-like spacing, sans throughout. Trustworthy office-tool polish. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'color-block',
+    label: 'Color-Block Pop',
+    description: 'Navy, coral, mustard and pale-teal poster blocks',
+    fragment:
+        'Bold section blocks in navy, coral, mustard and pale teal, dark ink text on light blocks and white only on navy, 16px radius, big headings, chunky spacing. Confident poster energy, flat colour only. $_a11yTail',
+  ),
+  DesignTheme(
+    id: 'playful-rounded',
+    label: 'Playful Rounded',
+    description: 'Chunky coral/yellow/sky toybox shapes',
+    fragment:
+        'Cream #FFF9EE background, dark cocoa #33261A text, chunky coral, sunny yellow and sky blocks (dark text on each), 20px radius, oversized padding, bold rounded headings. Toybox-cheerful, never babyish imagery. $_a11yTail',
+  ),
+];
+
+DesignTheme? designThemeById(String id) =>
+    designThemes.where((t) => t.id == id).firstOrNull;
+
+/// Screen-side resolution: preset id -> fragment; 'custom' -> the
+/// user's own trimmed words; anything else -> '' (no theme block).
+String designFragmentForId(String id, {String custom = ''}) =>
+    id == 'custom' ? custom.trim() : designThemeById(id)?.fragment ?? '';
+
+/// Fallback restyle option guaranteed present (lens 4 ABK-06).
+const DesignTheme kPolishTheme = DesignTheme(
+  id: 'polish',
+  label: 'Polish current look',
+  description:
+      'Keep the current layout and colours; tidy spacing, alignment, type hierarchy, touch targets and light/dark contrast.',
+  fragment:
+      'Keep the current layout and colours. Tidy spacing, alignment and type hierarchy; enlarge touch targets to 48px; fix contrast for light and dark. $_a11yTail',
+);
+
+/// Canned change request for the Builder "Optimize this app" tile.
+/// Rides the Improve machinery; behavior/data/hosts must not change.
+const String kOptimizeChangeRequest = r'''
+Optimize this app without changing any feature, behaviour, saved data, hosts or permissions - speed and reliability only. Chunk long work into steps with awaits/bridge calls between batches so no Python/hybrid run is idle 10 seconds (yield via monofile.db/kv/net every few seconds). Use monofile.db.executemany and monofile.transaction() for bulk Python writes. Replace unbounded SELECTs with LIMIT/OFFSET paging, fetch only needed columns, and add indexes only via an appended migration. Eliminate N+1 bridge calls: no per-row db.query, kv get/set, net.post or py.call inside loops - join or batch into one query, or fetch once and map in memory. Keep parameterized SQL, re-query after writes, and loading/empty/error states. Preserve all rows; bump App-Version and changelog. In CHECK notes, list each optimization and trade-off.
+''';
+
+/// Canned restyle change request naming a chosen theme's fragment.
+String buildRestyleChangeRequest(String themeFragment) =>
+    'Restyle and polish the design only. Keep every feature, screen '
+    'flow, control meaning, saved-data schema and row exactly as-is; '
+    'add no features, hosts, permissions or dependencies, and do not '
+    'move logic between HTML/JS and Python. Apply this design: '
+    '${themeFragment.trim()} Keep the first screen the app itself, '
+    'one column (max-width 560px), safe-area padding, controls at '
+    'least 48px with visible labels and focus, textContent '
+    'rendering, and loading/empty/error states. Support light and '
+    'dark via prefers-color-scheme with readable contrast; inline '
+    'all CSS and never load remote fonts, scripts or images. If '
+    'data access must change to preserve behaviour, explain it in '
+    'the diff summary and keep any schema change append-only. In '
+    'CHECK notes, list the design changes and anything not carried over.';
+
+/// Token users may embed in a custom prompt body; replaced with the
+/// idea they type when using the prompt (blank = ships literally
+/// and the preview placeholder warning fires).
+const String kCustomPromptIdeaToken = '{idea}';
+
+String applyCustomPromptIdea(String body, String idea) => idea.trim().isEmpty
+    ? body
+    : body.replaceAll(kCustomPromptIdeaToken, idea.trim());
+
+/// Design-theme block for New variants: after the tail (recency wins
+/// over "styling is yours"), before stamp + user slot. Whitespace is
+/// collapsed so custom text cannot forge a new prompt section.
+String _designBlock(String designTheme) {
+  final t = designTheme.trim().replaceAll(RegExp(r'\s+'), ' ');
+  return t.isEmpty
+      ? ''
+      : '\n\nDESIGN THEME - apply within the INTERFACE rules above:\n$t';
+}
+
+String variantNewHtml({String idea = '', String designTheme = ''}) =>
+    '$builderCore\n$htmlTail${_designBlock(designTheme)}\n[$promptVersionStamp]${_ideaEnding(idea)}';
+
+/// designTheme is accepted for a uniform callback type and IGNORED:
+/// pure-Python UI is host-rendered with no page styling (lens 3 DT-03).
+String variantNewPython({String idea = '', String designTheme = ''}) =>
     '$_pythonCore$pythonTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
-String variantHybrid({String idea = ''}) =>
-    '$builderCore\n$htmlTail\n$hybridTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
+String variantHybrid({String idea = '', String designTheme = ''}) =>
+    '$builderCore\n$htmlTail\n$hybridTail${_designBlock(designTheme)}\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
 String buildImprovePrompt({
   required String code,
@@ -575,12 +770,26 @@ String buildImprovePrompt({
   String schemaText = '',
   String changeRequest = '',
   String runtime = 'html',
+  String designTheme = '',
 }) {
   final reminder = runtime == 'python' ? bridgeReminderPy : bridgeReminder;
+  final designFrag = (runtime == 'python'
+      ? ''
+      : designTheme.trim().replaceAll(RegExp(r'\s+'), ' '));
   final buf = StringBuffer()
     ..writeln(improveTail)
     ..writeln(reminder)
-    ..writeln(selfCheckList)
+    ..writeln(selfCheckList);
+  if (designFrag.isNotEmpty) {
+    buf.writeln(
+      'DESIGN THEME (user-chosen restyle; keep behaviour, data and '
+      'schema unchanged unless WHAT TO CHANGE also asks; one column '
+      'max 560px, first screen is the app, labelled controls '
+      'at least 48px, visible focus, system fonts only):',
+    );
+    buf.writeln(designFrag);
+  }
+  buf
     ..writeln('CURRENT SCHEMA VERSION: $schemaVersion')
     ..writeln('CURRENT MANIFEST:')
     ..writeln(manifestJson)
@@ -608,7 +817,10 @@ String buildImprovePrompt({
       'WHAT TO CHANGE: instructions and context end above. Below, the '
           'user describes the change they want:',
       '<describe the change you want here>',
-      changeRequest,
+      changeRequest.trim().isEmpty && designFrag.isNotEmpty
+          ? 'Restyle only: apply the DESIGN THEME above; change no '
+                'behaviour, data or schema.'
+          : changeRequest,
     ),
   );
   return buf.toString();

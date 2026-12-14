@@ -9,10 +9,154 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models.dart';
+import '../prefs.dart';
 import '../prompt_kit.dart';
 import '../step_row.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
+
+Future<void> showPromptPreview(
+  BuildContext hostContext,
+  String title,
+  String text, {
+  String? warning,
+}) async {
+  // Placeholder warning (P8-05): ANY of the three default user slots
+  // shipping verbatim must be flagged here, in the copy snackbar,
+  // and in the share subject - not discovered abroad.
+  final placeholder = [
+    '<describe your app here>',
+    '<describe the change you want here>',
+    '<describe anything to preserve or change',
+  ].where(text.contains).firstOrNull;
+  final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+  await showDialog<void>(
+    context: hostContext,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: dialogWidth(ctx),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (placeholder != null) ...[
+                Text(
+                  'This prompt still contains a placeholder ($placeholder). Replace it with your words before sending.',
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
+              if (warning != null) ...[
+                Text(
+                  warning,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
+              SelectableText(
+                text,
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              // Length expectation (P8-12): Improve/Convert prompts
+              // embed whole files and have no in-app size signal.
+              Text(
+                'About $words words · ${text.length} characters',
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Close'),
+        ),
+        TextButton(
+          onPressed: () async {
+            // Bounded wait: sharing back into Monofile itself may
+            // never return a result (device-verified on export).
+            ShareResult result;
+            try {
+              result = await SharePlus.instance
+                  .share(
+                    ShareParams(
+                      text: text,
+                      subject: placeholder == null
+                          ? title
+                          : '$title - replace placeholder before sending',
+                    ),
+                  )
+                  .timeout(const Duration(seconds: 20));
+            } on TimeoutException {
+              if (ctx.mounted) Navigator.pop(ctx);
+              return;
+            }
+            if (!ctx.mounted) return;
+            if (result.status == ShareResultStatus.success) {
+              Navigator.pop(ctx);
+            } else if (hostContext.mounted) {
+              // P8-06: a cancelled share keeps the preview (and the
+              // entered idea/change) alive with feedback.
+              ScaffoldMessenger.of(hostContext).showSnackBar(
+                const SnackBar(
+                  content: Text('Share cancelled - your prompt is still here.'),
+                ),
+              );
+            }
+          },
+          child: const Text('Share'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            try {
+              await Clipboard.setData(ClipboardData(text: text));
+            } catch (_) {
+              if (hostContext.mounted) {
+                ScaffoldMessenger.of(hostContext).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Copy failed - clipboard unavailable. Use Share instead.',
+                    ),
+                  ),
+                );
+              }
+              return;
+            }
+            if (!ctx.mounted) return;
+            Navigator.pop(ctx);
+            if (hostContext.mounted) {
+              ScaffoldMessenger.of(hostContext).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    placeholder == null
+                        ? 'Prompt copied. Paste it into any AI chat and send.'
+                        : 'Copied - replace the placeholder line with your words before sending.',
+                  ),
+                ),
+              );
+            }
+          },
+          child: const Text('Copy prompt'),
+        ),
+      ],
+    ),
+  );
+}
 
 class PromptKitScreen extends StatefulWidget {
   final MonofileStore store;
@@ -25,164 +169,24 @@ class PromptKitScreen extends StatefulWidget {
 class _PromptKitScreenState extends State<PromptKitScreen> {
   bool _includeRows = false;
 
-  Future<void> _showPrompt(String title, String text, {String? warning}) async {
-    // Placeholder warning (P8-05): ANY of the three default user slots
-    // shipping verbatim must be flagged here, in the copy snackbar,
-    // and in the share subject - not discovered abroad.
-    final placeholder = [
-      '<describe your app here>',
-      '<describe the change you want here>',
-      '<describe anything to preserve or change',
-    ].where(text.contains).firstOrNull;
-    final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: dialogWidth(ctx),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (placeholder != null) ...[
-                  Text(
-                    'This prompt still contains a placeholder ($placeholder). Replace it with your words before sending.',
-                    style: TextStyle(
-                      color: Theme.of(ctx).colorScheme.error,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                ],
-                if (warning != null) ...[
-                  Text(
-                    warning,
-                    style: TextStyle(
-                      color: Theme.of(ctx).colorScheme.error,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                ],
-                SelectableText(
-                  text,
-                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                    fontFamily: 'monospace',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                // Length expectation (P8-12): Improve/Convert prompts
-                // embed whole files and have no in-app size signal.
-                Text(
-                  'About $words words · ${text.length} characters',
-                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-          TextButton(
-            onPressed: () async {
-              // Bounded wait: sharing back into Monofile itself may
-              // never return a result (device-verified on export).
-              ShareResult result;
-              try {
-                result = await SharePlus.instance
-                    .share(
-                      ShareParams(
-                        text: text,
-                        subject: placeholder == null
-                            ? title
-                            : '$title - replace placeholder before sending',
-                      ),
-                    )
-                    .timeout(const Duration(seconds: 20));
-              } on TimeoutException {
-                if (ctx.mounted) Navigator.pop(ctx);
-                return;
-              }
-              if (!ctx.mounted) return;
-              if (result.status == ShareResultStatus.success) {
-                Navigator.pop(ctx);
-              } else if (mounted) {
-                // P8-06: a cancelled share keeps the preview (and the
-                // entered idea/change) alive with feedback.
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Share cancelled - your prompt is still here.',
-                    ),
-                  ),
-                );
-              }
-            },
-            child: const Text('Share'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await Clipboard.setData(ClipboardData(text: text));
-              } catch (_) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Copy failed - clipboard unavailable. Use Share instead.',
-                      ),
-                    ),
-                  );
-                }
-                return;
-              }
-              if (!ctx.mounted) return;
-              Navigator.pop(ctx);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      placeholder == null
-                          ? 'Prompt copied. Paste it into any AI chat and send.'
-                          : 'Copied - replace the placeholder line with your words before sending.',
-                    ),
-                  ),
-                );
-              }
-            },
-            child: const Text('Copy prompt'),
-          ),
-        ],
-      ),
-    );
-  }
+  Future<void> _showPrompt(String title, String text, {String? warning}) =>
+      showPromptPreview(context, title, text, warning: warning);
 
-  Future<void> _improve() async {
-    if (widget.store.apps.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Install an app first, then improve it.')),
-      );
-      return;
-    }
-    final app = await showDialog<dynamic>(
+  Future<AppMeta?> _pickApp(String title, {bool restylableOnly = false}) async {
+    final apps = restylableOnly
+        ? widget.store.apps.where((a) => a.format != 'python').toList()
+        : widget.store.apps;
+    final picked = await showDialog<dynamic>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('Improve which app?'),
+        title: Text(title),
         children: [
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 420),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: widget.store.apps
+                children: apps
                     .map(
                       (a) => SimpleDialogOption(
                         onPressed: () => Navigator.pop(ctx, a),
@@ -191,7 +195,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                           children: [
                             Text(a.name),
                             Text(
-                              '${formatLabel(a.format)} · v${a.version} · saved-data version ${a.schemaVersion}',
+                              '${formatLabel(a.format)} - v${a.version} - saved-data version ${a.schemaVersion}',
                               style: Theme.of(ctx).textTheme.bodySmall,
                             ),
                           ],
@@ -205,108 +209,196 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ],
       ),
     );
-    if (app == null || !mounted) return;
-    // Sample-rows opt-in never carries across apps (Stage-2 F-12).
-    _includeRows = false;
-    // Ask what should change BEFORE generating, so the prompt ends with
-    // the user's own description (standard format for every prompt).
-    final changeController = TextEditingController();
-    final includeRowsNotifier = ValueNotifier<bool>(_includeRows);
-    final changeRequest = await showDialog<String>(
+    return picked as AppMeta?;
+  }
+
+  Future<DesignTheme?> _pickTheme() async {
+    final picked = await showDialog<dynamic>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Improve ${app.name}'),
-        // Scrollable, grows to content (A5-3): fixed 300dp overflowed
-        // at large text scales with the long switch subtitle.
-        content: SizedBox(
-          width: dialogWidth(ctx),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(ctx).size.height * 0.6,
-            ),
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Restyle with which design?'),
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Describe the change you want (it goes at the end of the prompt for the AI):',
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  SizedBox(
-                    height: 140,
-                    child: TextField(
-                      controller: changeController,
-                      maxLines: null,
-                      expands: true,
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Change you want',
-                        hintText:
-                            'e.g. Add a search box and a dark mode toggle…',
-                        border: OutlineInputBorder(),
+                  for (final theme in [kPolishTheme, ...designThemes])
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(ctx, theme),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(theme.label),
+                          Text(
+                            theme.description,
+                            style: Theme.of(ctx).textTheme.bodySmall,
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: includeRowsNotifier,
-                    builder: (context, includeRowsLocal, child) => SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Include sample rows'),
-                      subtitle: const Text(
-                        'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
-                      ),
-                      value: includeRowsLocal,
-                      onChanged: (v) async {
-                        if (v) {
-                          final ok = await showDialog<bool>(
-                            context: ctx,
-                            builder: (dctx) => AlertDialog(
-                              title: const Text('Include sample rows?'),
-                              content: const Text(
-                                'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(dctx, false),
-                                  child: const Text('Keep off'),
-                                ),
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(dctx, true),
-                                  child: const Text('Include rows'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (ok != true) return;
-                        }
-                        includeRowsNotifier.value = v;
-                      },
-                    ),
-                  ),
                 ],
               ),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: changeController,
-            builder: (context, val, child) => FilledButton(
-              onPressed: val.text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(ctx, changeController.text),
-              child: const Text('Create prompt'),
             ),
           ),
         ],
       ),
     );
-    if (changeRequest == null || !mounted) return;
+    return picked as DesignTheme?;
+  }
+
+  Future<void> _improveFlow({
+    required AppMeta app,
+    required String title,
+    String presetChangeRequest = '',
+    bool offerDesign = false,
+  }) async {
+    // Sample-rows opt-in never carries across apps (Stage-2 F-12).
+    _includeRows = false;
+    final changeController = TextEditingController(text: presetChangeRequest);
+    changeController.selection = TextSelection.collapsed(
+      offset: changeController.text.length,
+    );
+    final includeRowsNotifier = ValueNotifier<bool>(_includeRows);
+    var designId = widget.store.prefs.lastDesignThemeId ?? 'none';
+    if (designThemeById(designId) == null && designId != 'custom') {
+      designId = 'none';
+    }
+    final designCustomController = TextEditingController();
+    final showDesign = offerDesign && app.format != 'python';
+    final result = await showDialog<({String change, String design})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('$title ${app.name}'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Describe the change you want (it goes at the end of the prompt for the AI):',
+                    ),
+                    if (presetChangeRequest.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        'This is a ready-made request - edit it, or add your focus at the end.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    SizedBox(
+                      height: 140,
+                      child: TextField(
+                        controller: changeController,
+                        maxLines: null,
+                        expands: true,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Change you want',
+                          hintText:
+                              'e.g. Add a search box and a dark mode toggle...',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    if (showDesign) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      DesignThemePicker(
+                        value: designId,
+                        customController: designCustomController,
+                        onIdChanged: (v) => setDialogState(() => designId = v),
+                      ),
+                    ],
+                    ValueListenableBuilder<bool>(
+                      valueListenable: includeRowsNotifier,
+                      builder: (context, includeRowsLocal, child) => SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Include sample rows'),
+                        subtitle: const Text(
+                          'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
+                        ),
+                        value: includeRowsLocal,
+                        onChanged: (v) async {
+                          if (v) {
+                            final ok = await showDialog<bool>(
+                              context: ctx,
+                              builder: (dctx) => AlertDialog(
+                                title: const Text('Include sample rows?'),
+                                content: const Text(
+                                  'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(dctx, false),
+                                    child: const Text('Keep off'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(dctx, true),
+                                    child: const Text('Include rows'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok != true) return;
+                          }
+                          includeRowsNotifier.value = v;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            // Enabled by change text OR a chosen design (theme-only
+            // restyle fills the slot with the restyle sentence).
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: changeController,
+              builder: (context, val, child) {
+                final designOk =
+                    showDesign &&
+                    (designId != 'none' &&
+                        (designId != 'custom' ||
+                            designCustomController.text.trim().isNotEmpty));
+                final enabled = val.text.trim().isNotEmpty || designOk;
+                return FilledButton(
+                  onPressed: enabled
+                      ? () => Navigator.pop(ctx, (
+                          change: changeController.text,
+                          design: designFragmentForId(
+                            designId,
+                            custom: designCustomController.text,
+                          ),
+                        ))
+                      : null,
+                  child: const Text('Create prompt'),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    designCustomController.dispose();
+    if (result == null || !mounted) return;
+    if (showDesign) {
+      unawaited(widget.store.setLastDesignThemeId(designId));
+    }
     _includeRows = includeRowsNotifier.value;
     final code = await widget.store.codeFile(app).readAsString();
     // One dump call (P6-04): schema always; rows only when opted in.
@@ -330,16 +422,69 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       includeSampleRows: _includeRows,
       sampleRowsText: rowsText,
       schemaText: schemaText,
-      changeRequest: changeRequest,
+      changeRequest: result.change,
       runtime: app.format,
+      designTheme: result.design,
     );
     if (!mounted) return;
     await _showPrompt(
-      'Improve ${app.name}',
+      '$title ${app.name}',
       prompt,
       warning: _includeRows
           ? 'Includes up to 3 sample rows per table (values shortened) - anyone you copy or share this prompt to will see them.'
           : null,
+    );
+  }
+
+  Future<void> _improve() async {
+    if (widget.store.apps.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Install an app first, then improve it.')),
+      );
+      return;
+    }
+    final app = await _pickApp('Improve which app?');
+    if (app == null || !mounted) return;
+    await _improveFlow(app: app, title: 'Improve', offerDesign: true);
+  }
+
+  Future<void> _optimize() async {
+    if (widget.store.apps.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Install an app first, then optimize it.'),
+        ),
+      );
+      return;
+    }
+    final app = await _pickApp('Optimize which app?');
+    if (app == null || !mounted) return;
+    await _improveFlow(
+      app: app,
+      title: 'Optimize',
+      presetChangeRequest: kOptimizeChangeRequest,
+    );
+  }
+
+  Future<void> _restyle() async {
+    if (!widget.store.apps.any((a) => a.format != 'python')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Install an HTML or hybrid app first, then restyle it.',
+          ),
+        ),
+      );
+      return;
+    }
+    final app = await _pickApp('Restyle which app?', restylableOnly: true);
+    if (app == null || !mounted) return;
+    final theme = await _pickTheme();
+    if (theme == null || !mounted) return;
+    await _improveFlow(
+      app: app,
+      title: 'Restyle',
+      presetChangeRequest: buildRestyleChangeRequest(theme.fragment),
     );
   }
 
@@ -568,69 +713,121 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     );
   }
 
-  /// New-app flow (Stage-2 F-1): describe the app HERE, in Monofile,
-  /// so the copied prompt already ends with the user's idea instead
-  /// of a placeholder to edit inside the AI chat.
+  /// New-app flow (Stage-2 F-1 + design themes): describe the app
+  /// HERE, in Monofile, so the copied prompt already ends with the
+  /// user's idea instead of a placeholder to edit inside the AI chat.
+  /// HTML/Hybrid also offer an optional design theme (lens 3); the
+  /// choice persists as lastDesignThemeId.
   Future<void> _newApp(
     String title,
-    String Function({String idea}) build,
-  ) async {
+    String Function({String idea, String designTheme}) build, {
+    bool offerDesign = true,
+  }) async {
     final ideaController = TextEditingController();
-    final idea = await showDialog<String>(
+    final customDesignController = TextEditingController();
+    var designId = widget.store.prefs.lastDesignThemeId ?? 'none';
+    if (designThemeById(designId) == null && designId != 'custom') {
+      designId = 'none';
+    }
+    final result = await showDialog<({String idea, String design})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: dialogWidth(ctx),
-          // Scrollable so the actions row can never be squeezed over
-          // the field when the keyboard is up (Stage-2 device find).
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: ideaController,
+                      maxLines: 4,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Your app idea',
+                        hintText:
+                            'e.g. A checklist for my workshop inspections, with photos notes saved per job',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (offerDesign) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      DesignThemePicker(
+                        value: designId,
+                        customController: customDesignController,
+                        onIdChanged: (v) => setDialogState(() => designId = v),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        'Styling only - Monofile layout and safety rules still apply.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: AppSpacing.md),
-                TextField(
-                  controller: ideaController,
-                  maxLines: 4,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Your app idea',
-                    hintText:
-                        'e.g. A checklist for my workshop inspections, with photos notes saved per job',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, (
+                idea: '',
+                design: offerDesign
+                    ? designFragmentForId(
+                        designId,
+                        custom: customDesignController.text,
+                      )
+                    : '',
+              )),
+              child: const Text('Write it in the AI instead'),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: ideaController,
+              builder: (context, val, child) => FilledButton(
+                onPressed: val.text.trim().isEmpty
+                    ? null
+                    : () => Navigator.pop(ctx, (
+                        idea: ideaController.text,
+                        design: offerDesign
+                            ? designFragmentForId(
+                                designId,
+                                custom: customDesignController.text,
+                              )
+                            : '',
+                      )),
+                child: const Text('Create prompt'),
+              ),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ''),
-            child: const Text('Write it in the AI instead'),
-          ),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: ideaController,
-            builder: (context, val, child) => FilledButton(
-              onPressed: val.text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(ctx, ideaController.text),
-              child: const Text('Create prompt'),
-            ),
-          ),
-        ],
       ),
     );
-    if (idea == null || !mounted) return;
-    await _showPrompt(title, build(idea: idea));
+    ideaController.dispose();
+    customDesignController.dispose();
+    if (result == null || !mounted) return;
+    if (offerDesign) {
+      unawaited(widget.store.setLastDesignThemeId(designId));
+    }
+    await _showPrompt(
+      title,
+      build(idea: result.idea, designTheme: result.design),
+    );
   }
 
   @override
@@ -675,7 +872,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             title: 'New Python app',
             subtitle:
                 'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. First opening takes ~10 s on the test phone to load bundled Python; runs while the app stays open are fast. A run with no progress for 10 s is stopped - keep work chunked',
-            onTap: () => _newApp('New Python app', variantNewPython),
+            onTap: () =>
+                _newApp('New Python app', variantNewPython, offerDesign: false),
           ),
           _tile(
             icon: Icons.merge_type,
@@ -699,6 +897,78 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                 : 'Fix, extend or redesign an installed app. Sends its real code and saved-data layout, with your requested change at the end. Sample rows only if you opt in during setup.',
             onTap: widget.store.apps.isEmpty ? null : _improve,
           ),
+          _tile(
+            icon: Icons.speed,
+            title: 'Optimize this app',
+            subtitle: widget.store.apps.isEmpty
+                ? 'Install an app first, then optimize it: build a prompt above, get the file from the AI, bring it back and install it - then this tile works.'
+                : 'Same app, faster and steadier: long jobs split into smaller steps, big lists load in pages, repeated one-by-one lookups become single bulk lookups. Features and saved data stay exactly as they are.',
+            onTap: widget.store.apps.isEmpty ? null : _optimize,
+          ),
+          _tile(
+            icon: Icons.palette,
+            title: 'Restyle / polish design',
+            subtitle: widget.store.apps.isEmpty
+                ? 'Install an HTML or hybrid app first, then restyle it.'
+                : widget.store.apps.any((a) => a.format != 'python')
+                ? 'Same app, new look: keeps every feature and your saved data, re-skins the screens with a design you choose. HTML and hybrid apps only - Python tools have no page to restyle.'
+                : 'No HTML/hybrid app to restyle yet: this library only has Python apps, which have no page design.',
+            onTap: widget.store.apps.any((a) => a.format != 'python')
+                ? _restyle
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.xxl),
+          Row(
+            children: [
+              Text(
+                'My prompts',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Spacer(),
+              IconButton(
+                icon: const Icon(Icons.add),
+                tooltip: 'New custom prompt',
+                onPressed:
+                    widget.store.customPrompts.length >= CustomPrompt.maxPrompts
+                    ? null
+                    : () async {
+                        final saved = await editCustomPromptDialog(
+                          context,
+                          widget.store,
+                        );
+                        if (saved && mounted) setState(() {});
+                      },
+              ),
+            ],
+          ),
+          if (widget.store.customPrompts.isEmpty)
+            Text(
+              'No custom prompts yet. Tap + to save one you reuse - for example a favorite Builder variant with your own ending.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final prompt in widget.store.customPrompts)
+              CustomPromptRow(
+                prompt: prompt,
+                onTap: () => useCustomPrompt(context, widget.store, prompt),
+                onEdit: () async {
+                  final saved = await editCustomPromptDialog(
+                    context,
+                    widget.store,
+                    existing: prompt,
+                  );
+                  if (saved && mounted) setState(() {});
+                },
+                onDelete: () async {
+                  final deleted = await confirmDeleteCustomPrompt(
+                    context,
+                    prompt,
+                  );
+                  if (deleted && mounted) setState(() {});
+                },
+              ),
         ],
       ),
     );
@@ -731,6 +1001,445 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         trailing: onTap == null ? null : const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
+    );
+  }
+}
+
+/// Controlled design-theme picker (lens 3 DT-09): dropdown + plain
+/// description + optional custom text. Parent dialogs own the state
+/// (StatefulBuilder) so this stays a dumb, testable widget.
+class DesignThemePicker extends StatelessWidget {
+  final String value;
+  final TextEditingController customController;
+  final ValueChanged<String> onIdChanged;
+  const DesignThemePicker({
+    super.key,
+    required this.value,
+    required this.customController,
+    required this.onIdChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selected = value == 'custom'
+        ? null
+        : designThemes.where((t) => t.id == value).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: value,
+          decoration: const InputDecoration(
+            labelText: 'Design theme (optional)',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem(
+              value: 'none',
+              child: Text('No theme - let the AI decide'),
+            ),
+            const DropdownMenuItem(
+              value: 'custom',
+              child: Text('Custom - my own words'),
+            ),
+            for (final t in designThemes)
+              DropdownMenuItem(value: t.id, child: Text(t.label)),
+          ],
+          onChanged: (v) => onIdChanged(v ?? 'none'),
+        ),
+        if (selected != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(selected.description, style: theme.textTheme.bodySmall),
+        ],
+        if (value == 'custom') ...[
+          const SizedBox(height: AppSpacing.md),
+          TextField(
+            controller: customController,
+            maxLength: 240,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Your design in your own words',
+              hintText:
+                  'e.g. Deep navy and gold, serif headings, square corners...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Settings-row dialog: pick a preset (or custom marker) and persist
+/// the ID. Returns the chosen id, or null on cancel.
+Future<String?> showDesignThemeDialog(
+  BuildContext context, {
+  String initialId = 'none',
+}) async {
+  var selected = initialId;
+  final customController = TextEditingController();
+  final picked = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) => AlertDialog(
+        title: const Text('Design theme'),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: DesignThemePicker(
+            value: selected,
+            customController: customController,
+            onIdChanged: (v) => setDialogState(() => selected = v),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, selected),
+            child: const Text('Use this theme'),
+          ),
+        ],
+      ),
+    ),
+  );
+  customController.dispose();
+  return picked;
+}
+
+/// Small idea-ask dialog for custom-prompt use: returns the typed
+/// idea, '' for "send as-is" (token ships literally and warns), or
+/// null on cancel.
+Future<String?> askIdeaText(
+  BuildContext context, {
+  required String title,
+  String label = 'Your idea (optional)',
+  String hint = 'e.g. A checklist for my workshop inspections',
+}) async {
+  final controller = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: dialogWidth(ctx),
+        child: TextField(
+          controller: controller,
+          maxLines: 3,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hint,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, ''),
+          child: const Text('Send as-is'),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, val, child) => FilledButton(
+            onPressed: val.text.trim().isEmpty
+                ? null
+                : () => Navigator.pop(ctx, controller.text),
+            child: const Text('Create prompt'),
+          ),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
+}
+
+/// One saved custom prompt row (shared by Builder section + screen).
+class CustomPromptRow extends StatelessWidget {
+  final CustomPrompt prompt;
+  final VoidCallback onTap;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  const CustomPromptRow({
+    super.key,
+    required this.prompt,
+    required this.onTap,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final firstLine = prompt.body
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    return Card(
+      child: ListTile(
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
+          child: Icon(
+            Icons.edit_note,
+            size: 20,
+            color: scheme.onPrimaryContainer,
+          ),
+        ),
+        title: Text(prompt.name),
+        subtitle: Text(firstLine, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: PopupMenuButton<String>(
+          tooltip: 'Prompt options',
+          onSelected: (v) {
+            if (v == 'edit') onEdit();
+            if (v == 'delete') onDelete();
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'edit', child: Text('Edit')),
+            PopupMenuItem(value: 'delete', child: Text('Delete')),
+          ],
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+/// Use a saved prompt: substitute {idea} when asked, then preview.
+Future<void> useCustomPrompt(
+  BuildContext context,
+  MonofileStore store,
+  CustomPrompt prompt,
+) async {
+  var text = prompt.body;
+  if (prompt.body.contains(kCustomPromptIdeaToken)) {
+    final idea = await askIdeaText(
+      context,
+      title: prompt.name,
+      label: 'Your idea for this prompt',
+      hint: 'e.g. A checklist for my workshop inspections',
+    );
+    if (idea == null || !context.mounted) return;
+    text = applyCustomPromptIdea(prompt.body, idea);
+  }
+  if (!context.mounted) return;
+  await showPromptPreview(context, prompt.name, text);
+}
+
+/// Create/edit dialog for a custom prompt. Returns true when saved.
+Future<bool> editCustomPromptDialog(
+  BuildContext context,
+  MonofileStore store, {
+  CustomPrompt? existing,
+}) async {
+  final nameController = TextEditingController(text: existing?.name ?? '');
+  final bodyController = TextEditingController(text: existing?.body ?? '');
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(existing == null ? 'New custom prompt' : 'Edit prompt'),
+      content: SizedBox(
+        width: dialogWidth(ctx),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: nameController,
+                maxLength: CustomPrompt.maxNameChars,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  hintText: 'For example, My morning checklist prompt',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              SizedBox(
+                height: 180,
+                child: TextField(
+                  controller: bodyController,
+                  maxLines: null,
+                  expands: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Prompt text',
+                    hintText: 'Write or paste the full prompt here...',
+                    helperText:
+                        'Tip: write {idea} anywhere and you will be asked to fill it in when you tap this prompt.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: bodyController,
+          builder: (context, bodyVal, child) =>
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: nameController,
+                builder: (context, nameVal, child) => FilledButton(
+                  onPressed:
+                      (nameVal.text.trim().isEmpty ||
+                          bodyVal.text.trim().isEmpty)
+                      ? null
+                      : () => Navigator.pop(ctx, true),
+                  child: const Text('Save prompt'),
+                ),
+              ),
+        ),
+      ],
+    ),
+  );
+  if (saved != true) {
+    nameController.dispose();
+    bodyController.dispose();
+    return false;
+  }
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final draft = CustomPrompt(
+    id: existing?.id ?? MonofileStore.newCustomPromptId(),
+    name: nameController.text.trim(),
+    body: bodyController.text,
+    createdAtMs: existing?.createdAtMs ?? now,
+    updatedAtMs: now,
+  );
+  nameController.dispose();
+  bodyController.dispose();
+  final ok = await store.upsertCustomPrompt(draft);
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Prompt saved.'
+              : 'That prompt could not be saved. Please try again.',
+        ),
+      ),
+    );
+  }
+  return ok;
+}
+
+Future<bool> confirmDeleteCustomPrompt(
+  BuildContext context,
+  CustomPrompt prompt,
+) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete "${prompt.name}"?'),
+      content: const Text(
+        'This prompt will be removed from this device. This cannot be undone.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Keep prompt'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Delete prompt'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  return prompt.id.isNotEmpty;
+}
+
+/// Standalone custom-prompts manager (Settings entry point; the
+/// Builder screen also lists them inline).
+class CustomPromptsScreen extends StatefulWidget {
+  final MonofileStore store;
+  const CustomPromptsScreen({super.key, required this.store});
+
+  @override
+  State<CustomPromptsScreen> createState() => _CustomPromptsScreenState();
+}
+
+class _CustomPromptsScreenState extends State<CustomPromptsScreen> {
+  @override
+  Widget build(BuildContext context) {
+    final prompts = widget.store.customPrompts;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Custom prompts'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'New custom prompt',
+            onPressed: prompts.length >= CustomPrompt.maxPrompts
+                ? null
+                : () async {
+                    final saved = await editCustomPromptDialog(
+                      context,
+                      widget.store,
+                    );
+                    if (saved && mounted) setState(() {});
+                  },
+          ),
+        ],
+      ),
+      body: prompts.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xxl),
+                child: Text(
+                  'No saved prompts yet.\nSaved prompts you write yourself will appear here.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              children: [
+                for (final p in prompts)
+                  CustomPromptRow(
+                    prompt: p,
+                    onTap: () async {
+                      await useCustomPrompt(context, widget.store, p);
+                      if (mounted) setState(() {});
+                    },
+                    onEdit: () async {
+                      final saved = await editCustomPromptDialog(
+                        context,
+                        widget.store,
+                        existing: p,
+                      );
+                      if (saved && mounted) setState(() {});
+                    },
+                    onDelete: () async {
+                      final confirmed = await confirmDeleteCustomPrompt(
+                        context,
+                        p,
+                      );
+                      if (!confirmed || !mounted) return;
+                      final ok = await widget.store.deleteCustomPrompt(p.id);
+                      if (ok && mounted) setState(() {});
+                    },
+                  ),
+              ],
+            ),
     );
   }
 }

@@ -16,8 +16,10 @@ import '../step_row.dart';
 import '../models.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
+import 'onboarding_screen.dart';
 import 'prompt_kit_screen.dart';
 import 'runner.dart';
+import 'settings_screen.dart';
 
 class IntakePayload {
   final String text;
@@ -55,6 +57,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.initState();
     _sortMode = store.sortMode; // persisted choice (UX4-08)
     widget.intake.addListener(_onIntake);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowOnboarding());
+  }
+
+  bool _onboardingVisible = false;
+
+  /// First-launch welcome guide (lens 7): pushed over the always-
+  /// mounted library. Intake wins: a cold-start payload already in
+  /// the notifier (or queued) suppresses the guide for this session,
+  /// and live intents queue behind it (see _drainIntake pause).
+  Future<void> _maybeShowOnboarding() async {
+    if (store.prefs.onboardingDone) return;
+    if (widget.intake.value != null || _intakeQueue.isNotEmpty) return;
+    await _openOnboarding(replay: false);
+  }
+
+  Future<void> _openOnboarding({required bool replay}) async {
+    if (!mounted || _onboardingVisible) return;
+    _onboardingVisible = true;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => OnboardingScreen(
+          replay: replay,
+          onFinish: () {
+            if (!replay) unawaited(store.setOnboardingDone(true));
+          },
+        ),
+      ),
+    );
+    _onboardingVisible = false;
+    _drainIntake(); // resume anything queued while the guide was open
   }
 
   @override
@@ -70,27 +103,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _onIntake() {
     final p = widget.intake.value;
     if (p == null) return;
-    if (p.source == '__error_too_large__') {
-      widget.intake.value = null;
-      _errorDialog(
-        'File too large',
-        'That shared file is larger than the 32 MB intake cap. Nothing was installed.',
-      );
-      return;
-    }
-    if (p.text.trim().isEmpty) return;
     widget.intake.value = null;
+    // The too-large sentinel queues like any payload (lens 7 OB-09):
+    // while the welcome guide is open, _drainIntake stays paused and
+    // the error dialog appears after, never on top of the guide.
+    if (p.source != '__error_too_large__' && p.text.trim().isEmpty) return;
     _intakeQueue.add(p);
     _drainIntake();
   }
 
   // Sequential queue: a second delivery while one import is open waits
   // its turn instead of being dropped by the busy guard (F3 follow-up).
+  // Paused while the welcome guide is visible: payloads queue and
+  // drain when it closes (lens 7).
   Future<void> _drainIntake() async {
-    if (_draining) return;
+    if (_draining || _onboardingVisible) return;
     _draining = true;
     while (_intakeQueue.isNotEmpty) {
       final p = _intakeQueue.removeAt(0);
+      if (p.source == '__error_too_large__') {
+        await _errorDialog(
+          'File too large',
+          'That shared file is larger than the 32 MB intake cap. Nothing was installed.',
+        );
+        continue;
+      }
       await _importText(p.text, p.source);
     }
     _draining = false;
@@ -1645,42 +1682,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// settings surface; previously version/offline info was a tiny
   /// non-interactive line and per-app settings hid behind ⋮ with no
   /// signpost.
-  Future<void> _showAbout() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('About Monofile'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Monofile $kHostVersion'),
-              const SizedBox(height: AppSpacing.md),
-              const Text(
-                'Runs your single-file apps fully offline - no account, no servers. Each app keeps its own private database on this device.',
-              ),
-              const SizedBox(height: AppSpacing.md),
-              const Text(
-                'Permissions: apps ask before using notifications or the network. Change them anytime via ⋮ (beside an app in your library) → Permissions.',
-              ),
-              const SizedBox(height: AppSpacing.md),
-              const Text(
-                'Backups: use Export with data from an app\'s ⋮ menu. That exported file is the one backup copy - keep it somewhere safe.',
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
-  }
-
   String _relativeDay(DateTime d) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -1791,9 +1792,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.info_outline),
-            tooltip: 'About Monofile',
-            onPressed: _showAbout,
+            icon: const Icon(Icons.settings),
+            tooltip: 'Settings',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SettingsScreen(
+                  store: store,
+                  onShowWelcome: () => _openOnboarding(replay: true),
+                ),
+              ),
+            ),
           ),
         ],
       ),
