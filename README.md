@@ -152,13 +152,17 @@ one-time Pro billing (D88) are the remaining launch gates. See
 
 ## Open loops
 
-- PT-1 (HTML cold-start <2s): split-stamp instrumentation landed
-  (prepared / webview-created / interactive); formal device metering
-  receipt still owed.
 - AC-2 (20-tester beta, ≥80% first-try): not yet run; no `n` to report.
-- AC-8 device export/import receipt: unit-verified, device pass owed.
-- Python `js`-module lockdown probe (S8-13) and subframe bridge probe
-  (S8-12): executed-pending on device before production claims.
+  (PT-1 receipt recorded 2026-12-14: 5 cold runs, tap-to-interactive
+  median 516 ms, max 702 ms. AC-8 device loop recorded: export with
+  data, share back into Monofile, install-as-copy restores the
+  embedded database. S8-12/S8-13 device probes executed: bridge
+  handler reaches own-origin subframes but stays token-gated (remote
+  frames CSP-blocked); worker fetch/XHR/WebSocket stubs verified,
+  `js` module still importable (residual under D96).)
+- PT-2 fresh-process Python cold start is ~9.5s first-load (WASM
+  compile dominates; asset load+hash now off-isolate and stamped;
+  steady-state reused-worker definition per D86).
 - Sandbox equivalence restatement (D96): normative text still names
   plugin mechanisms the pinned plugin does not expose; Oracle decision
   pending (see spec/open-questions.md).

@@ -258,9 +258,34 @@ Gate receipts (main context, each batch):
     run" opens the app directly; delete flow shows Undo (15s window)
     and purges after it (smoke app removed, library restored).
 
-Known residuals carried forward (see README Open loops): PT-1 formal
-metering, AC-2 beta, AC-8 device receipt, S8-12/S8-13 device probes,
+Known residuals carried forward (see README Open loops): AC-2 beta,
 D96 Oracle decision, fresh-process PT-2 split (hash now off-isolate
-+ stamped; WASM compile segment still un-split), DNS pinning for
-net.post (check ranges completed; dial-the-validated-IP not yet —
-connectionFactory pinning deferred as API-risk).
++ stamped; WASM compile segment still un-split).
+
+Prompt-swarm addendum (2026-12-14, later same day): 8-lens prompt
+coherence audit (127 findings) implemented across prompt_kit.dart
+(single-sourced net/limits/self-check rules, complete hybrid
+example, exact runtime contracts), runtime sync fixes (typed schema
+dump, hybrid ready/block-error handling, manifest mode/id/minHost,
+intake notes) and Builder UX honesty (Convert cap/feedback, tile
+truth-tuning). 74 tests green (new cross-variant contract tests).
+Device re-verification (release arm64 over existing install):
+- PT-1 formal: 5 cold-process runs, Focus Board tap-to-interactive
+  702/654/516/500/474 ms (median 516, max 702 < 2000 gate);
+  prepared ~20 ms each (compute-isolate deferral justified).
+- S8-13 probe (Lockdown Probe fixture): JSIMPORT available but
+  JSFETCH throws (stub), urllib fetch blocked (URLError),
+  NETPOST https://example.com status 200, NETPOSTHTTP blocked.
+- S8-12 probe (Frame Probe fixture): bridge handler IS exposed in
+  own-origin srcdoc subframes (FRAMEHANDLER=function); token still
+  gates every call and CSP default-src blocks remote framing.
+- AC-8 loop: Focus Board export-with-data (snapshot 92 ms stamp) ->
+  share sheet -> share back into Monofile -> Install as copy ->
+  restored copy shows identical data (1 session, Doing 1).
+  Two device-only bugs found+fixed in this pass: export busy dialog
+  hung when sharing into Monofile itself, and ACTION_SEND preferring
+  the caption EXTRA_TEXT over EXTRA_STREAM (stream now wins).
+- DNS pinning (S8-04): HttpClient connectionFactory dials the
+  validated public IP with TLS SNI/cert on the hostname
+  (SecureSocket.secure host:); probe NETPOST re-verified 200.
+- All em dashes removed from app source (lib/, android main, tests).
