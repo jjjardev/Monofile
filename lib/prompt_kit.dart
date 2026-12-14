@@ -558,7 +558,7 @@ String _ideaEnding(String idea) => _slotEnding(
 );
 
 /// One selectable design theme for Builder prompts (lens 3 catalog).
-/// The fragment is prompt text only — it never touches host theming.
+/// The fragment is prompt text only - it never touches host theming.
 class DesignTheme {
   final String id;
   final String label;
