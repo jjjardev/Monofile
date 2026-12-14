@@ -636,7 +636,9 @@ String capReadStatement(String sql) {
     if (digits == 0) return null;
     tokStart = vStart;
     tokEnd = p;
-    tokVal = int.tryParse(s.substring(vStart, p));
+    // int.tryParse returns null on overflow for absurd digit strings —
+    // those are >cap by definition, never "leave unchanged".
+    tokVal = digits > 9 ? 2000000000 : int.tryParse(s.substring(vStart, p));
     return p;
   }
 
@@ -725,6 +727,9 @@ bool isPrivateAddress(InternetAddress a) {
     }
     if (mapped) return _isPrivateV4(b.sublist(12));
     if (b.every((x) => x == 0)) return true; // :: unspecified
+    if (b.sublist(0, 15).every((x) => x == 0) && b[15] == 1) {
+      return true; // ::1 loopback
+    }
     if (b[0] == 0xff) return true; // multicast ff00::/8
     if ((b[0] & 0xfe) == 0xfc) return true; // fc00::/7 unique-local
     if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true; // fe80::/10

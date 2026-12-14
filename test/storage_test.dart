@@ -67,9 +67,103 @@ void main() {
     final db = await store.dbFor(a); // reopen live (snapshot closed it)
     final cols = await db.rawQuery('PRAGMA table_info(items)');
     expect(cols.map((c) => c['name']), contains('name')); // live untouched
+    expect(cols.map((c) => c['name']), isNot(contains('tag')));
     await store.closeDb(a.uuid);
-    final copyDbFile = copy;
-    expect(copyDbFile.existsSync(), isTrue);
+    expect(copy.existsSync(), isTrue);
+    // T9-02: the migrated COPY must actually carry the data + column
+    // (the former test only asserted existence, so a no-op migration
+    // passed green).
+    final copyDb = await databaseFactory.openDatabase(copy.path);
+    try {
+      final copyCols = await copyDb.rawQuery('PRAGMA table_info(items)');
+      expect(copyCols.map((c) => c['name']), containsAll(['name', 'tag']));
+      final rows = await copyDb.rawQuery('SELECT name FROM items');
+      expect(rows.single['name'], 'one'); // seeded row survived migration
+    } finally {
+      await copyDb.close();
+    }
+  });
+
+  test('multi-statement migration applies every statement (DS7-02)', () async {
+    final a = meta('77777777-7777-4777-8777-777777777777');
+    await seed(store, a);
+    await store.codeFile(a).writeAsString('<html></html>');
+    final snap = await store.takeSnapshot(a, 'preupgrade');
+    final copy = File('${tmp.path}/multi-copy.db');
+    final problems = await store.applyMigrationsToCopy(snap, const [
+      Migration(2,
+          'ALTER TABLE items ADD COLUMN tag TEXT; INSERT INTO items(name, tag) VALUES(\'two\', \'x\'); CREATE INDEX idx_items_name ON items(name);'),
+    ], copy);
+    expect(problems, isEmpty);
+    final copyDb = await databaseFactory.openDatabase(copy.path);
+    try {
+      final rows = await copyDb.rawQuery('SELECT name, tag FROM items ORDER BY id');
+      expect(rows, hasLength(2));
+      expect(rows[1]['tag'], 'x');
+    } finally {
+      await copyDb.close();
+    }
+  });
+
+  test('trigger-body migration applies as one statement (DS7-02)', () async {
+    final a = meta('88888888-8888-4888-8888-888888888888');
+    await seed(store, a);
+    await store.codeFile(a).writeAsString('<html></html>');
+    final snap = await store.takeSnapshot(a, 'preupgrade');
+    final copy = File('${tmp.path}/trig-copy.db');
+    final problems = await store.applyMigrationsToCopy(snap, const [
+      Migration(2,
+          'CREATE TRIGGER trg AFTER INSERT ON items BEGIN UPDATE items SET tag = \'t\' WHERE id = NEW.id; SELECT 1; END; ALTER TABLE items ADD COLUMN tag TEXT;'),
+    ], copy);
+    expect(problems, isEmpty);
+    final copyDb = await databaseFactory.openDatabase(copy.path);
+    try {
+      final trigs = await copyDb.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='trigger'");
+      expect(trigs.single['name'], 'trg');
+    } finally {
+      await copyDb.close();
+    }
+  });
+
+  test('reconcile rolls back interrupted upgrade and clears journal (DS7-05)', () async {
+    final a = meta('99999999-9999-4999-8999-999999999999');
+    store.apps.add(a);
+    await seed(store, a);
+    await store.codeFile(a).writeAsString('<html>v1</html>');
+    final snap = await store.takeSnapshot(a, 'preupgrade');
+    await store.writeUpgradeIntent(a, snap.path);
+    // Simulate a half-applied upgrade: extra row + new code, then "kill".
+    final db = await store.dbFor(a);
+    await db.insert('items', {'name': 'two'});
+    await store.closeDb(a.uuid);
+    await store.codeFile(a).writeAsString('<html>v2</html>');
+    await store.reconcileUpgradeIntents();
+    expect(await store.intentFile(a).exists(), isFalse); // cleared on success
+    expect(await store.codeFile(a).readAsString(), contains('v1'));
+    final db2 = await store.dbFor(a);
+    final rows = await db2.rawQuery('SELECT name FROM items');
+    expect(rows.map((r) => r['name']), ['one']);
+  });
+
+  test('reconcile KEEPS journal when snapshot is missing (DS7-05)', () async {
+    final a = meta('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    store.apps.add(a);
+    await seed(store, a);
+    await store.writeUpgradeIntent(a, '${tmp.path}/nope.db');
+    await store.reconcileUpgradeIntents();
+    expect(await store.intentFile(a).exists(), isTrue); // retained
+    final rows = await (await store.dbFor(a)).rawQuery('SELECT name FROM items');
+    expect(rows.single['name'], 'one'); // live DB untouched
+  });
+
+  test('reconcile KEEPS journal on truncated intent JSON (DS7-05)', () async {
+    final a = meta('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    store.apps.add(a);
+    await store.appDir(a.uuid).create(recursive: true);
+    await store.intentFile(a).writeAsString('{oops truncated');
+    await store.reconcileUpgradeIntents();
+    expect(await store.intentFile(a).exists(), isTrue);
   });
 
   test('applyMigrationsToCopy FK violation refuses and deletes copy', () async {

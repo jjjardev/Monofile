@@ -201,6 +201,104 @@ void main() {
       expect(capReadStatement('WITH c AS (SELECT 1) SELECT * FROM c'),
           'WITH c AS (SELECT 1) SELECT * FROM c LIMIT ${kMaxBridgeRows + 1}');
     });
+    test('Stage-8: capReadStatement clamps bypass forms (DS7-04)', () {
+      const cap = kMaxBridgeRows + 1;
+      expect(capReadStatement('SELECT * FROM t LIMIT -1'),
+          'SELECT * FROM t LIMIT $cap');
+      expect(capReadStatement('SELECT * FROM t LIMIT 20000'),
+          'SELECT * FROM t LIMIT $cap');
+      expect(capReadStatement('SELECT * FROM t LIMIT 99999999999999999'),
+          'SELECT * FROM t LIMIT $cap');
+      expect(capReadStatement('SELECT * FROM t LIMIT 5 OFFSET 2'),
+          'SELECT * FROM t LIMIT 5 OFFSET 2');
+      expect(capReadStatement('SELECT * FROM t ORDER BY x OFFSET 5'),
+          'SELECT * FROM t ORDER BY x LIMIT $cap OFFSET 5');
+      expect(capReadStatement('SELECT * FROM t LIMIT 10, -1'),
+          'SELECT * FROM t LIMIT 10, $cap');
+      expect(capReadStatement('SELECT * FROM t LIMIT 10, 50000'),
+          'SELECT * FROM t LIMIT 10, $cap');
+      expect(() => capReadStatement('SELECT * FROM t LIMIT ?'),
+          throwsFormatException);
+    });
+    test('Stage-8: splitSqlStatements is trigger/string aware (DS7-02)', () {
+      expect(
+          splitSqlStatements(
+              'CREATE TABLE a(x); INSERT INTO a VALUES(1); ALTER TABLE a ADD COLUMN y;'),
+          hasLength(3));
+      expect(splitSqlStatements("INSERT INTO t VALUES('a;b;c')"), hasLength(1));
+      final trig = splitSqlStatements(
+          'CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE t SET x=1; SELECT 1; END; CREATE TABLE z(y);');
+      expect(trig, hasLength(2));
+      expect(trig.first, contains('BEGIN'));
+      expect(splitSqlStatements('-- comment; here\nSELECT 1; /* ; */ SELECT 2'),
+          hasLength(2));
+      expect(
+          splitSqlStatements(
+              'CREATE TRIGGER trg AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END;'),
+          hasLength(1));
+    });
+    test('Stage-8: summary warns on DROP COLUMN / DELETE (DS7-09)', () {
+      final s = migrationSummary([
+        const Migration(2, 'ALTER TABLE notes DROP COLUMN body;'),
+        const Migration(3, 'DELETE FROM notes WHERE archived=1;'),
+      ]).join(' ');
+      expect(s, contains('WARNING: removes the body column from notes'));
+      expect(s, contains('WARNING: deletes saved rows from notes'));
+    });
+    test('Stage-8: declared capabilities single filter (ARCH-08)', () {
+      const m = Manifest(
+        name: 'X',
+        permissions: ['notifications', 'camera', 'notifications'],
+        networkAllowlist: ['EXAMPLE.com', 'bad_host', 'exa mple.com', 'example.com', '127.0.0.1'],
+      );
+      expect(m.declaredPermissions, ['notifications']);
+      expect(m.declaredHosts, ['example.com']);
+      expect(hostAllowed('EXAMPLE.com', const ['example.com']), isTrue);
+      expect(hostAllowed('example.com.', const ['example.com']), isFalse);
+      expect(hostAllowed('127.0.0.1', const ['127.0.0.1']), isFalse);
+      expect(hostAllowed('other.com', const ['example.com']), isFalse);
+    });
+    test('Stage-8: private address ranges incl mapped v6 (S8-04)', () {
+      expect(isPrivateAddress(InternetAddress('::ffff:127.0.0.1')), isTrue);
+      expect(isPrivateAddress(InternetAddress('::ffff:8.8.8.8')), isFalse);
+      expect(isPrivateAddress(InternetAddress('0.0.0.0')), isTrue);
+      expect(isPrivateAddress(InternetAddress('224.0.0.1')), isTrue);
+      expect(isPrivateAddress(InternetAddress('100.64.1.1')), isTrue);
+      expect(isPrivateAddress(InternetAddress('::1')), isTrue);
+      expect(isPrivateAddress(InternetAddress('fe80::1')), isTrue);
+      expect(isPrivateAddress(InternetAddress('8.8.8.8')), isFalse);
+      expect(isPrivateAddress(InternetAddress('2606:4700:4700::1111')), isFalse);
+    });
+    test('Stage-8: safeFileName + glossary fallbacks', () {
+      expect(safeFileName('../etc/passwd'), 'passwd');
+      expect(safeFileName(''), 'export.txt');
+      expect(safeFileName('a/b\\c d.txt'), 'c_d.txt');
+      expect(safeFileName('...hidden'), 'hidden');
+      expect(formatLabel('html'), 'HTML app');
+      expect(formatLabel('weird'), 'Unknown app type');
+      expect(schemaLabel(3), 'saved-data version 3');
+    });
+    test('Stage-8: multi-CTE WITH target still classified (DS7-11)', () {
+      expect(
+          statementAllowed(
+              'WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a'),
+          isTrue);
+      expect(
+          statementAllowed(
+              'WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t'),
+          isFalse);
+      expect(
+          statementAllowed(
+              'WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c LIMIT 5) SELECT * FROM c'),
+          isTrue);
+    });
+    test('Stage-8: kHostVersion matches pubspec (T9-06)', () async {
+      final text = await File('pubspec.yaml').readAsString();
+      final m = RegExp(r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+', multiLine: true)
+          .firstMatch(text);
+      expect(m, isNotNull);
+      expect(m!.group(1), kHostVersion);
+    });
     test('Stage-0: logSafeLine strips SQL params and flattens', () {
       final s = logSafeLine(
           "DatabaseException(UNIQUE constraint failed (code 206 SQLITE_CONSTRAINT) sql 'INSERT INTO t VALUES(?,?)' args ['secret-key-123'])\nnext");
