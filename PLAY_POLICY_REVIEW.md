@@ -33,7 +33,8 @@ ships no app content.
      or files; persistent data goes through the bridge only.
    - Neither side can call Android APIs directly. The sole host
      surface is a fixed bridge (`db.query`, `kv`, `notify`, file
-     picker/export, allowlisted fetch for Python), delivered over a
+     picker/export, allowlisted fetch for Python, host-rendered
+     `ui.*` dialogs for Python), delivered over a
      token-validated message channel from a unique per-app origin,
      with a strict CSP (no remote scripts, network deny-by-default).
 3. **User files are device-owner-supplied content**, imported only via
@@ -54,7 +55,8 @@ ships no app content.
   network deny-by-default with per-host approval, Safe Browsing on,
   file/content access disabled in app WebViews, 10-second watchdogs.
 - Interpreter exception boundaries: bridge surface is frozen by
-  signature (D63, extended by D82 for approved-host fetch). Any future
+  signature (D63, extended by D82 for approved-host fetch and D94
+  for `ui.*`). Any future
   bridge addition must re-run this review.
 
 ## Submission checklist
@@ -73,5 +75,6 @@ ships no app content.
 
 - Production submission is additionally gated on trademark clearance
   (OQ-3/D52). Closed testing may proceed first (D68 waiver).
-- PT-4 deviation (D85): Pyodide currently ships in the AAB base rather
-  than via Play Asset Delivery; revisit at production packaging.
+- PT-4 (D89, superseding D85's deferral): Pyodide ships hash-pinned
+  in the AAB base for production; Play Asset Delivery only on
+  install-conversion evidence, with a D61 re-review.

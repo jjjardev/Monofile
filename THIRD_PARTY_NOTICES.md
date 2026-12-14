@@ -11,20 +11,23 @@ Monofile is licensed under Apache-2.0 (see LICENSE). Bundled components:
 - Files: pyodide.mjs, pyodide.asm.mjs, pyodide.asm.wasm,
   python_stdlib.zip, pyodide-lock.json (SHA-256 in SHA256SUMS.txt)
 
-## AniList API (bundled sample app, assets/samples/)
+## AniList API (depository sample app, not bundled)
 
-- The Isekai Indexer sample syncs anime metadata at runtime from the
-  AniList GraphQL API (graphql.anilist.co); cover images are served from
-  s4.anilist.co at runtime. No AniList data is bundled with Monofile;
-  API use is subject to AniList's terms. The sample source itself is
-  part of this repository (Apache-2.0, see LICENSE).
+- The Isekai Indexer example app now lives in the separate Monofile
+  Apps depository (jjjardev/monofile-apps, D92) and is NOT shipped in
+  this repository or APK. When a user installs it, it syncs anime
+  metadata at runtime from the AniList GraphQL API
+  (graphql.anilist.co); cover images are served from s4.anilist.co at
+  runtime. No AniList data is bundled with Monofile; API use is subject
+  to AniList's terms.
 
 ## Flutter packages (pubspec.yaml)
 
 - flutter_inappwebview — MIT
 - sqflite — BSD-3-Clause
-- path_provider, share_plus, file_picker, crypto, uuid — BSD/MIT as
+- path_provider, share_plus, file_picker, crypto — BSD/MIT as
   published on pub.dev
+- dynamic_color 1.7.0 — MIT (Material You dynamic colour)
 
 ## Android platform
 

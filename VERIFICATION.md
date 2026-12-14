@@ -3,8 +3,10 @@
 Device: TECNO KL6 · Android 14 · System WebView 159.0.8154.58 · 2026-12-12
 Build: debug APK (sideloaded), Flutter 3.41.7. Evidence screenshots were
 captured with uitap.py during the session (kept outside the repo).
-*(Historical header: counts below were superseded by dated addenda —
-latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
+*(Historical header: counts below were superseded by dated addenda.
+Latest receipts: Stage-8 swarm round 2026-12-14 — `flutter analyze`
+No issues found, `flutter test` 68/68 (see Stage-8 addendum at the end
+of this file); spec rev 15 via D94/D95/D97/D98/D99, D96 pending.)*
 
 ## Gate receipts
 
@@ -212,3 +214,34 @@ latest receipts are 34 tests + spec rev 9; see the addendum sections.)*
 - Pro/Billing and Play listing: not yet built/submitted (signed release
   AAB/APK built and installed; closed testing is the next gate)
 - Trademark clearance for "Monofile": pending (OQ-3, waived for testing)
+
+---
+
+## Stage-8 addendum — 10-lens swarm fix round (2026-12-14)
+
+Read-only 10-agent TAM swarm (architecture, debloat, design, UX,
+accessibility, runtime perf, data layer, sandbox/security, tests,
+spec/gates) → findings implemented under Oracle automode instruction
+(stop-only-for-guidance). Local commits (not pushed, not tagged):
+1c552cd data-safety+sandbox blockers · cd6f280 characterization tests ·
+0bfb15d models→lib/domain split · 8ba1869 CSP/atomic-code/synthetic
+manifest · debloat (dead deps/scaffold/code) · 22e2992 design/UX/a11y ·
+perf batch (off-isolate decode/hash, console notifier).
+
+Gate receipts (main context, each batch):
+- `flutter analyze` — No issues found (every batch)
+- `flutter test` — 68/68 passed (53 pre-round + 15 new: LIMIT clamps,
+  splitSqlStatements, summary warnings, declared-capability filter,
+  private ranges incl ::ffff:v4, CSP builders, synthetic manifest,
+  kHostVersion↔pubspec, migrated-copy contents, multi-statement +
+  trigger migrations, journal reconcile keep-on-failure)
+- Device receipts: see Stage-7 pass recorded below this addendum when
+  executed (cold launch, empty library, Builder, HTML example install+
+  run, Python fixture boot with py-asset loadhash stamps).
+
+Known residuals carried forward (see README Open loops): PT-1 formal
+metering, AC-2 beta, AC-8 device receipt, S8-12/S8-13 device probes,
+D96 Oracle decision, fresh-process PT-2 split (hash now off-isolate
++ stamped; WASM compile segment still un-split), DNS pinning for
+net.post (check ranges completed; dial-the-validated-IP not yet —
+connectionFactory pinning deferred as API-risk).

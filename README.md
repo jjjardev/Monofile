@@ -30,12 +30,10 @@ servers — your files never leave the phone.
 <table>
   <tr>
     <td><img src="docs/screenshots/library.png" alt="Monofile library with installed apps" width="260"></td>
-    <td><img src="docs/screenshots/isekai-grid.png" alt="Bundled Isekai Indexer sample: poster grid" width="260"></td>
     <td><img src="docs/screenshots/builder.png" alt="Monofile Builder prompt kit" width="260"></td>
   </tr>
   <tr>
     <td align="center">Library</td>
-    <td align="center">Bundled sample app (offline catalogue)</td>
     <td align="center">Monofile Builder prompts</td>
   </tr>
 </table>
@@ -141,13 +139,32 @@ it): `storePassword`, `keyPassword`, `keyAlias`, `storeFile`.
 
 ## Status
 
-Working prototype verified on a real device (TECNO KL6, Android 14):
-HTML, Python CLI/UI, and hybrid apps all run with private databases and
-safe upgrades; a signed release build (v1.0.0+2002) is installed and the
-bundled Isekai Indexer sample is the first-use showcase. Not yet on
-Google Play; name clearance (OQ-3) and the store listing are the
-remaining launch gates. See [`VERIFICATION.md`](VERIFICATION.md) for the
-full acceptance record and honest open loops.
+Verified on a real device (TECNO KL6, Android 14): HTML, Python
+CLI/UI, and hybrid apps all run offline with private databases and safe
+upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.2.0);
+the Stage-8 swarm hardening round is in the development tree, not yet
+tagged. Example apps live in the separate Monofile Apps depository
+(jjjardev/monofile-apps) — nothing is bundled in the APK (D92). Not yet
+on Google Play: name clearance (OQ-3), Play closed testing, and the
+one-time Pro billing (D88) are the remaining launch gates. See
+[`VERIFICATION.md`](VERIFICATION.md) for the acceptance record.
+
+## Open loops
+
+- PT-1 (HTML cold-start <2s): split-stamp instrumentation landed
+  (prepared / webview-created / interactive); formal device metering
+  receipt still owed.
+- AC-2 (20-tester beta, ≥80% first-try): not yet run; no `n` to report.
+- AC-8 device export/import receipt: unit-verified, device pass owed.
+- Python `js`-module lockdown probe (S8-13) and subframe bridge probe
+  (S8-12): executed-pending on device before production claims.
+- Sandbox equivalence restatement (D96): normative text still names
+  plugin mechanisms the pinned plugin does not expose; Oracle decision
+  pending (see spec/open-questions.md).
+- Trademark clearance (OQ-3/D52): blocks production launch under the
+  Monofile name, not closed testing (D68 waiver).
+- Performance metering for this swarm round: not metered (token/time
+  spend of the audit itself is likewise unrecorded).
 
 ## License
 
