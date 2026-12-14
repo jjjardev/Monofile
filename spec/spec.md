@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | REVIEW (revision 15 — D96 pending Oracle decision; D94/D95/D97/D98/D99 decided) |
-| Decisions | 99 (D1 to D99), 2 OPEN (D52 waived D68; D96 pending Oracle) |
+| Status | REVIEW (revision 16 — D96 pending Oracle decision; D100-D104 decided under automode, for ratification) |
+| Decisions | 104 (D1 to D104), 2 OPEN (D52 waived D68; D96 pending Oracle) |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
