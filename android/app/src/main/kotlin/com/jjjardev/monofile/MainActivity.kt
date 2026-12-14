@@ -153,14 +153,22 @@ class MainActivity : FlutterActivity() {
         try {
             when (intent.action) {
                 Intent.ACTION_SEND -> {
+                    // Stream wins over text (device-verified): share
+                    // sheets routinely attach a caption EXTRA_TEXT
+                    // alongside EXTRA_STREAM (our own export does);
+                    // preferring the caption imported the caption
+                    // itself as a "Python app" and dropped the file.
+                    val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    if (stream != null) {
+                        readUri(stream, "shared file")
+                        return
+                    }
                     val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                     if (!text.isNullOrBlank()) {
                         pendingText = text
                         pendingSource = "shared text"
                         return
                     }
-                    val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                    if (stream != null) readUri(stream, "shared file")
                 }
                 Intent.ACTION_SEND_MULTIPLE -> {
                     val streams = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)

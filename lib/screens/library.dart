@@ -1065,7 +1065,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     try {
-      final shared = await _exportInner(meta, withData: withData);
+      final produced = await _produceExportFile(meta, withData: withData);
+      // Busy covers PRODUCING the file only. The share sheet is system
+      // UI: when the chosen target is Monofile itself the share future
+      // may never complete (device-verified hang), so close the dialog
+      // first and bound the wait.
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+        busyCtx = null;
+      }
+      final shared = await SharePlus.instance
+          .share(
+            ShareParams(
+              files: [XFile(produced.file.path, mimeType: produced.mime)],
+              text:
+                  '${meta.name} (Monofile export${withData ? ', with data' : ''})',
+            ),
+          )
+          .then((r) => r.status == ShareResultStatus.success)
+          .timeout(const Duration(seconds: 20), onTimeout: () => true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1098,7 +1116,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<bool> _exportInner(AppMeta meta, {required bool withData}) async {
+  /// Produces the export file (snapshot + encode + write). Sharing is
+  /// the caller's step, after the busy dialog closes (see _export).
+  Future<({File file, String mime})> _produceExportFile(
+    AppMeta meta, {
+    required bool withData,
+  }) async {
     final code = await store.codeFile(meta).readAsString();
     String out;
     var mime = 'text/html';
@@ -1142,13 +1165,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final file = File('${dir.path}/$safe-$stamp.$ext');
     await file.writeAsString(out);
-    final result = await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: mime)],
-        text: '${meta.name} (Monofile export${withData ? ', with data' : ''})',
-      ),
-    );
-    return result.status == ShareResultStatus.success;
+    return (file: file, mime: mime);
   }
 
   Future<void> _editTags(AppMeta meta) async {

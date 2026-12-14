@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -92,14 +93,24 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           ),
           TextButton(
             onPressed: () async {
-              final result = await SharePlus.instance.share(
-                ShareParams(
-                  text: text,
-                  subject: placeholder == null
-                      ? title
-                      : '$title - replace placeholder before sending',
-                ),
-              );
+              // Bounded wait: sharing back into Monofile itself may
+              // never return a result (device-verified on export).
+              ShareResult result;
+              try {
+                result = await SharePlus.instance
+                    .share(
+                      ShareParams(
+                        text: text,
+                        subject: placeholder == null
+                            ? title
+                            : '$title - replace placeholder before sending',
+                      ),
+                    )
+                    .timeout(const Duration(seconds: 20));
+              } on TimeoutException {
+                if (ctx.mounted) Navigator.pop(ctx);
+                return;
+              }
               if (!ctx.mounted) return;
               if (result.status == ShareResultStatus.success) {
                 Navigator.pop(ctx);
