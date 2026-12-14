@@ -306,6 +306,32 @@ void main() {
         throwsFormatException,
       );
     });
+    test('Stage-8 fix: LIMIT ? substitutes clamped literal, drops arg', () {
+      // Regression (device-verified): Isekai Indexer pages with
+      // LIMIT ? — rejecting it broke a working app.
+      final a = capReadStatementForParams('SELECT * FROM t LIMIT ?', [5]);
+      expect(a.sql, 'SELECT * FROM t LIMIT 5');
+      expect(a.params, isEmpty);
+      final b = capReadStatementForParams('SELECT * FROM t LIMIT ?', [20000]);
+      expect(b.sql, 'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1}');
+      final c = capReadStatementForParams(
+        'SELECT * FROM t WHERE x > ? LIMIT ? OFFSET ?',
+        [9, 3, 0],
+      );
+      expect(c.sql, 'SELECT * FROM t WHERE x > ? LIMIT 3 OFFSET ?');
+      expect(c.params, [9, 0]);
+      final d = capReadStatementForParams(
+        'SELECT * FROM t WHERE x = ? LIMIT ?2',
+        [9, 20000],
+      );
+      expect(d.sql, 'SELECT * FROM t WHERE x = ? LIMIT ${kMaxBridgeRows + 1}');
+      expect(d.params, [9]);
+      final e = capReadStatementForParams('SELECT * FROM t LIMIT -1 OFFSET ?', [
+        7,
+      ]);
+      expect(e.sql, 'SELECT * FROM t LIMIT ${kMaxBridgeRows + 1} OFFSET ?');
+      expect(e.params, [7]);
+    });
     test('Stage-8: splitSqlStatements is trigger/string aware (DS7-02)', () {
       expect(
         splitSqlStatements(
@@ -490,27 +516,30 @@ void main() {
   });
 
   group('Stage-1 data safety', () {
-    test('truncated export block rejects instead of installing code-only', () async {
-      final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
-      final full = await encodeExportIsolated(
-        code: '<html></html>',
-        dbBytes: bytes,
-        schemaVersion: 1,
-        isHtml: true,
-      );
-      // Damaged closing delimiter.
-      final damaged = full.replaceAll('<!-- /monofile:data -->', '');
-      expect(() => decodeExport(damaged), throwsA(isA<FormatException>()));
-      // Header only, no payload.
-      const headerOnly =
-          '<html><!-- monofile:data v1 sha256:abc bytes:3 schema:1 -->';
-      expect(() => decodeExport(headerOnly), throwsA(isA<FormatException>()));
-      // Swapped/garbled header fields.
-      final garbled = full.replaceAll('schema:1', 'schema:x');
-      expect(() => decodeExport(garbled), throwsA(isA<FormatException>()));
-      // Absent block still means no data (legacy code-only files).
-      expect(decodeExport('<html>plain</html>'), isNull);
-    });
+    test(
+      'truncated export block rejects instead of installing code-only',
+      () async {
+        final bytes = Uint8List.fromList(utf8.encode('fake-sqlite-bytes'));
+        final full = await encodeExportIsolated(
+          code: '<html></html>',
+          dbBytes: bytes,
+          schemaVersion: 1,
+          isHtml: true,
+        );
+        // Damaged closing delimiter.
+        final damaged = full.replaceAll('<!-- /monofile:data -->', '');
+        expect(() => decodeExport(damaged), throwsA(isA<FormatException>()));
+        // Header only, no payload.
+        const headerOnly =
+            '<html><!-- monofile:data v1 sha256:abc bytes:3 schema:1 -->';
+        expect(() => decodeExport(headerOnly), throwsA(isA<FormatException>()));
+        // Swapped/garbled header fields.
+        final garbled = full.replaceAll('schema:1', 'schema:x');
+        expect(() => decodeExport(garbled), throwsA(isA<FormatException>()));
+        // Absent block still means no data (legacy code-only files).
+        expect(decodeExport('<html>plain</html>'), isNull);
+      },
+    );
     test('ENOSPC classification', () {
       expect(
         isOutOfSpaceError(

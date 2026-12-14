@@ -239,9 +239,27 @@ List<String> splitSqlStatements(String sql) {
 ///   `LIMIT -1` previously bypassed the cap entirely and materialized
 ///   the whole result before truncation);
 /// - `LIMIT offset, count` form: the count is clamped;
-/// - `LIMIT ?`: throws — a bound-parameter limit cannot be clamped
-///   from the SQL text, so it must not silently materialize unbounded.
-String capReadStatement(String sql) {
+/// - `LIMIT ?` (bound parameter): substituted with the clamped
+///   literal and the argument dropped, via
+///   [capReadStatementForParams] — real apps (Isekai Indexer) page
+///   with parameterized limits; rejecting them outright (the first
+///   Stage-8 attempt) broke working apps on device. Without params
+///   it still throws rather than materializing unbounded.
+String capReadStatement(String sql) =>
+    capReadStatementForParams(sql, const []).sql;
+
+/// Params-aware cap: returns the rewritten SQL plus the parameter
+/// list with any LIMIT-bound argument removed (its clamped literal
+/// is inlined). `?NNN` numbered placeholders map to index NNN-1.
+({String sql, List<dynamic> params}) capReadStatementForParams(
+  String sql,
+  List<dynamic> params,
+) => _capRead(sql, params);
+
+({String sql, List<dynamic> params}) _capRead(
+  String sql,
+  List<dynamic> params,
+) {
   var s = stripSqlComments(sql).trim();
   if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
   const cap = kMaxBridgeRows + 1;
@@ -250,6 +268,9 @@ String capReadStatement(String sql) {
   // Value-token span for LIMIT (or its comma-form count).
   int? tokStart, tokEnd, tokVal;
   var tokParam = false;
+  int? tokParamIndex;
+  var placeholdersSeen = 0;
+  var limitParamOrdinal = 0;
   int? parseValue(int from) {
     var p = from;
     while (p < s.length &&
@@ -260,8 +281,18 @@ String capReadStatement(String sql) {
     if (s[p] == '?') {
       tokParam = true;
       tokStart = p;
-      tokEnd = p + 1;
-      return p + 1;
+      var q = p + 1;
+      while (q < s.length) {
+        final u = s[q].codeUnitAt(0);
+        if (u < 0x30 || u > 0x39) break;
+        q++;
+      }
+      tokEnd = q;
+      tokParamIndex = q > p + 1
+          ? (int.tryParse(s.substring(p + 1, q)) ?? 1) - 1
+          : placeholdersSeen + limitParamOrdinal;
+      limitParamOrdinal++;
+      return q;
     }
     final vStart = p;
     if (s[p] == '-') p++;
@@ -305,6 +336,11 @@ String capReadStatement(String sql) {
       i++;
       continue;
     }
+    if (c == '?') {
+      placeholdersSeen++;
+      i++;
+      continue;
+    }
     if (_isWordChar(c)) {
       var j = i + 1;
       while (j < s.length && _isWordChar(s[j])) {
@@ -315,7 +351,7 @@ String capReadStatement(String sql) {
         if (w == 'LIMIT' && limitStart == null) {
           limitStart = i;
           var p = parseValue(j);
-          if (p != null && !tokParam) {
+          if (p != null) {
             // Comma form `LIMIT offset, count`: clamp the count.
             var q = p;
             while (q < s.length && (s[q] == ' ' || s[q] == '\t')) {
@@ -324,6 +360,7 @@ String capReadStatement(String sql) {
             if (q < s.length && s[q] == ',') {
               tokVal = null;
               tokParam = false;
+              tokParamIndex = null;
               tokStart = null;
               tokEnd = null;
               parseValue(q + 1);
@@ -340,20 +377,38 @@ String capReadStatement(String sql) {
   }
   if (limitStart != null) {
     if (tokParam) {
-      throw FormatException(
-        'LIMIT with a bound parameter is not supported through the bridge; use a literal limit of at most $kMaxBridgeRows',
-      );
+      final idx = tokParamIndex;
+      if (idx == null || idx < 0 || idx >= params.length) {
+        throw FormatException(
+          'LIMIT with a bound parameter is not supported through the bridge; use a literal limit of at most $kMaxBridgeRows',
+        );
+      }
+      final raw = params[idx];
+      final val = raw is int ? raw : int.tryParse(raw.toString());
+      final clamped = (val == null || val < 0 || val > cap) ? cap : val;
+      final newSql =
+          '${s.substring(0, tokStart)} $clamped${s.substring(tokEnd!)}'
+              .replaceAll('  ', ' ');
+      final newParams = [...params]..removeAt(idx);
+      return (sql: newSql, params: newParams);
     }
     if (tokVal != null && tokStart != null && (tokVal! < 0 || tokVal! > cap)) {
-      return '${s.substring(0, tokStart)} $cap${s.substring(tokEnd!)}'
-          .replaceAll('  ', ' ');
+      return (
+        sql: '${s.substring(0, tokStart)} $cap${s.substring(tokEnd!)}'
+            .replaceAll('  ', ' '),
+        params: params,
+      );
     }
-    return s;
+    return (sql: s, params: params);
   }
   if (offsetStart != null) {
-    return '${s.substring(0, offsetStart)}LIMIT $cap ${s.substring(offsetStart)}';
+    return (
+      sql:
+          '${s.substring(0, offsetStart)}LIMIT $cap ${s.substring(offsetStart)}',
+      params: params,
+    );
   }
-  return '$s LIMIT $cap';
+  return (sql: '$s LIMIT $cap', params: params);
 }
 
 final _firstWord = RegExp(r'^\s*([A-Za-z]+)');

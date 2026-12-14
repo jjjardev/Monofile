@@ -486,7 +486,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     ).trim().split(RegExp(r'\s+')).first.toUpperCase();
     try {
       if (first == 'SELECT' || first == 'WITH') {
-        var rows = await exec.rawQuery(capReadStatement(sql), params);
+        final capped = capReadStatementForParams(sql, params);
+        var rows = await exec.rawQuery(capped.sql, capped.params);
         if (rows.length > kMaxBridgeRows) {
           rows = rows.sublist(0, kMaxBridgeRows);
           _log('$tag SELECT -> truncated at $kMaxBridgeRows row(s)');
@@ -1896,7 +1897,8 @@ window.monofile = (() => {
                       uri.path.startsWith('/assets/pyodide/');
                   if (pyFiles.contains(lastSeg)) {
                     _log(
-                        'py gate $lastSeg origin=$reqOrigin own=${_isOwnOrigin(uri)} asset=$isAssetHost ok=$originOk path=${uri.path}');
+                      'py gate $lastSeg origin=$reqOrigin own=${_isOwnOrigin(uri)} asset=$isAssetHost ok=$originOk path=${uri.path}',
+                    );
                   }
                   if (pyFiles.contains(lastSeg) &&
                       originOk &&
