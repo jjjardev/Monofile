@@ -16,6 +16,7 @@ import '../step_row.dart';
 import '../models.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
+import 'history_screen.dart';
 import 'onboarding_screen.dart';
 import 'prompt_kit_screen.dart';
 import 'runner.dart';
@@ -620,6 +621,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         hash,
         source,
         approvePermissions: choice == 'approve',
+        historyReason: existing != null
+            ? HistoryReason.duplicate
+            : embedded != null
+            ? HistoryReason.import
+            : HistoryReason.install,
       );
       // The sheet promised confirm-and-RUN (spec §3.1/AC-1): open the
       // app now instead of stranding the user on "tap it to run".
@@ -657,6 +663,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String hash,
     String source, {
     bool approvePermissions = true,
+    HistoryReason historyReason = HistoryReason.install,
   }) async {
     final declaredPerms = manifest?.declaredPermissions ?? const <String>[];
     final declaredHosts = manifest?.declaredHosts ?? const <String>[];
@@ -676,7 +683,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       deniedHosts: approvePermissions ? const [] : declaredHosts,
     );
     await store.appDir(meta.uuid).create(recursive: true);
-    await store.codeFile(meta).writeAsString(code);
+    await store.writeCodeAtomically(meta, code);
     try {
       await store.installFreshDb(
         meta,
@@ -693,6 +700,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     store.apps.add(meta);
     await store.save();
+    // Visual Git genesis (own try: history failure never fails install).
+    try {
+      await store.recordCurrentState(meta, reason: historyReason);
+    } catch (e) {
+      debugPrint('monofile: history record (install) failed: $e');
+    }
     if (mounted) {
       setState(() {});
       ScaffoldMessenger.of(
@@ -959,6 +972,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ];
       await store.save();
       await store.clearUpgradeIntent(meta);
+      // Visual Git: record the upgraded state (own try - a history
+      // failure must never trigger the rollback catch above).
+      try {
+        await store.recordCurrentState(
+          meta,
+          reason: HistoryReason.upgrade,
+          label: 'Upgraded to v${manifest?.version ?? meta.version}',
+        );
+      } catch (e) {
+        debugPrint('monofile: history record (upgrade) failed: $e');
+      }
     } catch (e) {
       // Best-effort in-session restore; if it also fails, the intent
       // journal left on disk makes the next launch roll back.
@@ -1377,6 +1401,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ..format = detectFormat(companionCode).name;
       await store.save();
       await store.clearUpgradeIntent(meta);
+      try {
+        await store.recordCurrentState(
+          meta,
+          reason: HistoryReason.rollback,
+          label: 'Rolled back',
+          detail: snap.path.split('/').last,
+        );
+      } catch (e) {
+        debugPrint('monofile: history record (rollback) failed: $e');
+      }
     } catch (e) {
       // Restore pre-rollback meta in memory; the retained journal
       // reconciles files+meta from its recorded snapshot at next
@@ -1826,6 +1860,221 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _duplicateApp(AppMeta a) async {
+    Manifest? manifest;
+    try {
+      manifest = parseManifest(await store.codeFile(a).readAsString());
+    } catch (_) {}
+    final declaredPerms = manifest?.declaredPermissions ?? const <String>[];
+    final declaredHosts = manifest?.declaredHosts ?? const <String>[];
+    final nameController = TextEditingController(
+      text: copyNameFor(a, store.apps),
+    );
+    final approvedPerms = <String>{
+      for (final p in declaredPerms)
+        if (a.approvedPermissions.contains(p)) p,
+    };
+    final approvedHosts = <String>{
+      for (final h in declaredHosts)
+        if (a.approvedHosts.contains(h)) h,
+    };
+    // Validation dummy: identity is a NEW app, so the source's own
+    // name must also collide-block (appNameError short-circuit uses
+    // self; a fresh dummy self makes every existing name a collision).
+    final dummy = AppMeta(
+      uuid: '__new__',
+      name: '',
+      format: a.format,
+      source: 'duplicate',
+      contentHash: '',
+      createdAt: DateTime.now(),
+      lastOpenedAt: DateTime.now(),
+    );
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Duplicate app?'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'This creates a separate copy called "${a.name}" with the same code and a copy of its saved data as of now. The two apps will not share changes afterwards.',
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: nameController,
+                    builder: (context, v, child) {
+                      final err = appNameError(
+                        normalizeAppName(v.text),
+                        self: dummy,
+                        apps: store.apps,
+                      );
+                      return TextField(
+                        controller: nameController,
+                        decoration: InputDecoration(
+                          labelText: 'Name for the copy',
+                          errorText: err,
+                          border: const OutlineInputBorder(),
+                        ),
+                      );
+                    },
+                  ),
+                  if (declaredPerms.isNotEmpty || declaredHosts.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    for (final perm in declaredPerms)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(permissionLabel(perm)),
+                        subtitle: const Text(
+                          'This copy may show system notifications',
+                        ),
+                        value: approvedPerms.contains(perm),
+                        onChanged: (v) => setDialogState(() {
+                          v
+                              ? approvedPerms.add(perm)
+                              : approvedPerms.remove(perm);
+                        }),
+                      ),
+                    for (final host in declaredHosts)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text('Network access to $host'),
+                        subtitle: const Text(
+                          'This copy may contact this host (https only)',
+                        ),
+                        value: approvedHosts.contains(host),
+                        onChanged: (v) => setDialogState(() {
+                          v
+                              ? approvedHosts.add(host)
+                              : approvedHosts.remove(host);
+                        }),
+                      ),
+                    Text(
+                      'The copy starts with what you choose here. You can change this later in Permissions.',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.md),
+                  const Text(
+                    'Tags are copied. Safety snapshots are not. Anything stored only inside the app page - not in its Monofile database - is not copied.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: nameController,
+              builder: (context, v, child) {
+                final valid =
+                    appNameError(
+                      normalizeAppName(v.text),
+                      self: dummy,
+                      apps: store.apps,
+                    ) ==
+                    null;
+                return FilledButton(
+                  onPressed: valid ? () => Navigator.pop(ctx, true) : null,
+                  child: const Text('Make copy'),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) {
+      nameController.dispose();
+      return;
+    }
+    final newName = normalizeAppName(nameController.text);
+    nameController.dispose();
+    BuildContext? busyCtx;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dctx) {
+          busyCtx = dctx;
+          return AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(semanticsLabel: 'Duplicating'),
+                const SizedBox(height: AppSpacing.lg),
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  label: 'Duplicating ${a.name}',
+                  child: Text('Duplicating ${a.name}...'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    try {
+      final created = await store.duplicateApp(
+        a,
+        uuid: newUuid(),
+        name: newName,
+        approvedPermissions: approvedPerms,
+        approvedHosts: approvedHosts,
+      );
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+      }
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '$newName created. It is a separate copy with its own saved data.',
+            ),
+            action: SnackBarAction(
+              label: 'Open',
+              onPressed: () {
+                unawaited(
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => RunnerScreen(store: store, app: created),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+      }
+      if (mounted) {
+        await _errorDialog(
+          isOutOfSpaceError(e) ? 'Not enough free space' : 'Duplicate failed',
+          isOutOfSpaceError(e)
+              ? 'There is not enough free space to make the copy. Free up some space, then try again. The original app and its saved data are unchanged.'
+              : 'The copy was not created. The original app and its saved data are unchanged.\n\nDetails: ${logSafeLine(e)}',
+        );
+      }
+    }
+  }
+
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
     final scheme = Theme.of(context).colorScheme;
     // Cached flag (PERF6-11): no sync directory IO while building a menu.
@@ -1856,12 +2105,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
         child: item(Icons.sell_outlined, 'Edit tags'),
       ),
       PopupMenuItem(
+        value: 'history',
+        child: item(Icons.timeline, 'Version history'),
+      ),
+      PopupMenuItem(
         value: 'details',
         child: item(Icons.info_outline, 'App details'),
       ),
       PopupMenuItem(
         value: 'rename',
         child: item(Icons.drive_file_rename_outline, 'Rename'),
+      ),
+      PopupMenuItem(
+        value: 'duplicate',
+        child: item(Icons.content_copy_outlined, 'Duplicate'),
       ),
       PopupMenuItem(
         value: 'rollback',
@@ -1888,10 +2145,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _permissions(a);
       case 'tags':
         await _editTags(a);
+      case 'history':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => HistoryScreen(store: store, app: a),
+          ),
+        );
       case 'details':
         await _showAppDetails(a);
       case 'rename':
         await _renameApp(a);
+      case 'duplicate':
+        await _duplicateApp(a);
       case 'rollback':
         await _rollback(a);
       case 'delete':

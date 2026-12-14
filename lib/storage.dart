@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:path_provider/path_provider.dart';
@@ -339,6 +340,11 @@ class MonofileStore {
     // Crash-safe upgrade reconciliation (Stage-1 F4): finish rolling
     // back any upgrade that died mid-swap before touching anything else.
     await reconcileUpgradeIntents();
+    // Visual Git genesis per app (idempotent; legacy snapshots are
+    // copied, never moved). Sequential per-app try/catch inside.
+    for (final a in apps) {
+      await ensureGenesis(a);
+    }
     await _sweepOrphans();
     await Future.wait(
       apps.map((a) async {
@@ -526,6 +532,99 @@ class MonofileStore {
       exportsBytes: exportsBytes,
       totalBytes: total,
     );
+  }
+
+  /// Duplicate an app into a fresh uuid dir: verified snapshot of the
+  /// source (never raw WAL copy) restored through the embedded path,
+  /// so integrity/migration rules apply exactly like an import.
+  /// manifestId is copied (install-as-copy already forks ids); the
+  /// import duplicate dialog discloses the shared id. Approvals are
+  /// the dialog-chosen sets re-intersected with declared here.
+  Future<AppMeta> duplicateApp(
+    AppMeta source, {
+    required String uuid,
+    required String name,
+    required Set<String> approvedPermissions,
+    required Set<String> approvedHosts,
+    bool copyTags = true,
+  }) async {
+    if (apps.any((a) => a.uuid == uuid)) {
+      throw StateError('duplicate app uuid');
+    }
+    final snap = await takeSnapshot(source, 'duplicate');
+    AppMeta? created;
+    try {
+      final companion = File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
+      final code = await companion.readAsString();
+      final bytes = await snap.readAsBytes();
+      final manifest =
+          parseManifest(code) ??
+          (source.schemaVersion > 0 ? syntheticManifestFor(source) : null);
+      final declaredP = manifest?.declaredPermissions ?? const <String>[];
+      final declaredH = manifest?.declaredHosts ?? const <String>[];
+      created = AppMeta(
+        uuid: uuid,
+        manifestId: manifest?.id ?? source.manifestId,
+        name: name,
+        version: manifest?.version ?? source.version,
+        format: source.format,
+        source: 'Duplicated from ${source.name}',
+        contentHash: source.contentHash,
+        createdAt: DateTime.now(),
+        lastOpenedAt: DateTime.now(),
+        tags: copyTags ? List<String>.of(source.tags) : const [],
+        approvedPermissions: declaredP
+            .where(approvedPermissions.contains)
+            .toList(),
+        approvedHosts: declaredH.where(approvedHosts.contains).toList(),
+        deniedPermissions: declaredP
+            .where((p) => !approvedPermissions.contains(p))
+            .toList(),
+        deniedHosts: declaredH
+            .where((h) => !approvedHosts.contains(h))
+            .toList(),
+        permissionsAskedAtMs: 0,
+      );
+      await appDir(uuid).create(recursive: true);
+      await writeCodeAtomically(created, code);
+      await installFreshDb(created, manifest, bytes, source.schemaVersion);
+      try {
+        if (await thumbFile(source).exists()) {
+          await thumbFile(source).copy(thumbFile(created).path);
+          created.thumbReady = true;
+        }
+      } catch (_) {}
+      apps.add(created);
+      await save();
+    } catch (_) {
+      if (created != null) apps.remove(created);
+      try {
+        await closeDb(uuid);
+      } catch (_) {}
+      try {
+        await appDir(uuid).delete(recursive: true);
+      } catch (_) {}
+      rethrow;
+    } finally {
+      try {
+        if (await snap.exists()) await snap.delete();
+      } catch (_) {}
+      try {
+        final c = File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
+        if (await c.exists()) await c.delete();
+      } catch (_) {}
+    }
+    final result = created;
+    try {
+      await recordCurrentState(
+        result,
+        reason: HistoryReason.duplicate,
+        label: 'Duplicated from ${source.name}',
+      );
+    } catch (e) {
+      debugPrint('monofile: history record (duplicate) failed: $e');
+    }
+    return result;
   }
 
   /// Display-name only rename (lens 8): no file moves (everything is
@@ -1115,7 +1214,473 @@ class MonofileStore {
     await tmp.rename(dest.path);
   }
 
-  Future<void> writeUpgradeIntent(AppMeta a, String snapshotPath) async {
+  /// Journal v2 (Visual Git restore): kind='restore' rolls FORWARD to
+  /// the verified target on reconcile; absent kind = legacy upgrade
+  /// semantics (roll back to snapshot). `meta` is always the PRE-op
+  /// metadata, `targetMeta` the intended post-restore metadata.
+
+  // --- Visual Git history (per-app history/ dir) ---
+
+  final Map<String, Future<void>> _historyLocks = {};
+  Future<T> _withHistoryLock<T>(String uuid, Future<T> Function() fn) {
+    final prev = _historyLocks[uuid] ?? Future<void>.value();
+    final completer = Completer<T>();
+    _historyLocks[uuid] = prev.then((_) async {
+      try {
+        completer.complete(await fn());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  File historyHeadFile(AppMeta a) => File('${historyDir(a).path}/head.json');
+  File historyNodeJson(AppMeta a, String id) =>
+      File('${historyDir(a).path}/$id.json');
+  File historyNodeCode(AppMeta a, String id) =>
+      File('${historyDir(a).path}/$id.html');
+  File historyNodeDb(AppMeta a, String id) =>
+      File('${historyDir(a).path}/$id.db');
+
+  String _newNodeId() {
+    final r = Random.secure();
+    final hex = List<int>.generate(
+      4,
+      (_) => r.nextInt(256),
+    ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    return 'n${DateTime.now().millisecondsSinceEpoch}-$hex';
+  }
+
+  Future<String> _hashFile(File f) async =>
+      (await sha256.bind(f.openRead()).first).toString();
+
+  /// Complete nodes only (record parses + blobs exist), ascending by
+  /// (createdAt, id). Corrupt entries are skipped like library load.
+  Future<List<HistoryNode>> loadHistory(AppMeta a) async {
+    final dir = historyDir(a);
+    if (!await dir.exists()) return const [];
+    final out = <HistoryNode>[];
+    await for (final e in dir.list()) {
+      if (e is! File || !e.path.endsWith('.json')) continue;
+      if (e.path.endsWith('head.json')) continue;
+      try {
+        final j = jsonDecode(await e.readAsString());
+        if (j is! Map) continue;
+        final node = HistoryNode.fromJson(j.cast<String, dynamic>());
+        if (!await historyNodeCode(a, node.id).exists()) continue;
+        if (node.hasDb && !await historyNodeDb(a, node.id).exists()) continue;
+        out.add(node);
+      } catch (_) {}
+    }
+    out.sort((x, y) {
+      final byTime = x.createdAt.compareTo(y.createdAt);
+      return byTime != 0 ? byTime : x.id.compareTo(y.id);
+    });
+    return out;
+  }
+
+  Future<HistoryNode?> loadHeadNode(AppMeta a) async {
+    try {
+      final f = historyHeadFile(a);
+      if (!await f.exists()) return null;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map) return null;
+      final id = j['nodeId']?.toString();
+      if (id == null) return null;
+      final nodes = await loadHistory(a);
+      for (final n in nodes) {
+        if (n.id == id) return n;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<int> historyDiskBytes(AppMeta a) async {
+    final dir = historyDir(a);
+    if (!await dir.exists()) return 0;
+    var total = 0;
+    await for (final e in dir.list()) {
+      if (e is File) {
+        try {
+          total += await e.length();
+        } catch (_) {}
+      }
+    }
+    return total;
+  }
+
+  String _defaultHistoryLabel(HistoryReason r) => switch (r) {
+    HistoryReason.install => 'First installed',
+    HistoryReason.upgrade => 'After upgrade',
+    HistoryReason.rollback => 'Rolled back',
+    HistoryReason.restore => 'Restored copy',
+    HistoryReason.restoreCodeOnly => 'Restored code only',
+    HistoryReason.duplicate => 'Duplicated',
+    HistoryReason.import => 'Imported',
+    HistoryReason.bootstrap => 'Earliest saved version',
+  };
+
+  /// Records current live state as a new node. Caller guarantees the
+  /// app is quiesced or not running (install/upgrade/rollback paths
+  /// already are). Does NOT quiesce itself (see restoreNode).
+  Future<HistoryNode> recordCurrentState(
+    AppMeta a, {
+    required HistoryReason reason,
+    String label = '',
+    String? detail,
+    String? parentId,
+    String? restoredFromId,
+  }) {
+    return _withHistoryLock(
+      a.uuid,
+      () => _recordLocked(
+        a,
+        reason: reason,
+        label: label,
+        detail: detail,
+        parentId: parentId,
+        restoredFromId: restoredFromId,
+      ),
+    );
+  }
+
+  Future<HistoryNode> _recordLocked(
+    AppMeta a, {
+    required HistoryReason reason,
+    String label = '',
+    String? detail,
+    String? parentId,
+    String? restoredFromId,
+  }) async {
+    await pruneHistory(a);
+    final dir = historyDir(a);
+    await dir.create(recursive: true);
+    final id = _newNodeId();
+    final tmpDb = File('${dir.path}/$id.db.tmp');
+    final tmpHtml = File('${dir.path}/$id.html.tmp');
+    final destDb = historyNodeDb(a, id);
+    final destHtml = historyNodeCode(a, id);
+    var hasDb = false;
+    try {
+      await closeDb(a.uuid);
+      final srcDb = dbFile(a);
+      hasDb = await srcDb.exists();
+      if (hasDb) {
+        await snapshotDb(srcDb, tmpDb);
+        final problems = await fileIntegrityProblems(tmpDb);
+        if (problems.isNotEmpty) {
+          throw StateError(
+            'Saved copy failed its integrity check (${problems.first})',
+          );
+        }
+      }
+      await codeFile(a).copy(tmpHtml.path);
+      if (hasDb) await tmpDb.rename(destDb.path);
+      await tmpHtml.rename(destHtml.path);
+    } catch (_) {
+      for (final f in [tmpDb, tmpHtml, if (hasDb) destDb, destHtml]) {
+        try {
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+    final head = await loadHeadNode(a);
+    final codeText = await destHtml.readAsString();
+    final manifest = parseManifest(codeText);
+    final node = HistoryNode(
+      id: id,
+      parentId: parentId ?? head?.id,
+      prevHeadId: head?.id,
+      restoredFromId: restoredFromId,
+      createdAt: DateTime.now().toUtc(),
+      reason: reason,
+      label: label.isEmpty ? _defaultHistoryLabel(reason) : label,
+      detail: detail,
+      source: a.source,
+      version: manifest?.version ?? a.version,
+      manifestId: manifest?.id ?? a.manifestId,
+      format: a.format,
+      schemaVersion: a.schemaVersion,
+      codeSchemaVersion: manifest?.schemaVersion ?? 0,
+      codeHash: await _hashFile(destHtml),
+      dbHash: hasDb ? await _hashFile(destDb) : null,
+      codeBytes: await destHtml.length(),
+      dbBytes: hasDb ? await destDb.length() : 0,
+      hasDb: hasDb,
+    );
+    try {
+      await _writeFileAtomic(historyNodeJson(a, id), jsonEncode(node.toJson()));
+      await _writeFileAtomic(
+        historyHeadFile(a),
+        jsonEncode({'nodeId': id, 'at': DateTime.now().toIso8601String()}),
+      );
+    } catch (_) {
+      for (final f in [destHtml, if (hasDb) destDb, historyNodeJson(a, id)]) {
+        try {
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+    await pruneHistory(a);
+    return node;
+  }
+
+  /// Retention: newest [kHistoryKeepNodes] and at most
+  /// [kHistoryMaxBytes] per app, whichever binds first. Head, genesis
+  /// and head's ancestors are protected until only they remain.
+  Future<void> pruneHistory(AppMeta a) async {
+    try {
+      final nodes = await loadHistory(a);
+      if (nodes.isEmpty) return;
+      final head = await loadHeadNode(a);
+      final byId = {for (final n in nodes) n.id: n};
+      final protectedIds = <String>{};
+      if (nodes.isNotEmpty) protectedIds.add(nodes.first.id); // genesis
+      var cur = head;
+      while (cur != null) {
+        protectedIds.add(cur.id);
+        cur = cur.parentId == null ? null : byId[cur.parentId];
+      }
+      var remaining = [...nodes];
+      int bytesOf(HistoryNode n) => n.codeBytes + n.dbBytes;
+      Future<void> deleteNode(HistoryNode n) async {
+        for (final f in [
+          historyNodeJson(a, n.id),
+          historyNodeDb(a, n.id),
+          historyNodeCode(a, n.id),
+        ]) {
+          try {
+            if (await f.exists()) await f.delete();
+          } catch (_) {}
+        }
+      }
+
+      while (remaining.length > kHistoryKeepNodes ||
+          remaining.fold<int>(0, (s, n) => s + bytesOf(n)) > kHistoryMaxBytes) {
+        final victimIndex = remaining.indexWhere(
+          (n) => !protectedIds.contains(n.id),
+        );
+        if (victimIndex < 0) break;
+        final victim = remaining.removeAt(victimIndex);
+        await deleteNode(victim);
+      }
+    } catch (_) {}
+  }
+
+  /// Idempotent genesis: bootstrap from legacy preupgrade snapshots
+  /// (copied, never moved) plus the current live state, parent-chained.
+  Future<void> ensureGenesis(AppMeta a) async {
+    try {
+      final existing = await loadHistory(a);
+      final head = await loadHeadNode(a);
+      if (existing.isNotEmpty && head != null) return;
+      await _withHistoryLock(a.uuid, () async {
+        final dir = historyDir(a);
+        await dir.create(recursive: true);
+        String? lastId;
+        final sdir = snapshotsDir(a);
+        if (await sdir.exists()) {
+          final pairs = <({File db, File html})>[];
+          await for (final e in sdir.list()) {
+            if (e is File &&
+                e.path.endsWith('.db') &&
+                e.path.split('/').last.startsWith('preupgrade-')) {
+              final html = File(e.path.replaceAll(RegExp(r'\.db$'), '.html'));
+              if (await html.exists()) pairs.add((db: e, html: html));
+            }
+          }
+          pairs.sort((x, y) => x.db.path.compareTo(y.db.path));
+          for (final pair in pairs.skip(
+            pairs.length > 5 ? pairs.length - 5 : 0,
+          )) {
+            if ((await fileIntegrityProblems(pair.db)).isNotEmpty) continue;
+            final id = _newNodeId();
+            final destDb = historyNodeDb(a, id);
+            final destHtml = historyNodeCode(a, id);
+            await pair.db.copy(destDb.path);
+            await pair.html.copy(destHtml.path);
+            final code = await destHtml.readAsString();
+            final manifest = parseManifest(code);
+            final tsMs =
+                int.tryParse(
+                  pair.db.path.split('/').last.split('-').elementAtOrNull(1) ??
+                      '',
+                ) ??
+                DateTime.now().millisecondsSinceEpoch;
+            final node = HistoryNode(
+              id: id,
+              parentId: lastId,
+              createdAt: DateTime.fromMillisecondsSinceEpoch(tsMs, isUtc: true),
+              reason: HistoryReason.bootstrap,
+              label: 'Saved before an upgrade',
+              detail: pair.db.path.split('/').last,
+              source: a.source,
+              version: manifest?.version ?? a.version,
+              manifestId: manifest?.id ?? a.manifestId,
+              format: detectFormat(code).name,
+              schemaVersion: snapshotSchema(pair.db),
+              codeSchemaVersion: manifest?.schemaVersion ?? 0,
+              codeHash: await _hashFile(destHtml),
+              dbHash: await _hashFile(destDb),
+              codeBytes: await destHtml.length(),
+              dbBytes: await destDb.length(),
+              hasDb: true,
+            );
+            await _writeFileAtomic(
+              historyNodeJson(a, id),
+              jsonEncode(node.toJson()),
+            );
+            lastId = id;
+          }
+        }
+        await _recordLocked(
+          a,
+          reason: HistoryReason.bootstrap,
+          label: existing.isEmpty && lastId == null
+              ? 'Earliest saved version'
+              : 'Current version when history began',
+          parentId: lastId,
+        );
+      });
+    } catch (e) {
+      debugPrint('monofile: history genesis for ${a.uuid} failed: $e');
+    }
+  }
+
+  /// Restore a history node: verified preflight, safety snapshot,
+  /// journal v2, swap, record the restore as a new node. Owns quiesce.
+  Future<HistoryNode> restoreNode(
+    AppMeta a,
+    String nodeId, {
+    required bool includeData,
+  }) {
+    return _withHistoryLock(a.uuid, () async {
+      final nodes = await loadHistory(a);
+      HistoryNode? target;
+      for (final n in nodes) {
+        if (n.id == nodeId) target = n;
+      }
+      if (target == null) {
+        throw StateError('This saved copy is no longer available.');
+      }
+      final t = target;
+      final nodeDb = historyNodeDb(a, t.id);
+      final nodeCode = historyNodeCode(a, t.id);
+      // Preflight BEFORE any mutation (hashes + integrity).
+      if (await _hashFile(nodeCode) != t.codeHash) {
+        throw StateError('This saved copy is damaged and cannot be restored.');
+      }
+      if (includeData && t.hasDb) {
+        if (await _hashFile(nodeDb) != t.dbHash ||
+            (await fileIntegrityProblems(nodeDb)).isNotEmpty) {
+          throw StateError(
+            'This saved copy failed its integrity check and cannot be restored.',
+          );
+        }
+      }
+      final prevHead = await loadHeadNode(a);
+      final preVersion = a.version;
+      final preSchema = a.schemaVersion;
+      final preManifestId = a.manifestId;
+      final preFormat = a.format;
+      final prePerms = List<String>.of(a.approvedPermissions);
+      final preHosts = List<String>.of(a.approvedHosts);
+      await quiesceApp(a.uuid);
+      File? safety;
+      try {
+        safety = await takeSnapshot(a, 'preupgrade');
+        await writeUpgradeIntent(
+          a,
+          safety.path,
+          kind: 'restore',
+          target: {
+            'nodeId': t.id,
+            'db': nodeDb.path,
+            'html': nodeCode.path,
+            'includeData': includeData,
+          },
+          targetMeta: {
+            'version': t.version,
+            'schemaVersion': includeData ? t.schemaVersion : a.schemaVersion,
+            'manifestId': t.manifestId,
+            'format': t.format,
+          },
+          prevHeadId: prevHead?.id,
+        );
+        await closeDb(a.uuid);
+        if (includeData && t.hasDb) await replaceDbFile(nodeDb, a);
+        final code = await nodeCode.readAsString();
+        await writeCodeAtomically(a, code);
+        final parsed = parseManifest(code);
+        a
+          ..version = parsed?.version ?? t.version
+          ..manifestId = parsed?.id ?? t.manifestId
+          ..format = t.format;
+        if (includeData) a.schemaVersion = t.schemaVersion;
+        if (parsed != null) {
+          a.approvedPermissions = a.approvedPermissions
+              .where(parsed.declaredPermissions.contains)
+              .toList();
+          a.approvedHosts = a.approvedHosts
+              .where(parsed.declaredHosts.contains)
+              .toList();
+        }
+        await save();
+        await clearUpgradeIntent(a);
+      } catch (e) {
+        // In-session restore from the safety snapshot; if that fails
+        // the journal remains and reconcile rolls forward to target.
+        try {
+          if (safety != null) {
+            await closeDb(a.uuid);
+            await replaceDbFile(safety, a);
+            final companion = File(
+              safety.path.replaceAll(RegExp(r'\.db$'), '.html'),
+            );
+            if (await companion.exists()) {
+              await writeCodeAtomically(a, await companion.readAsString());
+            }
+            a
+              ..version = preVersion
+              ..schemaVersion = preSchema
+              ..manifestId = preManifestId
+              ..format = preFormat
+              ..approvedPermissions = prePerms
+              ..approvedHosts = preHosts;
+            try {
+              await save();
+            } catch (_) {}
+            await clearUpgradeIntent(a);
+          }
+        } catch (_) {}
+        rethrow;
+      } finally {
+        unquiesceApp(a.uuid);
+      }
+      final recorded = await _recordLocked(
+        a,
+        reason: includeData
+            ? HistoryReason.restore
+            : HistoryReason.restoreCodeOnly,
+        label: 'Restored from ${t.label}',
+        parentId: t.id,
+        restoredFromId: t.id,
+      );
+      return recorded;
+    });
+  }
+
+  Future<void> writeUpgradeIntent(
+    AppMeta a,
+    String snapshotPath, {
+    String kind = 'upgrade',
+    Map<String, dynamic>? target,
+    Map<String, dynamic>? targetMeta,
+    String? prevHeadId,
+  }) async {
     // Record the pre-swap metadata: reconcile restores these exact
     // fields, so a half-swapped app can be put back field-for-field
     // even when the snapshot companion's manifest derivation differs
@@ -1123,8 +1688,13 @@ class MonofileStore {
     await _writeFileAtomic(
       intentFile(a),
       jsonEncode({
+        'v': 2,
+        'kind': kind,
         'snapshot': snapshotPath,
         'at': DateTime.now().toIso8601String(),
+        'prevHeadId': prevHeadId,
+        'target': ?target,
+        'targetMeta': ?targetMeta,
         'meta': {
           'version': a.version,
           'schemaVersion': a.schemaVersion,
@@ -1154,50 +1724,118 @@ class MonofileStore {
       var done = false;
       try {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-        final snap = File(j['snapshot'].toString());
-        final companion = File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
-        if (!await snap.exists() || !await companion.exists()) {
-          debugPrint(
-            'monofile: upgrade intent for ${a.uuid} kept '
-            '(snapshot/companion missing); app may need manual recovery',
-          );
-          continue;
-        }
-        // Never roll back onto a corrupt snapshot (same pre-validation
-        // the UI rollback performs).
-        final problems = await fileIntegrityProblems(snap);
-        if (problems.isNotEmpty) {
-          debugPrint(
-            'monofile: upgrade intent for ${a.uuid} kept '
-            '(snapshot failed integrity check: ${problems.first})',
-          );
-          continue;
-        }
-        await closeDb(a.uuid);
-        await replaceDbFile(snap, a);
-        final code = await companion.readAsString();
-        await _writeFileAtomic(codeFile(a), code);
-        final meta = j['meta'];
-        if (meta is Map) {
-          final m = meta.cast<String, dynamic>();
-          a.schemaVersion =
-              (m['schemaVersion'] as num?)?.toInt() ?? snapshotSchema(snap);
-          a.version = m['version']?.toString() ?? a.version;
-          a.manifestId = m['manifestId']?.toString();
-          a.format = m['format']?.toString() ?? a.format;
-        } else {
-          // Pre-D99 journals: derive from the snapshot companion.
-          a.schemaVersion = snapshotSchema(snap);
-          final m = parseManifest(code);
-          if (m != null) {
-            a.version = m.version;
-            a.manifestId = m.id;
+        // Journal v2 restore: roll FORWARD to the verified target
+        // (user intent was recorded before the swap); fall back to the
+        // safety snapshot only when the target is unusable.
+        if (j['kind'] == 'restore' && j['target'] is Map) {
+          final target = (j['target'] as Map).cast<String, dynamic>();
+          final includeData = target['includeData'] == true;
+          final tDb = File(target['db']?.toString() ?? '');
+          final tHtml = File(target['html']?.toString() ?? '');
+          final tProblems = includeData && await tDb.exists()
+              ? await fileIntegrityProblems(tDb)
+              : <String>[];
+          if (await tHtml.exists() &&
+              (!includeData || (await tDb.exists() && tProblems.isEmpty))) {
+            await closeDb(a.uuid);
+            if (includeData) await replaceDbFile(tDb, a);
+            final code = await tHtml.readAsString();
+            await _writeFileAtomic(codeFile(a), code);
+            final tm = (j['targetMeta'] as Map?)?.cast<String, dynamic>();
+            final pm = (j['meta'] as Map?)?.cast<String, dynamic>();
+            a.version = tm?['version']?.toString() ?? a.version;
+            a.manifestId = tm?['manifestId']?.toString();
+            a.format = tm?['format']?.toString() ?? a.format;
+            if (includeData) {
+              a.schemaVersion =
+                  (tm?['schemaVersion'] as num?)?.toInt() ??
+                  (pm?['schemaVersion'] as num?)?.toInt() ??
+                  a.schemaVersion;
+            } else {
+              a.schemaVersion =
+                  (pm?['schemaVersion'] as num?)?.toInt() ?? a.schemaVersion;
+            }
+            final parsed = parseManifest(code);
+            if (parsed != null) {
+              a.approvedPermissions = a.approvedPermissions
+                  .where(parsed.declaredPermissions.contains)
+                  .toList();
+              a.approvedHosts = a.approvedHosts
+                  .where(parsed.declaredHosts.contains)
+                  .toList();
+            }
+            done = true;
+            reconciled = true;
+            debugPrint('monofile: completed interrupted restore for ${a.uuid}');
+            try {
+              final nodes = await loadHistory(a);
+              final exists = nodes.any(
+                (n) =>
+                    n.restoredFromId == target['nodeId']?.toString() &&
+                    n.prevHeadId == j['prevHeadId']?.toString(),
+              );
+              if (!exists) {
+                await recordCurrentState(
+                  a,
+                  reason: includeData
+                      ? HistoryReason.restore
+                      : HistoryReason.restoreCodeOnly,
+                  label: 'Restored from an earlier version',
+                  parentId: target['nodeId']?.toString(),
+                  restoredFromId: target['nodeId']?.toString(),
+                );
+              }
+            } catch (_) {}
           }
-          a.format = detectFormat(code).name;
         }
-        done = true;
-        reconciled = true;
-        debugPrint('monofile: rolled back interrupted upgrade for ${a.uuid}');
+        if (!done) {
+          final snap = File(j['snapshot'].toString());
+          final companion = File(
+            snap.path.replaceAll(RegExp(r'\.db$'), '.html'),
+          );
+          if (!await snap.exists() || !await companion.exists()) {
+            debugPrint(
+              'monofile: upgrade intent for ${a.uuid} kept '
+              '(snapshot/companion missing); app may need manual recovery',
+            );
+            continue;
+          }
+          // Never roll back onto a corrupt snapshot (same pre-validation
+          // the UI rollback performs).
+          final problems = await fileIntegrityProblems(snap);
+          if (problems.isNotEmpty) {
+            debugPrint(
+              'monofile: upgrade intent for ${a.uuid} kept '
+              '(snapshot failed integrity check: ${problems.first})',
+            );
+            continue;
+          }
+          await closeDb(a.uuid);
+          await replaceDbFile(snap, a);
+          final code = await companion.readAsString();
+          await _writeFileAtomic(codeFile(a), code);
+          final meta = j['meta'];
+          if (meta is Map) {
+            final m = meta.cast<String, dynamic>();
+            a.schemaVersion =
+                (m['schemaVersion'] as num?)?.toInt() ?? snapshotSchema(snap);
+            a.version = m['version']?.toString() ?? a.version;
+            a.manifestId = m['manifestId']?.toString();
+            a.format = m['format']?.toString() ?? a.format;
+          } else {
+            // Pre-D99 journals: derive from the snapshot companion.
+            a.schemaVersion = snapshotSchema(snap);
+            final m = parseManifest(code);
+            if (m != null) {
+              a.version = m.version;
+              a.manifestId = m.id;
+            }
+            a.format = detectFormat(code).name;
+          }
+          done = true;
+          reconciled = true;
+          debugPrint('monofile: rolled back interrupted upgrade for ${a.uuid}');
+        }
       } catch (e) {
         debugPrint('monofile: upgrade-intent reconcile failed: $e');
       }
