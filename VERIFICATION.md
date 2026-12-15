@@ -564,3 +564,29 @@ data intact. Screenshots 163 to 180 and wave-a.log in
   widgets (not built), opt-in trial run (deferred slice),
   create-move share-sheet completion (receive side verified;
   create verified on host plus bundle format identical).
+
+## Addendum 2026-12-15 (Wave B test, VC 4018)
+
+Signed arm64 VC 4018 on TECNO KL6 (4017 before it; next test build
+4019). Screenshots 183 to 187, wave-a.log.
+
+- Rev9 templates: Builder shows Start from a template with six
+  cards (shot 183). Job checklist wizard answered all three
+  questions with large buttons (shot 184); Listen button tapped
+  with no crash (audio output not verifiable in this harness).
+  Start with this template opened New HTML app with the composed
+  idea prefilled, choices visible in the field (shot 185).
+  Cancelled without creating a prompt.
+- Rev1 agent prototype: dialog renders provider preset, model
+  prefilled gpt-4o-mini, memory-only key warning (shot 186).
+  Bogus key submitted live: real HTTPS call to api.openai.com
+  returned HTTP 401 Incorrect API key (provider masked the key),
+  surfaced as the plain Could not reach the provider dialog
+  (shot 187). No app installed. A live success run still needs a
+  real key typed on the device by the Oracle; never in chat.
+- README screenshots recaptured on this build before Wave B
+  (shots 181, 182) and committed at 540x1230; the stale-screenshot
+  open loop from the Wave A addendum is closed.
+- Gates: flutter analyze clean; flutter test 127/127 (agent
+  service fake-transport corpus included). Temporary host fixture
+  tests for the earlier move receive were deleted uncommitted.
