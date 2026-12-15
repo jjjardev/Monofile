@@ -603,3 +603,23 @@ shows zero template or speech labels; the D108 agent prototype
 card remains (shot 188). Analyzer clean, flutter test 127/127.
 The Wave B addendum above stands as the receipt for VC 4018;
 D109 supersedes that scope.
+
+## Addendum 2026-12-15 (DeepSeek preset, VC 4020)
+
+Researched current DeepSeek API docs via FlareSolverr: OpenAI
+compatible format at https://api.deepseek.com/chat/completions,
+current models deepseek-flash (V4.1-Flash-1214) and
+deepseek-v4-pro, thinking mode on by default with a disabled
+toggle, pricing per 1M tokens (flash input cache-miss 0.15 to 0.30
+USD, output 0.6 to 1.2 USD). Agent presets now live in
+agent_service.dart; DeepSeek preset defaults deepseek-flash and
+sends thinking disabled so replies are the file only. Signed
+arm64 VC 4020 (next test build 4021).
+
+Device: prototype dialog Provider DeepSeek selected, model auto
+filled deepseek-flash, thinking-off note shown (shot 189).
+Bogus key submitted live: api.deepseek.com returned HTTP 401
+Authentication Fails with our key masked (shot 190). No app
+installed. A live success run still needs a real DeepSeek key
+typed on the device by the Oracle. Gates: analyze clean,
+flutter test 129/129 incl. preset and extraBody threading tests.
