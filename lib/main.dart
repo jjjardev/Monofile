@@ -30,6 +30,8 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
   );
   final ValueNotifier<IntakePayload?> _intakePayload =
       ValueNotifier<IntakePayload?>(null);
+  // Shortcut and notification taps (rev5 host presence).
+  final ValueNotifier<String?> _openApp = ValueNotifier<String?>(null);
   StreamSubscription<dynamic>? _intakeSub;
 
   @override
@@ -40,6 +42,11 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
     // Live share/view intents while the app is running (no resume poll).
     _intakeSub = _intakeEvents.receiveBroadcastStream().listen((event) {
       if (event is Map) {
+        final openUuid = event['openUuid']?.toString();
+        if (openUuid != null && openUuid.isNotEmpty) {
+          _openApp.value = openUuid;
+          return;
+        }
         final text = event['text']?.toString();
         final source = event['source']?.toString() ?? 'shared';
         if (source == '__error_too_large__') {
@@ -58,6 +65,7 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _intakeSub?.cancel();
     _intakePayload.dispose();
+    _openApp.dispose();
     super.dispose();
   }
 
@@ -71,6 +79,11 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
       final result = await _intake.invokeMapMethod<String, dynamic>(
         'takePayload',
       );
+      final openUuid = result?['openUuid']?.toString();
+      if (openUuid != null && openUuid.isNotEmpty) {
+        _openApp.value = openUuid;
+        return;
+      }
       final text = result?['text']?.toString();
       final source = result?['source']?.toString() ?? 'shared';
       if (source == '__error_too_large__') {
@@ -106,7 +119,11 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
             dynamicScheme: darkDynamic?.harmonized(),
           ),
           themeMode: mode,
-          home: LibraryScreen(store: widget.store, intake: _intakePayload),
+          home: LibraryScreen(
+            store: widget.store,
+            intake: _intakePayload,
+            openApp: _openApp,
+          ),
         ),
       ),
     );

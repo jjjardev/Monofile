@@ -5,7 +5,11 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -26,7 +30,10 @@ class MainActivity : FlutterActivity() {
     private var pendingNotifyResult: MethodChannel.Result? = null
     private var pendingNotifyTitle: String = ""
     private var pendingNotifyBody: String = ""
-    private var channelCreated = false
+    private var pendingNotifyUuid: String? = null
+    private var pendingNotifyAppName: String = ""
+    private var pendingOpenUuid: String? = null
+    private val channelsCreated = mutableSetOf<String>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,17 +42,25 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "notify") {
                     val title = call.argument<String>("title") ?: "Monofile"
                     val body = call.argument<String>("body") ?: ""
+                    val uuid = call.argument<String>("uuid")
+                    val appName = call.argument<String>("appName") ?: ""
                     if (notificationsGranted()) {
-                        result.success(postNotification(title, body))
+                        result.success(postNotification(title, body, uuid, appName))
                     } else if (pendingNotifyResult == null) {
                         // Hold the result until the OS prompt answers.
                         pendingNotifyResult = result
                         pendingNotifyTitle = title
                         pendingNotifyBody = body
+                        pendingNotifyUuid = uuid
+                        pendingNotifyAppName = appName
                         ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
                     } else {
                         result.success(false)
                     }
+                } else if (call.method == "pinShortcut") {
+                    val uuid = call.argument<String>("uuid") ?: ""
+                    val label = call.argument<String>("label") ?: "Monofile app"
+                    result.success(pinShortcut(uuid, label))
                 } else if (call.method == "requestNotifications") {
                     if (notificationsGranted()) {
                         result.success(true)
@@ -69,12 +84,14 @@ class MainActivity : FlutterActivity() {
                 } else if (call.method == "takePayload") {
                     val text = pendingText
                     val source = pendingSource
+                    val openUuid = pendingOpenUuid
                     pendingText = null
+                    pendingOpenUuid = null
                     if (pendingTooLarge) {
                         pendingTooLarge = false
-                        result.success(mapOf("text" to "", "source" to "__error_too_large__"))
+                        result.success(mapOf("text" to "", "source" to "__error_too_large__", "openUuid" to openUuid))
                     } else {
-                        result.success(mapOf("text" to text, "source" to source))
+                        result.success(mapOf("text" to text, "source" to source, "openUuid" to openUuid))
                     }
                 } else {
                     result.notImplemented()
@@ -96,22 +113,69 @@ class MainActivity : FlutterActivity() {
     private fun notificationsGranted(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun postNotification(title: String, body: String): Boolean {
+    // Intent that opens one named Monofile app (shortcut and
+    // notification taps). singleTop delivery lands in onNewIntent.
+    private fun openAppIntent(uuid: String?): Intent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (!uuid.isNullOrBlank()) {
+                putExtra("monofile_app_uuid", uuid)
+                putExtra("monofile_action", "open")
+            }
+        }
+        return intent
+    }
+
+    private fun pinShortcut(uuid: String, label: String): Boolean {
+        if (uuid.isBlank()) return false
+        return try {
+            val sm = getSystemService(ShortcutManager::class.java)
+            if (sm == null || !sm.isRequestPinShortcutSupported) {
+                false
+            } else {
+                val info = ShortcutInfo.Builder(this, "open_$uuid")
+                    .setShortLabel(label)
+                    .setLongLabel(label)
+                    .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                    .setIntent(openAppIntent(uuid))
+                    .build()
+                sm.requestPinShortcut(info, null)
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    // Per-app channels and ids: two Monofile apps never overwrite each
+    // other's notifications, and Android settings can mute one app.
+    // String.hashCode is stable for a given uuid, so taps route back.
+    private fun postNotification(title: String, body: String, uuid: String?, appName: String): Boolean {
         return try {
             val nm = getSystemService(NotificationManager::class.java)
-            if (!channelCreated) {
+            val channelId = if (uuid.isNullOrBlank()) "monofile_alerts" else "monofile_app_${uuid.hashCode()}"
+            if (channelId !in channelsCreated) {
+                val channelName = if (uuid.isNullOrBlank() || appName.isBlank()) "App alerts" else appName
                 nm.createNotificationChannel(
-                    NotificationChannel("monofile_alerts", "App alerts", NotificationManager.IMPORTANCE_HIGH)
+                    NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_HIGH)
                 )
-                channelCreated = true
+                channelsCreated.add(channelId)
             }
-            val n = Notification.Builder(this, "monofile_alerts")
+            val notificationId = if (uuid.isNullOrBlank()) 1001 else uuid.hashCode()
+            val tap = PendingIntent.getActivity(
+                this,
+                notificationId,
+                openAppIntent(uuid),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = Notification.Builder(this, channelId)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setSmallIcon(R.drawable.ic_stat_monofile)
                 .setAutoCancel(true)
+                .setContentIntent(tap)
                 .build()
-            nm.notify(1001, n)
+            nm.notify(notificationId, n)
             true
         } catch (e: Exception) {
             false
@@ -130,8 +194,10 @@ class MainActivity : FlutterActivity() {
                 val res = pendingNotifyResult
                 pendingNotifyResult = null
                 if (res != null) {
-                    res.success(granted && postNotification(pendingNotifyTitle, pendingNotifyBody))
+                    res.success(granted && postNotification(pendingNotifyTitle, pendingNotifyBody, pendingNotifyUuid, pendingNotifyAppName))
                 }
+                pendingNotifyUuid = null
+                pendingNotifyAppName = ""
             }
         }
     }
@@ -140,6 +206,13 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+        // Shortcut and notification taps: deliver at once.
+        val openUuid = pendingOpenUuid
+        if (openUuid != null) {
+            eventSink?.success(mapOf("text" to "", "source" to "__open_app__", "openUuid" to openUuid))
+            pendingOpenUuid = null
+            return
+        }
         // Deliver live intents to Dart immediately (not only on resume poll).
         val text = pendingText
         if (text != null) {
@@ -150,6 +223,11 @@ class MainActivity : FlutterActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        val openUuid = intent.getStringExtra("monofile_app_uuid")
+        if (!openUuid.isNullOrBlank()) {
+            pendingOpenUuid = openUuid
+            return
+        }
         try {
             when (intent.action) {
                 Intent.ACTION_SEND -> {

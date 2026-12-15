@@ -1084,7 +1084,12 @@ class _RunnerScreenState extends State<RunnerScreen>
       posted =
           await const MethodChannel(
             'com.jjjardev.monofile/intake',
-          ).invokeMethod<bool>('notify', {'title': title, 'body': body}) ??
+          ).invokeMethod<bool>('notify', {
+            'title': title,
+            'body': body,
+            'uuid': app.uuid,
+            'appName': app.name,
+          }) ??
           false;
     } catch (_) {}
     _log('notify posted=$posted permission=$granted');

@@ -42,7 +42,15 @@ String newUuid() {
 class LibraryScreen extends StatefulWidget {
   final MonofileStore store;
   final ValueNotifier<IntakePayload?> intake;
-  const LibraryScreen({super.key, required this.store, required this.intake});
+  // Home-screen shortcut and notification taps (rev5): set by the
+  // host to a Monofile app UUID; the library opens that app.
+  final ValueNotifier<String?>? openApp;
+  const LibraryScreen({
+    super.key,
+    required this.store,
+    required this.intake,
+    this.openApp,
+  });
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -61,7 +69,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _sortMode = store.sortMode; // persisted choice
     _libraryGrid = store.prefs.libraryGrid;
     widget.intake.addListener(_onIntake);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowOnboarding());
+    widget.openApp?.addListener(_onOpenAppRequest);
+    // Cold start from a shortcut or notification can arrive before
+    // the first frame; the post-frame callback picks it up.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeShowOnboarding();
+      _onOpenAppRequest();
+    });
   }
 
   bool _onboardingVisible = false;
@@ -97,8 +111,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     widget.intake.removeListener(_onIntake);
+    widget.openApp?.removeListener(_onOpenAppRequest);
     _search.dispose();
     super.dispose();
+  }
+
+  // Shortcut or notification tap for one named app (rev5). Consumes
+  // the request once; a deleted app lands back on the library with a
+  // plain message instead of a dead tap.
+  Future<void> _onOpenAppRequest() async {
+    final uuid = widget.openApp?.value;
+    if (uuid == null || uuid.isEmpty) return;
+    widget.openApp!.value = null;
+    AppMeta? found;
+    for (final a in store.apps) {
+      if (a.uuid == uuid) {
+        found = a;
+        break;
+      }
+    }
+    if (!mounted) return;
+    if (found == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('That app is no longer in your library.')),
+      );
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RunnerScreen(store: store, app: found!),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   final List<IntakePayload> _intakeQueue = [];
@@ -2630,6 +2675,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
       PopupMenuItem(
+        value: 'home_screen',
+        child: item(Icons.input, 'Add to home screen'),
+      ),
+      PopupMenuItem(
         value: 'history',
         child: item(Icons.timeline, 'Version history'),
       ),
@@ -2693,6 +2742,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(const SnackBar(content: Text('App code copied.')));
+        }
+        break;
+      case 'home_screen':
+        var requested = false;
+        try {
+          requested =
+              await const MethodChannel(
+                'com.jjjardev.monofile/intake',
+              ).invokeMethod<bool>('pinShortcut', {
+                'uuid': a.uuid,
+                'label': a.name,
+              }) ??
+              false;
+        } catch (_) {}
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                requested
+                    ? 'Follow your launcher prompt to add ${a.name} to your home screen.'
+                    : 'Your launcher does not support pinned shortcuts.',
+              ),
+            ),
+          );
         }
         break;
       case 'pin':
