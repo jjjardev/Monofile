@@ -3,9 +3,9 @@
 Project: Monofile
 Started: 2026-12-12
 Skill version: 0.6.14
-Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options), 93% (round 8: revision 5 records Python spike outcome, no normative change), 93% (rev17: batch-2 shipped, D96 still open), 93% (rev18: polish round, D106 punctuation)
-Status: REVIEW (revision 18 draft: D96 OPEN pending Oracle; rev14 remains the last frozen contract until D96 is decided or waived)
-Decisions: 106 total, 2 OPEN (D52 waived; D96 pending Oracle)
+Completeness history: 0% (setup), 0% (round 1), 91% (round 2 defaults), 93% (round 3 Monofile Builder + draft), 93% (review revision 2, round 4: F1-F12 + salvaged G themes addressed; trademark clearance only open area), 93% (round 5: FROZEN revision 2 with waiver for D52), 93% (round 7: revision 3 amendment adds stdlib Python CLI support; trademark still only open area), 93% (round 8: revision 4 amendment adds console copy-for-AI options), 93% (round 8: revision 5 records Python spike outcome, no normative change), 93% (rev17: batch-2 shipped, D96 still open), 93% (rev18: polish round, D106 punctuation), 93% (rev19: production name decided, D107)
+Status: REVIEW (revision 19 draft: D96 OPEN pending Oracle; rev14 remains the last frozen contract until D96 is decided or waived)
+Decisions: 107 total, 2 OPEN (D52 waived; D96 pending Oracle)
 
 ## Setup (round 0)
 
@@ -181,3 +181,7 @@ D96 remains OPEN; spec stays REVIEW.
 ## Amendment revision 18 (polish round: slop removal and Play readiness)
 
 - D106 [DECIDED] Live text carries zero em dashes: app UI strings, Builder prompts, public docs (README, notices, pubspec description), and the live sections of spec, RELEASE, PLAY_POLICY_REVIEW and VERIFICATION headers were rewritten by function (colon, comma, parentheses, or split sentence) per POLISH.md, with plain-language wording and Play readiness fixes (backup away from platform backup corrected to the root domain plus allowBackup false, dialog inset caps completed, accessibility labels and touch targets). New decision entries carry no em dash in entry text; the structural source suffix keeps the em dash form the spec verifier requires, and entries D1 to D105 stay byte-identical (append-only). Historical receipts (VERIFICATION.md addenda, dated handoff) are not rewritten. Companion artifacts: PRIVACY.md draft, STORE_LISTING.md drafts, TRADEMARK_RESEARCH.md (monofile.ai collision found; production name gate stands). — source: POLISH.md, ten-lens polish swarm, 2026-12-15.
+
+## Amendment revision 19 (production name decision)
+
+- D107 [DECIDED] Production name decided: EntireFile (Oracle decision 2026-12-15). Rename execution is deferred to the launch gate: current code keeps the Monofile name, package id com.jjjardev.monofile, bridge namespace, and manifest markers, because changing them now breaks installs and stored files. Execution checklist lives in NAME_RESEARCH.md: register entirefile.com and entirefile.app, claim the GitHub org, complete attorney clearance (USPTO, EUIPO, WIPO, common law), then rename package, repo, app label, and store listing together, with readers accepting legacy monofile markers for one format major and host UUID identity unchanged (D23, D56). Until execution, in-app strings stay Monofile under the D106 rules. Rationale: monofile.ai is a live earlier commercial product in the same Classes 9 and 42 territory with all brand domains taken (TRADEMARK_RESEARCH.md), while EntireFile had free .com and .app domains, a free GitHub handle, and no exact store app at check time (NAME_RESEARCH.md). — source: Oracle decision 2026-12-15, NAME_RESEARCH.md.
