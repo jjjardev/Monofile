@@ -435,6 +435,71 @@ void main() {
     expect(result.failures.join(' '), contains('max tokens'));
   });
 
+  test('placeholder prompts are refused before any send', () async {
+    var calls = 0;
+    final result = await buildAgentCandidate(
+      store: store,
+      transport: (req) async {
+        calls++;
+        return const AgentReply(content: goodCode);
+      },
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key-not-real',
+      model: 'deepseek-flash',
+      promptText: 'YOUR APP IDEA: <describe your app here>',
+    );
+    expect(calls, 0);
+    expect(result.attempts, 0);
+    expect(result.failures.join(' '), contains('placeholder'));
+  });
+
+  test('oversize prompts are refused before any send', () async {
+    var calls = 0;
+    final result = await buildAgentCandidate(
+      store: store,
+      transport: (req) async {
+        calls++;
+        return const AgentReply(content: goodCode);
+      },
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key-not-real',
+      model: 'deepseek-flash',
+      promptText: 'x' * 90001,
+    );
+    expect(calls, 0);
+    expect(result.failures.join(' '), contains('too large'));
+  });
+
+  test('manifestless and runtime-mismatched candidates fail verify', () async {
+    final (f1, _) = await verifyAgentCandidate(
+      store,
+      code: '<!doctype html><html><body>hi</body></html>',
+    );
+    expect(f1.join(' '), contains('no Monofile app details'));
+
+    final mismatched = goodCode.replaceAll(
+      '"runtime":["html"]',
+      '"runtime":["python"]',
+    );
+    final (f2, _) = await verifyAgentCandidate(store, code: mismatched);
+    expect(f2.join(' '), contains('runtime'));
+  });
+
+  test('extraction captures preamble and CHECK notes', () {
+    final withNotes =
+        '''
+      Here is your app. It saves habits in one table.
+      ```html
+      $goodCode
+      ```
+      CHECK note: sync button removed, no server in Monofile
+      ''';
+    final extracted = extractAgentCandidate(withNotes);
+    expect(extracted.code, contains('Agent Test'));
+    expect(extracted.notes, contains('Here is your app'));
+    expect(extracted.notes, contains('CHECK note: sync button removed'));
+  });
+
   test('verifier flags broken chain and remote scripts', () async {
     const brokenChain = r'''
 <!doctype html>

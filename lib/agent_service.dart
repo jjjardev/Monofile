@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'export_block.dart';
 import 'models.dart';
 import 'storage.dart';
 
@@ -193,6 +194,10 @@ class AgentResult {
   final int? tokensUsed;
   final String? transportError;
 
+  /// Model prose around the file (diff summaries, CHECK notes),
+  /// shown verbatim in the result dialog before install.
+  final String notes;
+
   const AgentResult({
     required this.code,
     required this.formatLabel,
@@ -202,6 +207,7 @@ class AgentResult {
     required this.attempts,
     required this.tokensUsed,
     required this.transportError,
+    this.notes = '',
   });
 
   bool get success =>
@@ -438,19 +444,62 @@ Future<AgentReply> httpAgentTransport(AgentRequest request) async {
 
 /// Pulls the file out of a model reply: a fenced block wins when
 /// present, then format sanitizers strip prose around the file.
-({String code, AppFormat format}) extractAgentCandidate(String raw) {
+/// Prose around the file (diff summaries, CHECK notes) is returned
+/// as notes so the result dialog can show it before install.
+({String code, AppFormat format, String notes}) extractAgentCandidate(
+  String raw,
+) {
   var text = raw.trim();
+  final notesParts = <String>[];
   final fence = RegExp(
     r'```(?:html|python|py)?\s*\n(.*?)```',
     caseSensitive: false,
     dotAll: true,
   ).firstMatch(text);
-  if (fence != null) text = fence.group(1)!.trim();
+  if (fence != null) {
+    final before = text.substring(0, fence.start).trim();
+    final after = text.substring(fence.end).trim();
+    if (before.isNotEmpty) notesParts.add(before);
+    if (after.isNotEmpty) notesParts.add(after);
+    text = fence.group(1)!.trim();
+  }
   final format = detectFormat(text);
-  final code = format == AppFormat.python
-      ? sanitizePythonDocument(text)
-      : sanitizeHtmlDocument(text);
-  return (code: code, format: format);
+  final String code;
+  if (format == AppFormat.python) {
+    // Trailing CHECK comment lines are stripped by the sanitizer;
+    // capture them as notes first.
+    final lines = text.split('\n');
+    final checkTail = <String>[];
+    for (var i = lines.length - 1; i >= 0; i--) {
+      final line = lines[i].trim();
+      if (line.isEmpty) continue;
+      if (RegExp(r'^#\s*CHECK\b').hasMatch(line)) {
+        checkTail.insert(0, lines[i]);
+        continue;
+      }
+      break;
+    }
+    if (checkTail.isNotEmpty) notesParts.add(checkTail.join('\n'));
+    code = sanitizePythonDocument(text);
+  } else {
+    final lower = text.toLowerCase();
+    var firstMarkup = -1;
+    for (final marker in ['<!--', '<!doctype', '<html']) {
+      final i = lower.indexOf(marker);
+      if (i >= 0 && (firstMarkup < 0 || i < firstMarkup)) firstMarkup = i;
+    }
+    if (firstMarkup > 0) {
+      final before = text.substring(0, firstMarkup).trim();
+      if (before.isNotEmpty) notesParts.add(before);
+    }
+    final close = lower.lastIndexOf('</html>');
+    if (close >= 0) {
+      final after = text.substring(close + '</html>'.length).trim();
+      if (after.isNotEmpty) notesParts.add(after);
+    }
+    code = sanitizeHtmlDocument(text);
+  }
+  return (code: code, format: format, notes: notesParts.join('\n\n'));
 }
 
 /// Deterministic host verification. Returns (failures, warnings):
@@ -463,8 +512,29 @@ Future<(List<String>, List<String>)> verifyAgentCandidate(
 }) async {
   final failures = <String>[];
   final warnings = <String>[];
+  final format = detectFormat(code);
   final manifest = parseManifest(code);
-  if (manifest != null) {
+  if (manifest == null) {
+    failures.add(
+      'This file has no Monofile app details. Add the manifest block so Monofile can check its saved-data setup.',
+    );
+  } else {
+    final expectedRuntime = switch (format) {
+      AppFormat.html => const ['html'],
+      AppFormat.python => const ['python'],
+      AppFormat.hybrid => const ['html', 'python'],
+    };
+    final declaredRuntime = manifest.runtime.join(',');
+    if (declaredRuntime != expectedRuntime.join(',')) {
+      failures.add(
+        'The file declares runtime $declaredRuntime but looks like a ${format.name} file. Make the declaration match the file.',
+      );
+    }
+    if (manifest.schemaVersion == 0 && manifest.migrations.isNotEmpty) {
+      failures.add(
+        'The saved-data version is written as 0 but includes setup steps. Write the highest step number as a bare integer.',
+      );
+    }
     if (!minHostAllowed(manifest.minHost, kHostVersion)) {
       failures.add(
         'This file needs a newer Monofile version (needs $kHostVersion or later host version ${manifest.minHost}).',
@@ -546,9 +616,47 @@ Future<AgentResult> buildAgentCandidate({
   int timeoutSeconds = 180,
   Future<bool> Function(AgentRequest request)? confirmSend,
 }) async {
+  const placeholderMarkers = [
+    '<describe your app here>',
+    '<describe the change you want here>',
+    '<describe anything to preserve or change',
+  ];
+  if (placeholderMarkers.any(promptText.contains)) {
+    return const AgentResult(
+      code: null,
+      formatLabel: 'html',
+      format: AppFormat.html,
+      failures: [
+        'The prompt still has an empty placeholder slot. Fill in your idea first, then try again.',
+      ],
+      warnings: [],
+      attempts: 0,
+      tokensUsed: null,
+      transportError: null,
+    );
+  }
+  if (promptText.length > 90000) {
+    return AgentResult(
+      code: null,
+      formatLabel: 'html',
+      format: AppFormat.html,
+      failures: [
+        'That task is too large to send here (${promptText.length} characters). Use Copy prompt instead, or split the task into smaller pieces.',
+      ],
+      warnings: const [],
+      attempts: 0,
+      tokensUsed: null,
+      transportError: null,
+    );
+  }
+  final effectiveMaxTokens =
+      promptText.length > 48000 && maxTokensPerCall < 16384
+      ? 16384
+      : maxTokensPerCall;
   final messages = <AgentMessage>[(role: 'user', content: promptText)];
   int? tokensUsed;
   var lastFormat = AppFormat.html;
+  var lastNotes = '';
   List<String> lastFailures = const [];
   List<String> lastWarnings = const [];
   var attempts = 0;
@@ -559,7 +667,7 @@ Future<AgentResult> buildAgentCandidate({
       apiKey: apiKey,
       model: model,
       messages: List.unmodifiable(messages),
-      maxTokens: maxTokensPerCall,
+      maxTokens: effectiveMaxTokens,
       extraBody: extraBody,
       timeoutSeconds: timeoutSeconds,
     );
@@ -613,11 +721,13 @@ Future<AgentResult> buildAgentCandidate({
     }
     final extracted = extractAgentCandidate(reply.content);
     lastFormat = extracted.format;
+    lastNotes = extracted.notes;
+    final candidateCode = stripExportBlock(extracted.code);
     // Candidate-contains-key guard: a file embedding the user's
     // credential can never install, and the repair copy is scrubbed.
     final List<String> failures;
     final List<String> warnings;
-    if (apiKey.isNotEmpty && extracted.code.contains(apiKey)) {
+    if (apiKey.isNotEmpty && candidateCode.contains(apiKey)) {
       failures = [
         'The candidate contains your provider key text, so it cannot be installed.',
       ];
@@ -643,11 +753,12 @@ Future<AgentResult> buildAgentCandidate({
     lastWarnings = scrubbedWarnings;
     if (scrubbedFailures.isEmpty) {
       return AgentResult(
-        code: extracted.code,
+        code: candidateCode,
         formatLabel: _formatLabel(extracted.format),
         format: extracted.format,
         failures: const [],
         warnings: scrubbedWarnings,
+        notes: extracted.notes,
         attempts: attempts,
         tokensUsed: tokensUsed,
         transportError: null,
@@ -656,7 +767,7 @@ Future<AgentResult> buildAgentCandidate({
     if (round == kAgentMaxRepairs) break;
     messages.add((
       role: 'assistant',
-      content: scrubAgentSecrets(extracted.code, apiKey: apiKey),
+      content: scrubAgentSecrets(candidateCode, apiKey: apiKey),
     ));
     messages.add((
       role: 'user',
@@ -673,6 +784,7 @@ Future<AgentResult> buildAgentCandidate({
         ? ['The provider returned an empty answer.']
         : lastFailures,
     warnings: lastWarnings,
+    notes: lastNotes,
     attempts: attempts,
     tokensUsed: tokensUsed,
     transportError: null,
