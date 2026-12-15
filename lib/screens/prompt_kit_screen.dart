@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../agent_service.dart';
 import '../models.dart';
 import '../prefs.dart';
 import '../prompt_kit.dart';
@@ -157,6 +158,144 @@ Future<void> showPromptPreview(
     ),
   );
 }
+
+class _TemplateQuestion {
+  final String question;
+  final List<String> options;
+  const _TemplateQuestion(this.question, this.options);
+}
+
+class _Template {
+  final String name;
+  final String subtitle;
+  final String builderTitle;
+  final String variant; // 'html' or 'python'
+  final String baseIdea;
+  final List<_TemplateQuestion> questions;
+  const _Template({
+    required this.name,
+    required this.subtitle,
+    required this.builderTitle,
+    required this.variant,
+    required this.baseIdea,
+    required this.questions,
+  });
+}
+
+// Template-first creation (rev9): templates are idea presets, not
+// bundled apps (D92 stays intact). Tapping one runs a short
+// forced-choice wizard, optionally spoken aloud, whose answers are
+// folded into the Builder idea text.
+const _kTemplates = <_Template>[
+  _Template(
+    name: 'Job checklist',
+    subtitle: 'Jobs with tasks to tick off, saved on this phone',
+    builderTitle: 'New HTML app',
+    variant: 'html',
+    baseIdea:
+        'A job checklist where I save jobs and tick their tasks off. Each job has a title and a list of tasks with done state saved in the database.',
+    questions: [
+      _TemplateQuestion('Should the list reset every day, or keep running?', [
+        'Daily, weekly list',
+        'One running list',
+      ]),
+      _TemplateQuestion('When a task is done, what happens to it?', [
+        'Stay visible, crossed out',
+        'Hide done tasks',
+      ]),
+      _TemplateQuestion('Do tasks need due dates?', [
+        'With due dates',
+        'No due dates',
+      ]),
+    ],
+  ),
+  _Template(
+    name: 'Home inventory',
+    subtitle: 'What you own, room by room',
+    builderTitle: 'New HTML app',
+    variant: 'html',
+    baseIdea:
+        'A home inventory where I save items with their room, count and notes in the database, and can search them later.',
+    questions: [
+      _TemplateQuestion('Should items be grouped by room?', [
+        'By room',
+        'One list',
+      ]),
+      _TemplateQuestion('Do items need a value?', [
+        'Names and counts only',
+        'Names, counts and values',
+      ]),
+    ],
+  ),
+  _Template(
+    name: 'Habit tracker',
+    subtitle: 'Daily habits, done or not',
+    builderTitle: 'New HTML app',
+    variant: 'html',
+    baseIdea:
+        'A habit tracker where I save each day whether I did each habit, and can see my recent history at a glance.',
+    questions: [
+      _TemplateQuestion('How often should each habit be done?', [
+        'Every day',
+        'A set number each week',
+      ]),
+      _TemplateQuestion('Should streaks be shown?', [
+        'Show my streak',
+        'No streaks',
+      ]),
+    ],
+  ),
+  _Template(
+    name: 'Expense log',
+    subtitle: 'Money out, with categories',
+    builderTitle: 'New HTML app',
+    variant: 'html',
+    baseIdea:
+        'An expense log where I save what I spent, on what, and when, in the database. Amounts are plain numbers I type in.',
+    questions: [
+      _TemplateQuestion('How should expenses be categorized?', [
+        'Fixed categories',
+        'Free text categories',
+      ]),
+      _TemplateQuestion('Should there be a monthly total?', [
+        'Show a monthly total',
+        'No monthly total',
+      ]),
+    ],
+  ),
+  _Template(
+    name: 'Shopping list',
+    subtitle: 'A list to check off in the shop',
+    builderTitle: 'New HTML app',
+    variant: 'html',
+    baseIdea:
+        'A shopping list where I add items, check them off while shopping, and clear the list when I get home. Saved in the database.',
+    questions: [
+      _TemplateQuestion('Should the list be grouped?', [
+        'By shop section',
+        'One list',
+      ]),
+      _TemplateQuestion('Can items be checked off?', [
+        'Check off while shopping',
+        'No checkoff',
+      ]),
+    ],
+  ),
+  _Template(
+    name: 'Text cleaner',
+    subtitle: 'A Python tool that cleans pasted text',
+    builderTitle: 'New Python app',
+    variant: 'python',
+    baseIdea:
+        'A command line Python tool that cleans pasted text: trims extra spaces and drops blank lines, then prints the cleaned text.',
+    questions: [
+      _TemplateQuestion('Where should the cleaned text go?', [
+        'Cleaned text on screen',
+        'Save cleaned text to a file',
+      ]),
+    ],
+  ),
+];
 
 class PromptKitScreen extends StatefulWidget {
   final MonofileStore store;
@@ -597,6 +736,412 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     }
   }
 
+  Future<void> _speak(String text) async {
+    try {
+      await const MethodChannel(
+        'com.jjjardev.monofile/intake',
+      ).invokeMethod<bool>('ttsSpeak', {'text': text});
+    } catch (_) {
+      // No speech engine on this device: the text stays readable.
+    }
+  }
+
+  Future<String?> _runTemplateWizard(_Template t) async {
+    var step = 0;
+    final answers = <String?>[];
+    String compose() {
+      final picked = <String>[];
+      for (var i = 0; i < t.questions.length; i++) {
+        final a = i < answers.length ? answers[i] : null;
+        if (a != null) picked.add('${t.questions[i].question} $a');
+      }
+      return [
+        t.baseIdea,
+        if (picked.isNotEmpty) 'Choices made: ${picked.join('; ')}',
+      ].join('\n');
+    }
+
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final done = step >= t.questions.length;
+          final q = done ? null : t.questions[step];
+          return AlertDialog(
+            title: Text(t.name),
+            content: SizedBox(
+              width: dialogWidth(ctx),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (q != null) ...[
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                q.question,
+                                style: Theme.of(ctx).textTheme.titleMedium,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.volume_up),
+                              tooltip: 'Listen to the question',
+                              onPressed: () => unawaited(
+                                _speak('${q.question} ${q.options.join('. ')}'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        for (final opt in q.options)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: AppSpacing.sm,
+                            ),
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 56,
+                              child: FilledButton.tonal(
+                                onPressed: () => setLocal(() {
+                                  if (answers.length == step) {
+                                    answers.add(opt);
+                                  } else {
+                                    answers[step] = opt;
+                                  }
+                                  step++;
+                                }),
+                                child: Text(opt, textAlign: TextAlign.center),
+                              ),
+                            ),
+                          ),
+                      ] else
+                        const Text(
+                          'All questions answered. Next, Monofile builds the prompt with your answers in it.',
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              if (!done && step > 0)
+                TextButton(
+                  onPressed: () => setLocal(() {
+                    step--;
+                    if (answers.length > step) answers.removeLast();
+                  }),
+                  child: const Text('Back'),
+                ),
+              if (!done)
+                TextButton(
+                  onPressed: () => setLocal(() {
+                    if (answers.length == step) answers.add(null);
+                    step++;
+                  }),
+                  child: const Text('Skip'),
+                ),
+              if (done)
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, compose()),
+                  child: const Text('Start with this template'),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openTemplate(_Template t) async {
+    final idea = await _runTemplateWizard(t);
+    if (idea == null || !mounted) return;
+    final isPython = t.variant == 'python';
+    await _newApp(
+      t.builderTitle,
+      isPython ? variantNewPython : variantNewHtml,
+      offerDesign: !isPython,
+      initialIdea: idea,
+    );
+  }
+
+  Future<void> _showAgentPrototype() async {
+    final modelController = TextEditingController(text: 'gpt-4o-mini');
+    final keyController = TextEditingController();
+    final ideaController = TextEditingController();
+    final urlController = TextEditingController();
+    var provider = 'openai';
+    final form = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Create with AI on this phone'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Prototype: your key is held only in memory for this screen, never saved and never put in app files. It is sent only to the provider you choose. Nothing installs until the host checks pass and you tap Install.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    DropdownButtonFormField<String>(
+                      initialValue: provider,
+                      decoration: const InputDecoration(
+                        labelText: 'Provider',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'openai',
+                          child: Text('OpenAI compatible'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'custom',
+                          child: Text('Custom base URL'),
+                        ),
+                      ],
+                      onChanged: (v) => setLocal(() {
+                        provider = v ?? 'openai';
+                        if (provider == 'openai') {
+                          modelController.text = 'gpt-4o-mini';
+                        }
+                      }),
+                    ),
+                    if (provider == 'custom') ...[
+                      const SizedBox(height: AppSpacing.md),
+                      TextField(
+                        controller: urlController,
+                        decoration: const InputDecoration(
+                          labelText: 'Base URL',
+                          hintText: 'https://your-endpoint.example/v1',
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) => setLocal(() {}),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: modelController,
+                      decoration: const InputDecoration(
+                        labelText: 'Model',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: keyController,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Your provider API key',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: ideaController,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Your app idea',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    const Text(
+                      'Each reply can use up to 8192 tokens. Up to 3 attempts including repairs.',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed:
+                  keyController.text.trim().isNotEmpty &&
+                      modelController.text.trim().isNotEmpty &&
+                      ideaController.text.trim().isNotEmpty &&
+                      (provider != 'custom' ||
+                          urlController.text.trim().isNotEmpty)
+                  ? () => Navigator.pop(ctx, true)
+                  : null,
+              child: const Text('Create app'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final apiKey = keyController.text.trim();
+    final model = modelController.text.trim();
+    final idea = ideaController.text.trim();
+    final baseUrl = provider == 'custom'
+        ? urlController.text.trim()
+        : 'https://api.openai.com/v1';
+    modelController.dispose();
+    keyController.dispose();
+    ideaController.dispose();
+    urlController.dispose();
+    if (form != true || !mounted) return;
+
+    BuildContext? busyCtx;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dctx) {
+          busyCtx = dctx;
+          return const AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(semanticsLabel: 'Creating your app'),
+                SizedBox(height: AppSpacing.lg),
+                Text('Creating your app...'),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    AgentResult result;
+    try {
+      result = await buildAgentCandidate(
+        store: widget.store,
+        transport: httpAgentTransport,
+        baseUrl: baseUrl,
+        apiKey: apiKey,
+        model: model,
+        promptText: variantNewHtml(idea: idea),
+      );
+    } finally {
+      if (busyCtx != null && busyCtx!.mounted) {
+        Navigator.of(busyCtx!).pop();
+      }
+    }
+    if (!mounted) return;
+    await _showAgentResult(result);
+  }
+
+  Future<void> _showAgentResult(AgentResult result) async {
+    if (!mounted) return;
+    if (result.transportError != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Could not reach the provider'),
+          content: Text(result.transportError!),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (!result.success) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Checks did not pass'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final f in result.failures)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                    child: Text('- $f'),
+                  ),
+                const Text('No app was installed.'),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    final appName = parseManifest(result.code!)?.name ?? 'New app';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Checks passed'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$appName (${result.formatLabel}) passed Monofile checks in ${result.attempts} attempt(s).',
+              ),
+              for (final w in result.warnings)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.sm),
+                  child: Text(w),
+                ),
+              const SizedBox(height: AppSpacing.md),
+              const Text(
+                'Installs with no permissions or network granted. You can change them later in your library: app menu, then Permissions.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await installAgentCandidate(
+                widget.store,
+                code: result.code!,
+                formatLabel: result.formatLabel,
+              );
+              if (ctx.mounted) {
+                Navigator.of(ctx).popUntil((r) => r.isFirst);
+              }
+            },
+            child: const Text('Install app'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// New-app flow: describe the app
   /// HERE, in Monofile, so the copied prompt already ends with the
   /// user's idea instead of a placeholder to edit inside the AI chat.
@@ -606,8 +1151,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     String title,
     String Function({String idea, String designTheme, bool qna}) build, {
     bool offerDesign = true,
+    String initialIdea = '',
   }) async {
-    final ideaController = TextEditingController();
+    final ideaController = TextEditingController(text: initialIdea);
     final customDesignController = TextEditingController();
     var designId = widget.store.prefs.lastDesignThemeId ?? 'none';
     if (designThemeById(designId) == null && designId != 'custom') {
@@ -758,6 +1304,56 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             'Copy the AI\'s file back into Monofile (paste or share): it runs on this device with its own private database and no Monofile servers; it can only contact hosts the app declares and you approve (none, if network is denied).',
           ),
           const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.xxl),
+          Semantics(
+            header: true,
+            child: Text(
+              'Start from a template',
+              style: Theme.of(
+                context,
+              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          const Text(
+            'Answer a few big questions with buttons. Monofile turns your answers into a ready prompt with the idea filled in. You can listen to each question.',
+          ),
+          const SizedBox(height: AppSpacing.md),
+          for (final t in _kTemplates)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: Text(t.name),
+                subtitle: Text(t.subtitle),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => unawaited(_openTemplate(t)),
+              ),
+            ),
+          const SizedBox(height: AppSpacing.xxl),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Prototype: create with AI on this phone',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  const Text(
+                    'Uses your own AI provider key to draft and check an app right here. In this prototype the key is held only in memory for this screen and is never saved. Nothing installs until the checks pass and you tap Install.',
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.auto_fix_high),
+                    label: const Text('Try the prototype'),
+                    onPressed: () => unawaited(_showAgentPrototype()),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: AppSpacing.xxl),
           Semantics(
             header: true,

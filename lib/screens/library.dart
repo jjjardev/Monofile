@@ -3070,10 +3070,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           TextButton.icon(
             icon: const Icon(Icons.auto_fix_high),
             label: const Text('Monofile Builder'),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => PromptKitScreen(store: store)),
-            ),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PromptKitScreen(store: store),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
           ),
           IconButton(
             icon: const Icon(Icons.settings),
@@ -3247,12 +3252,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           FilledButton.icon(
                             icon: const Icon(Icons.auto_fix_high),
                             label: const Text('Build my first app'),
-                            onPressed: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => PromptKitScreen(store: store),
-                              ),
-                            ),
+                            onPressed: () async {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => PromptKitScreen(store: store),
+                                ),
+                              );
+                              if (mounted) setState(() {});
+                            },
                           ),
                           const SizedBox(height: AppSpacing.sm),
                           TextButton.icon(
