@@ -11,12 +11,20 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 class MainActivity : FlutterActivity() {
     private var pendingText: String? = null
     private var pendingSource: String = "shared"
@@ -56,6 +64,16 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(false)
                     }
+                } else if (call.method == "keyStorePut") {
+                    val slot = call.argument<String>("slot") ?: ""
+                    val value = call.argument<String>("value") ?: ""
+                    result.success(keyStorePut(slot, value))
+                } else if (call.method == "keyStoreGet") {
+                    val slot = call.argument<String>("slot") ?: ""
+                    result.success(keyStoreGet(slot))
+                } else if (call.method == "keyStoreDelete") {
+                    val slot = call.argument<String>("slot") ?: ""
+                    result.success(keyStoreDelete(slot))
                 } else if (call.method == "pinShortcut") {
                     val uuid = call.argument<String>("uuid") ?: ""
                     val label = call.argument<String>("label") ?: "Monofile app"
@@ -107,6 +125,135 @@ class MainActivity : FlutterActivity() {
                 }
             })
         handleIntent(intent)
+    }
+
+    // Agent API keys at rest (D110, security audit dsD): AES-GCM
+    // with a fresh AndroidKeyStore key per save, AAD binding the
+    // format version and slot, ciphertext only in private prefs.
+    // Delete removes the keystore entry first (fail closed: any
+    // captured ciphertext becomes undecryptable), then the prefs
+    // entry. Commits are synchronous so Forget/rotation are durable
+    // before success is reported to Dart.
+    private fun agentKeyStore(): KeyStore {
+        val ks = KeyStore.getInstance("AndroidKeyStore")
+        ks.load(null)
+        return ks
+    }
+
+    private fun deleteAgentAlias(alias: String) {
+        try {
+            agentKeyStore().deleteEntry(alias)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun generateAgentKey(alias: String): SecretKey? {
+        return try {
+            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            val spec = KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            gen.init(spec)
+            gen.generateKey()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun agentKey(alias: String): SecretKey? {
+        return try {
+            val entry = agentKeyStore().getEntry(alias, null) as? KeyStore.SecretKeyEntry
+            entry?.secretKey
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun agentAad(slot: String): ByteArray =
+        "monofile-agent-key|v1|$slot".toByteArray(Charsets.UTF_8)
+
+    private fun validAgentSlot(slot: String): Boolean =
+        slot.length <= 64 && Regex("agent_[a-z0-9_]+").matches(slot)
+
+    private fun keyStorePut(slot: String, value: String): Boolean {
+        if (!validAgentSlot(slot) || value.isEmpty()) return false
+        val alias = "monofile_agent_$slot"
+        return try {
+            // Fresh key per save: prior ciphertext copies die here.
+            deleteAgentAlias(alias)
+            var key = generateAgentKey(alias) ?: return false
+            var cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            try {
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+            } catch (e: Exception) {
+                // Permanently invalidated entry: regenerate once.
+                deleteAgentAlias(alias)
+                key = generateAgentKey(alias) ?: return false
+                cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+            }
+            cipher.updateAAD(agentAad(slot))
+            val iv = cipher.iv
+            val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            val stored = "v1:" + Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(encrypted, Base64.NO_WRAP)
+            getSharedPreferences("monofile_agent_keys", MODE_PRIVATE)
+                .edit().putString(slot, stored).commit()
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun keyStoreGet(slot: String): String? {
+        if (!validAgentSlot(slot)) return null
+        val prefs = getSharedPreferences("monofile_agent_keys", MODE_PRIVATE)
+        val stored = prefs.getString(slot, null) ?: return null
+        try {
+            val parts = stored.split(":")
+            if (parts.size != 3 || parts[0] != "v1") {
+                prefs.edit().remove(slot).commit()
+                return null
+            }
+            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+            val encrypted = Base64.decode(parts[2], Base64.NO_WRAP)
+            val key = agentKey("monofile_agent_$slot")
+            if (key == null) {
+                // Alias gone (wipe or rotation): scrub orphan ciphertext.
+                prefs.edit().remove(slot).commit()
+                return null
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            cipher.updateAAD(agentAad(slot))
+            return String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        } catch (e: Exception) {
+            // Corrupt or tampered slot: scrub it rather than retry.
+            prefs.edit().remove(slot).commit()
+            return null
+        }
+    }
+
+    private fun keyStoreDelete(slot: String): Boolean {
+        if (!validAgentSlot(slot)) return false
+        val alias = "monofile_agent_$slot"
+        return try {
+            deleteAgentAlias(alias)
+            val gone = try {
+                agentKeyStore().getEntry(alias, null) == null
+            } catch (e: Exception) {
+                false
+            }
+            if (!gone) return false
+            getSharedPreferences("monofile_agent_keys", MODE_PRIVATE)
+                .edit().remove(slot).commit()
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun notificationsGranted(): Boolean =

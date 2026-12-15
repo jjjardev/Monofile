@@ -22,6 +22,24 @@ class Prefs {
   /// Builder QnA mode default for setup dialogs.
   final bool qnaMode;
 
+  /// Last agent provider preset id and model (D110). Key material
+  /// itself never lives here: it is Keystore-encrypted on device.
+  final String? agentProvider;
+  final String? agentModel;
+
+  /// Agent request shaping (configurable API config): DeepSeek
+  /// thinking toggle and effort, per-reply token cap, and the
+  /// custom base URL for the custom preset.
+  final bool agentThinking;
+  final String agentEffort;
+  final int agentMaxTokens;
+  final String? agentBaseUrl;
+
+  /// Reply timeout in seconds for agent calls (bounds the wait for
+  /// response headers). Allowed dialog values are 60/120/180/300/600;
+  /// stored values clamp to 60 to 600.
+  final int agentTimeoutSeconds;
+
   /// Unrecognized top-level keys preserved verbatim across saves, so
   /// a newer build's keys survive a downgrade/upgrade cycle.
   final Map<String, dynamic> unknownKeys;
@@ -33,6 +51,13 @@ class Prefs {
     this.lastDesignThemeId,
     this.libraryGrid = false,
     this.qnaMode = false,
+    this.agentProvider,
+    this.agentModel,
+    this.agentThinking = true,
+    this.agentEffort = 'high',
+    this.agentMaxTokens = 8192,
+    this.agentBaseUrl,
+    this.agentTimeoutSeconds = 180,
     this.unknownKeys = const {},
   });
 
@@ -45,6 +70,13 @@ class Prefs {
     Object? lastDesignThemeId = _sentinel,
     bool? libraryGrid,
     bool? qnaMode,
+    Object? agentProvider = _sentinel,
+    Object? agentModel = _sentinel,
+    bool? agentThinking,
+    String? agentEffort,
+    int? agentMaxTokens,
+    Object? agentBaseUrl = _sentinel,
+    int? agentTimeoutSeconds,
   }) {
     return Prefs(
       sortMode: sortMode ?? this.sortMode,
@@ -55,6 +87,19 @@ class Prefs {
           : lastDesignThemeId as String?,
       libraryGrid: libraryGrid ?? this.libraryGrid,
       qnaMode: qnaMode ?? this.qnaMode,
+      agentProvider: identical(agentProvider, _sentinel)
+          ? this.agentProvider
+          : agentProvider as String?,
+      agentModel: identical(agentModel, _sentinel)
+          ? this.agentModel
+          : agentModel as String?,
+      agentThinking: agentThinking ?? this.agentThinking,
+      agentEffort: agentEffort ?? this.agentEffort,
+      agentMaxTokens: agentMaxTokens ?? this.agentMaxTokens,
+      agentTimeoutSeconds: agentTimeoutSeconds ?? this.agentTimeoutSeconds,
+      agentBaseUrl: identical(agentBaseUrl, _sentinel)
+          ? this.agentBaseUrl
+          : agentBaseUrl as String?,
       unknownKeys: unknownKeys,
     );
   }
@@ -74,6 +119,13 @@ class Prefs {
       'lastDesignThemeId',
       'libraryGrid',
       'qnaMode',
+      'agentProvider',
+      'agentModel',
+      'agentThinking',
+      'agentEffort',
+      'agentMaxTokens',
+      'agentBaseUrl',
+      'agentTimeoutSeconds',
     };
     return Prefs(
       sortMode: sortRaw is num ? sortRaw.toInt().clamp(0, 2) : 0,
@@ -93,6 +145,31 @@ class Prefs {
           : designTrimmed,
       libraryGrid: j['libraryGrid'] == true,
       qnaMode: j['qnaMode'] == true,
+      agentProvider: j['agentProvider'] is String
+          ? (j['agentProvider'] as String).trim().isEmpty
+                ? null
+                : (j['agentProvider'] as String).trim()
+          : null,
+      agentModel: j['agentModel'] is String
+          ? (j['agentModel'] as String).trim().isEmpty
+                ? null
+                : (j['agentModel'] as String).trim()
+          : null,
+      agentThinking: j['agentThinking'] != false,
+      agentEffort: const {'low', 'high', 'max'}.contains(j['agentEffort'])
+          ? j['agentEffort'] as String
+          : 'high',
+      agentMaxTokens: j['agentMaxTokens'] is num
+          ? (j['agentMaxTokens'] as num).toInt().clamp(256, 65536)
+          : 8192,
+      agentBaseUrl: j['agentBaseUrl'] is String
+          ? (j['agentBaseUrl'] as String).trim().isEmpty
+                ? null
+                : (j['agentBaseUrl'] as String).trim()
+          : null,
+      agentTimeoutSeconds: j['agentTimeoutSeconds'] is num
+          ? (j['agentTimeoutSeconds'] as num).toInt().clamp(60, 600)
+          : 180,
       unknownKeys: {
         for (final e in j.entries)
           if (!reserved.contains(e.key)) e.key: e.value,
@@ -112,6 +189,13 @@ class Prefs {
     if (lastDesignThemeId != null) 'lastDesignThemeId': lastDesignThemeId,
     'libraryGrid': libraryGrid,
     'qnaMode': qnaMode,
+    if (agentProvider != null) 'agentProvider': agentProvider,
+    if (agentModel != null) 'agentModel': agentModel,
+    'agentThinking': agentThinking,
+    'agentEffort': agentEffort,
+    'agentMaxTokens': agentMaxTokens,
+    if (agentBaseUrl != null) 'agentBaseUrl': agentBaseUrl,
+    'agentTimeoutSeconds': agentTimeoutSeconds,
     ...unknownKeys,
   };
 }

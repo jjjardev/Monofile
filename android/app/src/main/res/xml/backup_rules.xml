@@ -4,5 +4,6 @@
      off for these versions; this file stays as a belt-and-braces
      exclusion for the files domain. -->
 <full-backup-content>
-    <exclude domain="file" path="monofile/" />
+    <exclude domain="file" path="app_flutter/monofile/" />
+    <exclude domain="sharedpref" path="monofile_agent_keys.xml" />
 </full-backup-content>

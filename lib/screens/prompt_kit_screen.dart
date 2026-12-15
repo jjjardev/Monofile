@@ -598,12 +598,199 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     }
   }
 
+  bool _agentUrlValid(String raw) {
+    try {
+      validateAgentBaseUrl(raw);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _previewTruncate(String s) {
+    if (s.length <= 200000) return s;
+    return '${s.substring(0, 50000)}\n'
+        '[preview truncated; counts above are exact]\n'
+        '${s.substring(s.length - 50000)}';
+  }
+
+  // Payload preview before every send (D108, coh3 F2/F3/F6):
+  // destination, model, attempt, header lines with the key hidden,
+  // per-message counts, and the exact text on request. A message
+  // containing the key itself hard-blocks the send.
+  Future<bool> _showAgentPreview(
+    AgentRequest request, {
+    required int attempt,
+    String? warningLine,
+  }) async {
+    if (request.apiKey.isNotEmpty &&
+        request.messages.any((m) => m.content.contains(request.apiKey))) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Remove your key from the text'),
+          content: const Text(
+            'Remove your key from the text before sending. It looks like the key itself is in the message.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return false;
+    }
+    var origin = request.baseUrl;
+    var host = request.baseUrl;
+    try {
+      final validated = validateAgentBaseUrl(request.baseUrl);
+      origin = validated.origin;
+      host = validated.uri.host;
+    } catch (_) {}
+    var showFull = false;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Send to provider?'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Destination: $origin'),
+                    Text('Model: ${request.model}'),
+                    Text('Attempt $attempt of 3'),
+                    const Text('Authorization: Bearer [hidden]'),
+                    const Text('Content-Type: application/json'),
+                    if (request.extraBody.isNotEmpty)
+                      Text(
+                        'Extra settings: ${request.extraBody.keys.join(', ')}',
+                      ),
+                    for (var i = 0; i < request.messages.length; i++)
+                      Text(
+                        'Message ${i + 1} (${request.messages[i].role}): '
+                        '${request.messages[i].content.length} characters, '
+                        '${utf8.encode(request.messages[i].content).length} bytes',
+                      ),
+                    if (warningLine != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.sm),
+                        child: Text(
+                          warningLine,
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(ctx).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.sm),
+                      child: Text(
+                        'Your key is sent only in the Authorization header. The text below shows exactly what is sent.',
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () => setLocal(() => showFull = !showFull),
+                        child: Text(
+                          showFull ? 'Hide full prompt' : 'Read full prompt',
+                        ),
+                      ),
+                    ),
+                    if (showFull)
+                      for (final m in request.messages) ...[
+                        Text(m.role, style: Theme.of(ctx).textTheme.titleSmall),
+                        SelectableText(_previewTruncate(m.content)),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text('Send to $host'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return result ?? false;
+  }
+
   Future<void> _showAgentPrototype() async {
-    final modelController = TextEditingController(text: 'gpt-4o-mini');
+    // DeepSeek is the default preset (D110); the last used provider
+    // and model are remembered in prefs, keys in the Keystore.
+    final savedProvider = widget.store.prefs.agentProvider;
+    var provider = kAgentProviderPresets.any((p) => p.id == savedProvider)
+        ? savedProvider!
+        : 'deepseek';
+    final initialPreset = kAgentProviderPresets.firstWhere(
+      (p) => p.id == provider,
+    );
+    final modelController = TextEditingController(
+      text: widget.store.prefs.agentModel ?? initialPreset.defaultModel,
+    );
     final keyController = TextEditingController();
+    var hasSavedKey = false;
+    var keyForgetFailed = false;
+    if (provider == 'custom') {
+      // Custom keys are session-only (coh3 C2/C3): never load one,
+      // and wipe any legacy custom slot once per dialog open.
+      final wiped = await deleteAgentKey(agentKeySlot('custom'));
+      if (!wiped) keyForgetFailed = true;
+    } else {
+      final savedKey = await loadAgentKey(agentKeySlot(provider));
+      if (savedKey != null) {
+        keyController.text = savedKey;
+        hasSavedKey = true;
+      }
+    }
+    var remember = true;
+    var thinkingOn = widget.store.prefs.agentThinking;
+    var effort = widget.store.prefs.agentEffort;
+    var timeoutSecs =
+        const {
+          60,
+          120,
+          180,
+          300,
+          600,
+        }.contains(widget.store.prefs.agentTimeoutSeconds)
+        ? widget.store.prefs.agentTimeoutSeconds
+        : 180;
+    final maxTokensController = TextEditingController(
+      text: widget.store.prefs.agentMaxTokens.toString(),
+    );
+    var keySaveFailed = false;
+    var loadTicket = 0;
     final ideaController = TextEditingController();
-    final urlController = TextEditingController();
-    var provider = 'openai';
+    final urlController = TextEditingController(
+      text: widget.store.prefs.agentBaseUrl ?? '',
+    );
+    if (!mounted) {
+      modelController.dispose();
+      keyController.dispose();
+      ideaController.dispose();
+      urlController.dispose();
+      maxTokensController.dispose();
+      return;
+    }
     final form = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -621,7 +808,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Prototype: your key is held only in memory for this screen, never saved and never put in app files. It is sent only to the provider you choose. Nothing installs until the host checks pass and you tap Install.',
+                      'Your key is encrypted on this phone when Remember is on, and is sent only to the provider you choose. It is never put in app files. Nothing installs until the host checks pass and you tap Install.',
                     ),
                     const SizedBox(height: AppSpacing.md),
                     DropdownButtonFormField<String>(
@@ -637,20 +824,65 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                             child: Text(preset.label),
                           ),
                       ],
-                      onChanged: (v) => setLocal(() {
-                        provider = v ?? 'openai';
+                      onChanged: (v) async {
+                        final ticket = ++loadTicket;
+                        provider = v ?? 'deepseek';
                         modelController.text = kAgentProviderPresets
                             .firstWhere((p) => p.id == provider)
                             .defaultModel;
-                      }),
+                        if (provider == 'custom') {
+                          keyController.clear();
+                          hasSavedKey = false;
+                          if (ctx.mounted) setLocal(() {});
+                          return;
+                        }
+                        final saved = await loadAgentKey(
+                          agentKeySlot(provider),
+                        );
+                        if (ticket != loadTicket || !ctx.mounted) return;
+                        keyController.text = saved ?? '';
+                        hasSavedKey = saved != null;
+                        setLocal(() {});
+                      },
                     ),
-                    if (provider == 'deepseek')
+                    if (provider == 'openai')
                       const Padding(
                         padding: EdgeInsets.only(top: AppSpacing.sm),
                         child: Text(
-                          'DeepSeek preset: thinking is off, so replies are the file only. deepseek-flash is the current fast model name in the DeepSeek API docs.',
+                          'Thinking and reasoning effort are not sent to this preset. Use DeepSeek or Custom for those controls.',
                         ),
+                      )
+                    else ...[
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Thinking mode'),
+                        subtitle: Text(
+                          provider == 'deepseek'
+                              ? 'On by default. Replies may take longer and use more tokens.'
+                              : 'Sends reasoning_effort to your endpoint. Turn off if your endpoint rejects it.',
+                        ),
+                        value: thinkingOn,
+                        onChanged: (v) => setLocal(() => thinkingOn = v),
                       ),
+                      if (thinkingOn)
+                        DropdownButtonFormField<String>(
+                          initialValue: effort,
+                          decoration: const InputDecoration(
+                            labelText: 'Reasoning effort',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'low', child: Text('Low')),
+                            DropdownMenuItem(
+                              value: 'high',
+                              child: Text('High (default)'),
+                            ),
+                            DropdownMenuItem(value: 'max', child: Text('Max')),
+                          ],
+                          onChanged: (v) =>
+                              setLocal(() => effort = v ?? 'high'),
+                        ),
+                    ],
                     if (provider == 'custom') ...[
                       const SizedBox(height: AppSpacing.md),
                       TextField(
@@ -662,6 +894,17 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         ),
                         onChanged: (_) => setLocal(() {}),
                       ),
+                      if (urlController.text.trim().isNotEmpty &&
+                          !_agentUrlValid(urlController.text))
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.xs),
+                          child: Text(
+                            'That provider address is not valid.',
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(ctx).colorScheme.error,
+                            ),
+                          ),
+                        ),
                     ],
                     const SizedBox(height: AppSpacing.md),
                     TextField(
@@ -672,10 +915,57 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       ),
                       onChanged: (_) => setLocal(() {}),
                     ),
+                    if (provider == 'deepseek')
+                      const Padding(
+                        padding: EdgeInsets.only(top: AppSpacing.sm),
+                        child: Text(
+                          'DeepSeek models: deepseek-flash (fast) or deepseek-v4-pro.',
+                        ),
+                      ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: maxTokensController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Max tokens per reply',
+                        hintText: '8192',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    DropdownButtonFormField<int>(
+                      initialValue: timeoutSecs,
+                      decoration: const InputDecoration(
+                        labelText: 'Reply timeout',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 60, child: Text('60 seconds')),
+                        DropdownMenuItem(
+                          value: 120,
+                          child: Text('120 seconds'),
+                        ),
+                        DropdownMenuItem(
+                          value: 180,
+                          child: Text('180 seconds (default)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 300,
+                          child: Text('300 seconds'),
+                        ),
+                        DropdownMenuItem(
+                          value: 600,
+                          child: Text('600 seconds'),
+                        ),
+                      ],
+                      onChanged: (v) => setLocal(() => timeoutSecs = v ?? 180),
+                    ),
                     const SizedBox(height: AppSpacing.md),
                     TextField(
                       controller: keyController,
                       obscureText: true,
+                      enableInteractiveSelection: false,
                       enableSuggestions: false,
                       autocorrect: false,
                       decoration: const InputDecoration(
@@ -684,6 +974,75 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       ),
                       onChanged: (_) => setLocal(() {}),
                     ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Remember key on this phone'),
+                      subtitle: Text(
+                        provider == 'custom'
+                            ? 'Custom endpoints keep the key for this session only.'
+                            : 'Stored encrypted in the Android Keystore.',
+                      ),
+                      value: remember && provider != 'custom',
+                      onChanged: provider == 'custom'
+                          ? null
+                          : (v) => setLocal(() => remember = v),
+                    ),
+                    if (hasSavedKey)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(ctx);
+                            final ok = await deleteAgentKey(
+                              agentKeySlot(provider),
+                            );
+                            if (!ok) {
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Could not forget the saved key. Try again.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            keyController.clear();
+                            hasSavedKey = false;
+                            remember = false;
+                            if (mounted) setLocal(() {});
+                          },
+                          child: const Text('Forget saved key'),
+                        ),
+                      ),
+                    if (hasSavedKey)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(ctx);
+                            var allOk = true;
+                            for (final id in ['deepseek', 'openai', 'custom']) {
+                              final ok = await deleteAgentKey(agentKeySlot(id));
+                              if (!ok) allOk = false;
+                            }
+                            if (!allOk) {
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Could not forget all saved keys. Try again.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            keyController.clear();
+                            hasSavedKey = false;
+                            remember = false;
+                            if (mounted) setLocal(() {});
+                          },
+                          child: const Text('Forget all saved keys'),
+                        ),
+                      ),
                     const SizedBox(height: AppSpacing.md),
                     TextField(
                       controller: ideaController,
@@ -696,7 +1055,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     const Text(
-                      'Each reply can use up to 8192 tokens. Up to 3 attempts including repairs.',
+                      'Up to 3 attempts per creation, including repairs. Each reply can use up to the max tokens above.',
                     ),
                   ],
                 ),
@@ -712,10 +1071,42 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               onPressed:
                   keyController.text.trim().isNotEmpty &&
                       modelController.text.trim().isNotEmpty &&
+                      modelController.text.trim().length <= 128 &&
                       ideaController.text.trim().isNotEmpty &&
+                      ideaController.text.trim().length <= 20000 &&
                       (provider != 'custom' ||
-                          urlController.text.trim().isNotEmpty)
-                  ? () => Navigator.pop(ctx, true)
+                          (urlController.text.trim().isNotEmpty &&
+                              _agentUrlValid(urlController.text))) &&
+                      (int.tryParse(maxTokensController.text.trim()) ?? 0) >=
+                          256 &&
+                      (int.tryParse(maxTokensController.text.trim()) ?? 0) <=
+                          65536
+                  ? () async {
+                      if (remember && provider != 'custom') {
+                        final ok = await saveAgentKey(
+                          agentKeySlot(provider),
+                          keyController.text.trim(),
+                        );
+                        if (!ok) keySaveFailed = true;
+                      } else if (provider != 'custom') {
+                        final ok = await deleteAgentKey(agentKeySlot(provider));
+                        if (!ok) keyForgetFailed = true;
+                      }
+                      await widget.store.setAgentDefaults(
+                        provider,
+                        modelController.text.trim(),
+                        thinking: thinkingOn,
+                        effort: effort,
+                        maxTokens:
+                            int.tryParse(maxTokensController.text.trim()) ??
+                            8192,
+                        baseUrl: urlController.text.trim().isEmpty
+                            ? null
+                            : urlController.text.trim(),
+                        timeoutSeconds: timeoutSecs,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    }
                   : null,
               child: const Text('Create app'),
             ),
@@ -730,11 +1121,28 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     final baseUrl = provider == 'custom'
         ? urlController.text.trim()
         : preset.baseUrl;
+    final parsedMaxTokens =
+        int.tryParse(maxTokensController.text.trim()) ?? 8192;
+    final extraBody = agentRequestExtraBody(
+      providerId: provider,
+      thinking: thinkingOn,
+      effort: effort,
+    );
     modelController.dispose();
     keyController.dispose();
     ideaController.dispose();
     urlController.dispose();
+    maxTokensController.dispose();
     if (form != true || !mounted) return;
+    if (keySaveFailed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not save the key on this device. It will be used for this attempt only.',
+          ),
+        ),
+      );
+    }
 
     BuildContext? busyCtx;
     unawaited(
@@ -757,6 +1165,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       ),
     );
     AgentResult result;
+    var sendAttempt = 0;
     try {
       result = await buildAgentCandidate(
         store: widget.store,
@@ -765,7 +1174,21 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         apiKey: apiKey,
         model: model,
         promptText: variantNewHtml(idea: idea),
-        extraBody: preset.extraBody,
+        maxTokensPerCall: parsedMaxTokens,
+        timeoutSeconds: timeoutSecs,
+        extraBody: extraBody,
+        confirmSend: (req) async {
+          sendAttempt++;
+          return _showAgentPreview(
+            req,
+            attempt: sendAttempt,
+            warningLine: keySaveFailed
+                ? 'Could not save the key on this device. It will be used for this attempt only.'
+                : keyForgetFailed
+                ? 'Could not forget the saved key on this device. The previously saved key may still be present.'
+                : null,
+          );
+        },
       );
     } finally {
       if (busyCtx != null && busyCtx!.mounted) {
@@ -1025,11 +1448,11 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           ),
           _step(
             3,
-            'Paste it into any AI (ChatGPT, Claude, Gemini, …) and send.',
+            'Paste it into any AI (ChatGPT, Claude, Gemini, DeepSeek, …) and send.',
           ),
           _step(
             4,
-            'Copy the AI\'s file back into Monofile (paste or share): it runs on this device with its own private database and no Monofile servers; it can only contact hosts the app declares and you approve (none, if network is denied).',
+            'Copy the AI\'s file back into Monofile (paste or share): it runs on this device with its own private database and no Monofile servers; it can only contact hosts the app declares and you approve (none, if network is denied). Copy only the file itself, from its first line to its last line, not any reasoning or notes around it.',
           ),
           const SizedBox(height: AppSpacing.lg),
           const SizedBox(height: AppSpacing.xxl),
@@ -1045,7 +1468,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   const Text(
-                    'Uses your own AI provider key to draft and check an app right here. In this prototype the key is held only in memory for this screen and is never saved. Nothing installs until the checks pass and you tap Install.',
+                    'Uses your own AI provider key (DeepSeek by default) to draft and check an app right here. The key is stored encrypted on this phone only when you choose Remember. Nothing installs until the checks pass and you tap Install.',
                   ),
                   const SizedBox(height: AppSpacing.md),
                   OutlinedButton.icon(

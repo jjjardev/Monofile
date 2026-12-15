@@ -147,6 +147,29 @@ class MonofileStore {
     } catch (_) {}
   }
 
+  Future<void> setAgentDefaults(
+    String provider,
+    String model, {
+    bool thinking = true,
+    String effort = 'high',
+    int maxTokens = 8192,
+    String? baseUrl,
+    int timeoutSeconds = 180,
+  }) async {
+    prefs = prefs.copyWith(
+      agentProvider: provider,
+      agentModel: model,
+      agentThinking: thinking,
+      agentEffort: effort,
+      agentMaxTokens: maxTokens,
+      agentBaseUrl: baseUrl,
+      agentTimeoutSeconds: timeoutSeconds,
+    );
+    try {
+      await _enqueuePrefsSave();
+    } catch (_) {}
+  }
+
   Future<void> setThemeMode(ThemeMode mode) async {
     prefs = prefs.copyWith(themeMode: mode);
     themeModeNotifier.value = mode;

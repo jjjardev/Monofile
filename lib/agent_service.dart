@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
@@ -34,6 +35,7 @@ class AgentRequest {
   // Provider-specific top-level JSON fields (for example DeepSeek's
   // thinking toggle). Standard OpenAI fields always win on conflict.
   final Map<String, dynamic> extraBody;
+  final int timeoutSeconds;
   const AgentRequest({
     required this.baseUrl,
     required this.apiKey,
@@ -41,6 +43,7 @@ class AgentRequest {
     required this.messages,
     required this.maxTokens,
     this.extraBody = const {},
+    this.timeoutSeconds = 180,
   });
 }
 
@@ -53,34 +56,58 @@ class AgentProviderPreset {
   final String label;
   final String baseUrl;
   final String defaultModel;
-  final Map<String, dynamic> extraBody;
   const AgentProviderPreset({
     required this.id,
     required this.label,
     required this.baseUrl,
     required this.defaultModel,
-    this.extraBody = const {},
   });
 }
 
+/// Builds provider-specific top-level JSON fields from the dialog
+/// config (coh1): DeepSeek gets its thinking object plus effort,
+/// Custom gets reasoning_effort only while thinking is on, OpenAI
+/// gets nothing extra. Standard fields always win in transport.
+Map<String, dynamic> agentRequestExtraBody({
+  required String providerId,
+  required bool thinking,
+  required String effort,
+}) {
+  final validEffort = const {'low', 'high', 'max'}.contains(effort)
+      ? effort
+      : 'high';
+  if (providerId == 'deepseek') {
+    return thinking
+        ? {
+            'thinking': {'type': 'enabled'},
+            'reasoning_effort': validEffort,
+          }
+        : {
+            'thinking': {'type': 'disabled'},
+          };
+  }
+  if (providerId == 'custom') {
+    return thinking ? {'reasoning_effort': validEffort} : <String, dynamic>{};
+  }
+  return <String, dynamic>{};
+}
+
 const List<AgentProviderPreset> kAgentProviderPresets = [
-  AgentProviderPreset(
-    id: 'openai',
-    label: 'OpenAI compatible',
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-  ),
   AgentProviderPreset(
     id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
     defaultModel: 'deepseek-flash',
-    // DeepSeek thinking mode is on by default (docs, 2026-12-15):
-    // reasoning would spend the output budget before the file.
-    // The preset turns it off so replies are the file only.
-    extraBody: {
-      'thinking': {'type': 'disabled'},
-    },
+    // Thinking is caller-configured in the dialog (toggle plus
+    // effort, persisted in Prefs), not baked into the preset: the
+    // default shipped state is enabled at high effort. See the
+    // dialog extra-body construction in prompt_kit_screen.dart.
+  ),
+  AgentProviderPreset(
+    id: 'openai',
+    label: 'OpenAI compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
   ),
   AgentProviderPreset(
     id: 'custom',
@@ -89,6 +116,52 @@ const List<AgentProviderPreset> kAgentProviderPresets = [
     defaultModel: '',
   ),
 ];
+
+/// Android Keystore-backed key storage (D110): keys are encrypted
+/// with an AndroidKeyStore-backed AES-GCM key (secure hardware
+/// where available) and only ciphertext sits in
+/// private preferences. Slots are per provider id. On platforms
+/// without the channel (tests, desktop) every call is a safe no-op
+/// returning null, so the prototype UI degrades to session-only.
+const MethodChannel _agentKeyChannel = MethodChannel(
+  'com.jjjardev.monofile/intake',
+);
+
+String agentKeySlot(String providerId) => 'agent_$providerId';
+
+Future<bool> saveAgentKey(String slot, String value) async {
+  try {
+    return await _agentKeyChannel.invokeMethod<bool>('keyStorePut', {
+          'slot': slot,
+          'value': value,
+        }) ??
+        false;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<String?> loadAgentKey(String slot) async {
+  try {
+    final v = await _agentKeyChannel.invokeMethod<String>('keyStoreGet', {
+      'slot': slot,
+    });
+    return (v == null || v.isEmpty) ? null : v;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<bool> deleteAgentKey(String slot) async {
+  try {
+    return await _agentKeyChannel.invokeMethod<bool>('keyStoreDelete', {
+          'slot': slot,
+        }) ??
+        false;
+  } catch (_) {
+    return false;
+  }
+}
 
 typedef AgentTransport =
     Future<({String content, int? totalTokens})> Function(AgentRequest request);
@@ -131,36 +204,137 @@ String _formatLabel(AppFormat f) => switch (f) {
   AppFormat.hybrid => 'hybrid',
 };
 
+/// Validates a provider base URL (coherence security spec T1 to
+/// T4): the single synchronous gate used by transport and dialog.
+/// Returns the parsed URI and its display origin (no userinfo,
+/// query, or fragment can exist past this gate). Throws
+/// AgentException with static catalog text only.
+({Uri uri, String origin}) validateAgentBaseUrl(String raw) {
+  Never fail() =>
+      throw const AgentException('That provider address is not valid.');
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty ||
+      RegExp(r'\s|\\').hasMatch(trimmed) ||
+      trimmed.codeUnits.any((c) => c < 0x20 || c == 0x7f)) {
+    fail();
+  }
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.host.isEmpty) fail();
+  if (uri.userInfo.isNotEmpty ||
+      uri.query.isNotEmpty ||
+      uri.fragment.isNotEmpty) {
+    fail();
+  }
+  if (uri.hasPort) {
+    final int port;
+    try {
+      port = uri.port;
+    } catch (_) {
+      fail();
+    }
+    if (port < 1 || port > 65535) fail();
+  }
+  bool isCanonicalLoopback(String host) {
+    var h = host.toLowerCase();
+    if (h.endsWith('.')) h = h.substring(0, h.length - 1);
+    if (h == 'localhost') return true;
+    if (h.contains('%')) return false;
+    if (h.contains(':')) {
+      final ip = InternetAddress.tryParse(h);
+      return ip != null && ip.isLoopback;
+    }
+    final parts = h.split('.');
+    if (parts.length != 4) return false;
+    for (final part in parts) {
+      if (part.isEmpty ||
+          part.length > 3 ||
+          !RegExp(r'^\d+$').hasMatch(part) ||
+          (part.length > 1 && part.startsWith('0'))) {
+        return false;
+      }
+      if (int.parse(part) > 255) return false;
+    }
+    return parts[0] == '127';
+  }
+
+  final scheme = uri.scheme.toLowerCase();
+  final httpAllowed = scheme == 'http' && isCanonicalLoopback(uri.host);
+  if (scheme != 'https' && !httpAllowed) {
+    throw const AgentException(
+      'The provider address must use https (http is allowed only for localhost or a loopback IP on this phone).',
+    );
+  }
+  final origin =
+      '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
+  return (uri: uri, origin: origin);
+}
+
+/// Scrubs credential-shaped text from strings that will be shown
+/// to the user or sent back to the provider in repair rounds:
+/// the exact API key, Bearer tokens, URL userinfo, and credential
+/// query parameters. Single choke point in buildAgentCandidate.
+String scrubAgentSecrets(String input, {String? apiKey}) {
+  var out = input;
+  if (apiKey != null && apiKey.isNotEmpty) {
+    out = out.replaceAll(apiKey, '***');
+  }
+  out = out.replaceAll(
+    RegExp(r'Bearer\s+\S+', caseSensitive: false),
+    'Bearer ***',
+  );
+  out = out.replaceAll(RegExp(r'://[^/\s:@]+(?::[^/\s@]*)?@'), '://***@');
+  out = out.replaceAllMapped(
+    RegExp(
+      r'\b(api_key|apikey|access_token|token|secret|password)=([^&\s]+)',
+      caseSensitive: false,
+    ),
+    (m) => '${m[1]}=***',
+  );
+  return out;
+}
+
+String _providerStatusMessage(int code) {
+  if (code >= 300 && code < 400) {
+    return 'The provider redirected the request (HTTP $code), which Monofile does not follow. Check the provider address.';
+  }
+  return switch (code) {
+    400 =>
+      'The provider rejected the request (HTTP 400). Check the model name and try again.',
+    401 || 403 =>
+      'The provider rejected the key (HTTP $code). Check the key for this provider and try again.',
+    404 =>
+      'The provider endpoint or model was not found (HTTP 404). Check the address and model name.',
+    429 =>
+      'The provider rate limited the request (HTTP 429). Wait and try again.',
+    _ => 'The provider returned HTTP $code. Try again later.',
+  };
+}
+
 /// Default transport: OpenAI-compatible chat completions over HTTPS
-/// (HTTP only for loopback or private-LAN custom endpoints, where
-/// the user explicitly pointed the agent at their own machine).
+/// (HTTP only for loopback endpoints on this phone; LAN and .local
+/// endpoints must use https, for example a local https proxy).
 Future<({String content, int? totalTokens})> httpAgentTransport(
   AgentRequest request,
 ) async {
-  final base = request.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-  final endpoint = base.endsWith('/chat/completions')
-      ? base
-      : '$base/chat/completions';
-  final uri = Uri.tryParse(endpoint);
-  if (uri == null || uri.host.isEmpty) {
-    throw const AgentException('That provider address is not valid.');
+  if (request.apiKey.trim().isEmpty) {
+    throw const AgentException('Add your provider API key first.');
   }
-  final isPrivateHost =
-      uri.host == 'localhost' ||
-      uri.host.startsWith('127.') ||
-      uri.host.startsWith('192.168.') ||
-      uri.host.startsWith('10.') ||
-      uri.host.endsWith('.local');
-  if (uri.scheme != 'https' && !(uri.scheme == 'http' && isPrivateHost)) {
-    throw const AgentException(
-      'The provider address must use https (http is allowed only for a local or home-network model).',
-    );
+  if (request.model.trim().isEmpty) {
+    throw const AgentException('Add a model name first.');
   }
+  final validated = validateAgentBaseUrl(request.baseUrl);
+  final baseUri = validated.uri;
+  final basePath = baseUri.path.replaceAll(RegExp(r'/+$'), '');
+  final endpointPath = basePath.endsWith('/chat/completions')
+      ? basePath
+      : '$basePath/chat/completions';
+  final uri = baseUri.replace(path: endpointPath);
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
-    ..userAgent = 'Monofile/$kHostVersion agent-prototype';
+    ..userAgent = 'Monofile/$kHostVersion';
   try {
     final httpRequest = await client.postUrl(uri);
+    httpRequest.followRedirects = false;
     httpRequest.headers
       ..set(HttpHeaders.authorizationHeader, 'Bearer ${request.apiKey}')
       ..set(HttpHeaders.contentTypeHeader, 'application/json');
@@ -178,13 +352,19 @@ Future<({String content, int? totalTokens})> httpAgentTransport(
       ),
     );
     final response = await httpRequest.close().timeout(
-      const Duration(seconds: 150),
+      Duration(seconds: request.timeoutSeconds),
       onTimeout: () => throw const AgentException(
         'The provider took too long to reply. Nothing was installed.',
       ),
     );
     final buffer = StringBuffer();
+    final bodyWatch = Stopwatch()..start();
     await for (final chunk in response.transform(utf8.decoder)) {
+      if (bodyWatch.elapsed > Duration(seconds: request.timeoutSeconds)) {
+        throw const AgentException(
+          'The provider took too long to reply. Nothing was installed.',
+        );
+      }
       buffer.write(chunk);
       if (buffer.length > kAgentMaxResponseChars) {
         throw const AgentException('The provider reply was too large.');
@@ -192,10 +372,7 @@ Future<({String content, int? totalTokens})> httpAgentTransport(
     }
     final body = buffer.toString();
     if (response.statusCode != 200) {
-      final snippet = body.length > 200 ? body.substring(0, 200) : body;
-      throw AgentException(
-        'The provider returned HTTP ${response.statusCode}: $snippet',
-      );
+      throw AgentException(_providerStatusMessage(response.statusCode));
     }
     dynamic decoded;
     try {
@@ -237,8 +414,10 @@ Future<({String content, int? totalTokens})> httpAgentTransport(
     throw const AgentException(
       'The provider took too long to reply. Nothing was installed.',
     );
-  } catch (e) {
-    throw AgentException('Could not reach the provider: $e');
+  } catch (_) {
+    throw AgentException(
+      'Could not reach the provider at ${validated.uri.host}. Check the connection and the address, then try again.',
+    );
   } finally {
     client.close(force: true);
   }
@@ -351,6 +530,8 @@ Future<AgentResult> buildAgentCandidate({
   required String promptText,
   int maxTokensPerCall = 8192,
   Map<String, dynamic> extraBody = const {},
+  int timeoutSeconds = 180,
+  Future<bool> Function(AgentRequest request)? confirmSend,
 }) async {
   final messages = <AgentMessage>[(role: 'user', content: promptText)];
   int? tokensUsed;
@@ -360,18 +541,31 @@ Future<AgentResult> buildAgentCandidate({
   var attempts = 0;
   for (var round = 0; round <= kAgentMaxRepairs; round++) {
     attempts = round + 1;
+    final request = AgentRequest(
+      baseUrl: baseUrl,
+      apiKey: apiKey,
+      model: model,
+      messages: List.unmodifiable(messages),
+      maxTokens: maxTokensPerCall,
+      extraBody: extraBody,
+      timeoutSeconds: timeoutSeconds,
+    );
+    if (confirmSend != null && !await confirmSend(request)) {
+      return AgentResult(
+        code: null,
+        formatLabel: _formatLabel(lastFormat),
+        format: lastFormat,
+        failures: lastFailures,
+        warnings: lastWarnings,
+        attempts: round,
+        tokensUsed: tokensUsed,
+        transportError:
+            'Sending cancelled. Nothing was sent in this round and nothing was installed.',
+      );
+    }
     final ({String content, int? totalTokens}) reply;
     try {
-      reply = await transport(
-        AgentRequest(
-          baseUrl: baseUrl,
-          apiKey: apiKey,
-          model: model,
-          messages: List.unmodifiable(messages),
-          maxTokens: maxTokensPerCall,
-          extraBody: extraBody,
-        ),
-      );
+      reply = await transport(request);
     } on AgentException catch (e) {
       return AgentResult(
         code: null,
@@ -393,31 +587,56 @@ Future<AgentResult> buildAgentCandidate({
     }
     final extracted = extractAgentCandidate(reply.content);
     lastFormat = extracted.format;
-    final (failures, warnings) = await verifyAgentCandidate(
-      store,
-      code: extracted.code,
-    );
-    lastFailures = failures;
-    lastWarnings = warnings;
-    if (failures.isEmpty) {
+    // Candidate-contains-key guard: a file embedding the user's
+    // credential can never install, and the repair copy is scrubbed.
+    final List<String> failures;
+    final List<String> warnings;
+    if (apiKey.isNotEmpty && extracted.code.contains(apiKey)) {
+      failures = [
+        'The candidate contains your provider key text, so it cannot be installed.',
+      ];
+      warnings = const [];
+    } else {
+      final (f, w) = await verifyAgentCandidate(store, code: extracted.code);
+      failures = f;
+      warnings = w;
+    }
+    // Single scrub choke point: everything displayed or resent to
+    // the provider passes through here (paths and secrets removed,
+    // length capped).
+    final scrubbedFailures = failures.map((f) {
+      var s = scrubAgentSecrets(f, apiKey: apiKey);
+      s = s.replaceAll(store.root.path, '<private folder>');
+      if (s.length > 500) s = s.substring(0, 500);
+      return s;
+    }).toList();
+    final scrubbedWarnings = warnings
+        .map((w) => scrubAgentSecrets(w, apiKey: apiKey))
+        .toList();
+    lastFailures = scrubbedFailures;
+    lastWarnings = scrubbedWarnings;
+    if (scrubbedFailures.isEmpty) {
       return AgentResult(
         code: extracted.code,
         formatLabel: _formatLabel(extracted.format),
         format: extracted.format,
         failures: const [],
-        warnings: warnings,
+        warnings: scrubbedWarnings,
         attempts: attempts,
         tokensUsed: tokensUsed,
         transportError: null,
       );
     }
     if (round == kAgentMaxRepairs) break;
-    messages.add((role: 'assistant', content: extracted.code));
+    messages.add((
+      role: 'assistant',
+      content: scrubAgentSecrets(extracted.code, apiKey: apiKey),
+    ));
     messages.add((
       role: 'user',
       content:
           'Fix these problems and output only the complete corrected file:\n'
-          '${failures.map((f) => '- $f').join('\n')}',
+          '${scrubbedFailures.map((f) => '- $f').join('\n')}',
     ));
   }
   return AgentResult(
@@ -495,7 +714,7 @@ Future<AppMeta> installAgentCandidate(
       label: 'Created with AI on this phone',
     );
   } catch (e) {
-    debugPrint('agent install history record failed: $e');
+    debugPrint('agent install history record failed: ${e.runtimeType}');
   }
   return meta;
 }

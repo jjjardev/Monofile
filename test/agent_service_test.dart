@@ -4,8 +4,10 @@
 // rounds with plain failure text, transport errors stop at once.
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:monofile/agent_service.dart';
+import 'package:monofile/prefs.dart';
 import 'package:monofile/storage.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -142,18 +144,136 @@ void main() {
     expect(result.success, isFalse);
   });
 
-  test('provider presets carry DeepSeek base, model, thinking-off', () {
+  test('keystore helpers round-trip through the channel', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('com.jjjardev.monofile/intake');
+    final backing = <String, String>{};
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          final slot = call.arguments['slot'] as String;
+          return switch (call.method) {
+            'keyStorePut' => backing[slot] = call.arguments['value'] as String,
+            'keyStoreGet' => backing[slot],
+            'keyStoreDelete' => backing.remove(slot) != null,
+            _ => null,
+          };
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    expect(agentKeySlot('deepseek'), 'agent_deepseek');
+    await saveAgentKey(agentKeySlot('deepseek'), 'sk-test-123');
+    expect(await loadAgentKey(agentKeySlot('deepseek')), 'sk-test-123');
+    await deleteAgentKey(agentKeySlot('deepseek'));
+    expect(await loadAgentKey(agentKeySlot('deepseek')), isNull);
+  });
+
+  test('agent prefs round-trip and clear', () {
+    const p0 = Prefs();
+    expect(p0.agentProvider, isNull);
+    final p1 = p0.copyWith(
+      agentProvider: 'deepseek',
+      agentModel: 'deepseek-flash',
+    );
+    final back = Prefs.fromJson(p1.toJson());
+    expect(back.agentProvider, 'deepseek');
+    expect(back.agentModel, 'deepseek-flash');
+    final cleared = back.copyWith(agentProvider: null, agentModel: null);
+    expect(cleared.agentProvider, isNull);
+    expect(Prefs.fromJson(cleared.toJson()).agentModel, isNull);
+
+    final configured = p0.copyWith(
+      agentThinking: false,
+      agentEffort: 'low',
+      agentMaxTokens: 4096,
+      agentBaseUrl: 'https://example.test/v1',
+    );
+    final back2 = Prefs.fromJson(configured.toJson());
+    expect(back2.agentThinking, isFalse);
+    expect(back2.agentEffort, 'low');
+    expect(back2.agentMaxTokens, 4096);
+    expect(back2.agentBaseUrl, 'https://example.test/v1');
+    final clamped = Prefs.fromJson({
+      ...configured.toJson(),
+      'agentEffort': 'bogus',
+      'agentMaxTokens': 999999,
+      'agentTimeoutSeconds': 9999,
+    });
+    expect(clamped.agentEffort, 'high');
+    expect(clamped.agentMaxTokens, 65536);
+    expect(clamped.agentTimeoutSeconds, 600);
+    expect(Prefs.fromJson(const {}).agentTimeoutSeconds, 180);
+  });
+
+  test('provider presets carry DeepSeek base, model, thinking-on', () {
+    expect(kAgentProviderPresets.first.id, 'deepseek');
     final deepseek = kAgentProviderPresets.firstWhere(
       (p) => p.id == 'deepseek',
     );
     expect(deepseek.baseUrl, 'https://api.deepseek.com');
     expect(deepseek.defaultModel, 'deepseek-flash');
-    expect(deepseek.extraBody, {
-      'thinking': {'type': 'disabled'},
-    });
+    // Thinking shaping is caller-configured via
+    // agentRequestExtraBody, not baked into presets.
+    expect(
+      agentRequestExtraBody(
+        providerId: 'deepseek',
+        thinking: true,
+        effort: 'high',
+      ),
+      {
+        'thinking': {'type': 'enabled'},
+        'reasoning_effort': 'high',
+      },
+    );
+    expect(
+      agentRequestExtraBody(
+        providerId: 'deepseek',
+        thinking: false,
+        effort: 'max',
+      ),
+      {
+        'thinking': {'type': 'disabled'},
+      },
+    );
+    expect(
+      agentRequestExtraBody(
+        providerId: 'custom',
+        thinking: true,
+        effort: 'low',
+      ),
+      {'reasoning_effort': 'low'},
+    );
+    expect(
+      agentRequestExtraBody(
+        providerId: 'custom',
+        thinking: false,
+        effort: 'high',
+      ),
+      isEmpty,
+    );
+    expect(
+      agentRequestExtraBody(
+        providerId: 'openai',
+        thinking: true,
+        effort: 'high',
+      ),
+      isEmpty,
+    );
+    expect(
+      agentRequestExtraBody(
+        providerId: 'deepseek',
+        thinking: true,
+        effort: 'bogus',
+      ),
+      {
+        'thinking': {'type': 'enabled'},
+        'reasoning_effort': 'high',
+      },
+    );
     final openai = kAgentProviderPresets.firstWhere((p) => p.id == 'openai');
     expect(openai.baseUrl, 'https://api.openai.com/v1');
-    expect(openai.extraBody, isEmpty);
   });
 
   test('extraBody reaches the transport unchanged', () async {
@@ -169,12 +289,124 @@ void main() {
       apiKey: 'test-key-not-real',
       model: preset.defaultModel,
       promptText: 'Build a tiny agent test app.',
-      extraBody: preset.extraBody,
+      extraBody: const {
+        'thinking': {'type': 'enabled'},
+        'reasoning_effort': 'high',
+      },
     );
     expect(result.success, isTrue);
     expect(seen, {
-      'thinking': {'type': 'disabled'},
+      'thinking': {'type': 'enabled'},
+      'reasoning_effort': 'high',
     });
+  });
+
+  test('base URL validator: loopback only for http, no tricks', () {
+    for (final bad in [
+      'http://127.evil.example/v1',
+      'http://10.evil.example/v1',
+      'http://192.168.evil.example/v1',
+      'http://127.0.0.1.evil.example/v1',
+      'http://192.168.1.5/v1',
+      'http://10.0.0.5/v1',
+      'http://box.local/v1',
+      'http://0.0.0.0/v1',
+      'https://user:pass@api.example.com/v1',
+      'https://api.example.com/v1?x=1',
+      'https://api.example.com/v1#frag',
+      'https://api.example.com:0/v1',
+      'api.example.com/v1',
+    ]) {
+      expect(
+        () => validateAgentBaseUrl(bad),
+        throwsA(isA<AgentException>()),
+        reason: bad,
+      );
+    }
+    for (final good in [
+      'https://api.deepseek.com',
+      'https://192.168.1.5/v1',
+      'http://127.0.0.1:8080/v1',
+      'http://localhost:1234/v1',
+      'http://localhost.:1234/v1',
+      'http://[::1]:8080/v1',
+    ]) {
+      expect(validateAgentBaseUrl(good).uri.host, isNotEmpty, reason: good);
+    }
+    expect(
+      validateAgentBaseUrl('https://api.deepseek.com').origin,
+      'https://api.deepseek.com',
+    );
+  });
+
+  test('confirmSend false sends nothing and installs nothing', () async {
+    var calls = 0;
+    final result = await buildAgentCandidate(
+      store: store,
+      transport: (req) async {
+        calls++;
+        return (content: goodCode, totalTokens: 1);
+      },
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key-not-real',
+      model: 'deepseek-flash',
+      promptText: 'Build a tiny agent test app.',
+      confirmSend: (req) async => false,
+    );
+    expect(calls, 0);
+    expect(result.transportError, contains('Sending cancelled'));
+    expect(result.code, isNull);
+  });
+
+  test('candidate containing the key is scrubbed and repaired', () async {
+    var calls = 0;
+    String? repairAssistant;
+    final keyed = goodCode.replaceAll(
+      'Agent Test',
+      'Agent Test test-key-not-real',
+    );
+    final result = await buildAgentCandidate(
+      store: store,
+      transport: (req) async {
+        calls++;
+        if (calls == 1) return (content: keyed, totalTokens: 1);
+        repairAssistant = req.messages
+            .firstWhere((m) => m.role == 'assistant')
+            .content;
+        return (content: goodCode, totalTokens: 1);
+      },
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key-not-real',
+      model: 'deepseek-flash',
+      promptText: 'Build a tiny agent test app.',
+    );
+    expect(result.success, isTrue);
+    expect(result.attempts, 2);
+    expect(repairAssistant, isNot(contains('test-key-not-real')));
+    expect(repairAssistant, contains('***'));
+  });
+
+  test('verify failures are scrubbed of paths and secrets', () async {
+    const badSql = r'''
+<!doctype html>
+<html><head><meta charset="utf-8"><title>BadSql</title>
+<script type="application/json" id="monofile-manifest">
+{"id":"com.agent.bad","name":"BadSql","version":"1.0","minHost":"1.0","runtime":["html"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLEx nope;"}]}}
+</script>
+</head><body><main><h1>BadSql</h1></main></body></html>
+''';
+    final result = await buildAgentCandidate(
+      store: store,
+      transport: (req) async => (content: badSql, totalTokens: 1),
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'test-key-not-real',
+      model: 'deepseek-flash',
+      promptText: 'Build a tiny agent test app.',
+    );
+    expect(result.success, isFalse);
+    expect(result.failures.join(' '), contains('test copy'));
+    expect(result.failures.join(' '), isNot(contains(tmp.path)));
+    expect(result.failures.join(' '), isNot(contains('test-key-not-real')));
   });
 
   test('verifier flags broken chain and remote scripts', () async {
