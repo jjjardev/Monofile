@@ -590,3 +590,16 @@ Signed arm64 VC 4018 on TECNO KL6 (4017 before it; next test build
 - Gates: flutter analyze clean; flutter test 127/127 (agent
   service fake-transport corpus included). Temporary host fixture
   tests for the earlier move receive were deleted uncommitted.
+
+## Addendum 2026-12-15 (rev9 removal, VC 4019)
+
+Per Oracle direction (scope creep), the template-first creation
+feature and spoken wizard added earlier the same day are removed:
+template presets and cards, forced-choice wizard, Listen buttons,
+Dart speech helper, Kotlin TextToSpeech engine, and the _newApp
+idea prefill parameter. Recorded as D109. Signed arm64 VC 4019
+installed over 4018 (next test build 4020). Builder screen dump
+shows zero template or speech labels; the D108 agent prototype
+card remains (shot 188). Analyzer clean, flutter test 127/127.
+The Wave B addendum above stands as the receipt for VC 4018;
+D109 supersedes that scope.
