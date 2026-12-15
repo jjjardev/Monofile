@@ -159,6 +159,8 @@ Future<void> showPromptPreview(
   );
 }
 
+enum _NewAppRoute { copy, agent }
+
 class PromptKitScreen extends StatefulWidget {
   final MonofileStore store;
   const PromptKitScreen({super.key, required this.store});
@@ -733,7 +735,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     return result ?? false;
   }
 
-  Future<void> _showAgentPrototype() async {
+  Future<void> _showAgentPrototype({String? promptTextOverride}) async {
     // DeepSeek is the default preset (D110); the last used provider
     // and model are remembered in prefs, keys in the Keystore.
     final savedProvider = widget.store.prefs.agentProvider;
@@ -1053,17 +1055,19 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                           child: const Text('Forget all saved keys'),
                         ),
                       ),
-                    const SizedBox(height: AppSpacing.md),
-                    TextField(
-                      controller: ideaController,
-                      maxLines: 3,
-                      decoration: const InputDecoration(
-                        labelText: 'Your app idea',
-                        border: OutlineInputBorder(),
+                    if (promptTextOverride == null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      TextField(
+                        controller: ideaController,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'Your app idea',
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) => setLocal(() {}),
                       ),
-                      onChanged: (_) => setLocal(() {}),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
                     const Text(
                       'Up to 3 attempts per creation, including repairs. Each reply can use up to the max tokens above.',
                     ),
@@ -1082,7 +1086,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   keyController.text.trim().isNotEmpty &&
                       modelController.text.trim().isNotEmpty &&
                       modelController.text.trim().length <= 128 &&
-                      ideaController.text.trim().isNotEmpty &&
+                      (promptTextOverride != null ||
+                          ideaController.text.trim().isNotEmpty) &&
                       ideaController.text.trim().length <= 20000 &&
                       (provider != 'custom' ||
                           (urlController.text.trim().isNotEmpty &&
@@ -1183,7 +1188,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         baseUrl: baseUrl,
         apiKey: apiKey,
         model: model,
-        promptText: variantNewHtml(idea: idea),
+        promptText: promptTextOverride ?? variantNewHtml(idea: idea),
         maxTokensPerCall: parsedMaxTokens,
         timeoutSeconds: timeoutSecs,
         extraBody: extraBody,
@@ -1208,6 +1213,15 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     if (!mounted) return;
     await _showAgentResult(result);
   }
+
+  String _agentChecksScopeText(AppFormat f) => switch (f) {
+    AppFormat.python =>
+      'Monofile did not run this Python file. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so Python syntax or runtime errors can still appear when you open the app.',
+    AppFormat.hybrid =>
+      'Monofile did not run this page or its Python code. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript or Python errors can still appear when you open the app.',
+    AppFormat.html =>
+      'Monofile did not run this page. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript errors can still appear when you open the app.',
+  };
 
   Future<void> _showAgentResult(AgentResult result) async {
     if (!mounted) return;
@@ -1274,6 +1288,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   padding: const EdgeInsets.only(top: AppSpacing.sm),
                   child: Text(w),
                 ),
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(_agentChecksScopeText(result.format)),
+              ),
               const SizedBox(height: AppSpacing.md),
               const Text(
                 'Installs with no permissions or network granted. You can change them later in your library: app menu, then Permissions.',
@@ -1321,7 +1339,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       designId = 'none';
     }
     var qna = widget.store.prefs.qnaMode;
-    final result = await showDialog<({String idea, String design, bool qna})>(
+    var route = _NewAppRoute.copy;
+    final result = await showDialog<({String idea, String design, bool qna, bool useAgent})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
@@ -1335,6 +1354,38 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Text(
+                      'How do you want to create it?',
+                      style: Theme.of(ctx).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    SegmentedButton<_NewAppRoute>(
+                      style: SegmentedButton.styleFrom(
+                        minimumSize: const Size(64, 48),
+                      ),
+                      segments: const [
+                        ButtonSegment(
+                          value: _NewAppRoute.copy,
+                          icon: Icon(Icons.copy),
+                          label: Text('Copy prompt'),
+                        ),
+                        ButtonSegment(
+                          value: _NewAppRoute.agent,
+                          icon: Icon(Icons.auto_fix_high),
+                          label: Text('Create with AI here'),
+                        ),
+                      ],
+                      selected: {route},
+                      onSelectionChanged: (s) =>
+                          setDialogState(() => route = s.first),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      route == _NewAppRoute.copy
+                          ? 'Default. You copy the prompt and paste it into any AI chat yourself.'
+                          : 'Your idea is sent to the provider below. You see exactly what will be sent before every send.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
                     const Text(
                       'What should this app do? 1-3 sentences: what it does, who it is for, and what it must save or show.',
                     ),
@@ -1350,18 +1401,38 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('QnA first'),
-                      subtitle: const Text(
-                        'The AI first checks whether this can be built in Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of writing code straight away.',
+                    if (route == _NewAppRoute.agent)
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: ideaController,
+                        builder: (context, val, child) {
+                          if (val.text.trim().length <= 20000) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: AppSpacing.xs),
+                            child: Text(
+                              'That idea is over 20,000 characters. Shorten it for Create with AI here, or switch to Copy prompt.',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                            ),
+                          );
+                        },
                       ),
-                      value: qna,
-                      onChanged: (v) {
-                        setDialogState(() => qna = v);
-                        unawaited(widget.store.setQnaMode(v));
-                      },
-                    ),
+                    if (route == _NewAppRoute.copy)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('QnA first'),
+                        subtitle: const Text(
+                          'The AI first checks whether this can be built in Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of writing code straight away.',
+                        ),
+                        value: qna,
+                        onChanged: (v) {
+                          setDialogState(() => qna = v);
+                          unawaited(widget.store.setQnaMode(v));
+                        },
+                      ),
                     if (offerDesign) ...[
                       const SizedBox(height: AppSpacing.md),
                       DesignThemePicker(
@@ -1387,36 +1458,49 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel'),
             ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, (
-                idea: '',
-                qna: qna,
-                design: offerDesign
-                    ? designFragmentForId(
-                        designId,
-                        custom: customDesignController.text,
-                      )
-                    : '',
-              )),
-              child: const Text('Write it in the AI instead'),
-            ),
+            if (route == _NewAppRoute.copy)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, (
+                  idea: '',
+                  qna: qna,
+                  design: offerDesign
+                      ? designFragmentForId(
+                          designId,
+                          custom: customDesignController.text,
+                        )
+                      : '',
+                  useAgent: false,
+                )),
+                child: const Text('Write it in the AI instead'),
+              ),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: ideaController,
-              builder: (context, val, child) => FilledButton(
-                onPressed: val.text.trim().isEmpty
-                    ? null
-                    : () => Navigator.pop(ctx, (
-                        idea: ideaController.text,
-                        qna: qna,
-                        design: offerDesign
-                            ? designFragmentForId(
-                                designId,
-                                custom: customDesignController.text,
-                              )
-                            : '',
-                      )),
-                child: const Text('Create prompt'),
-              ),
+              builder: (context, val, child) {
+                final canCreate =
+                    val.text.trim().isNotEmpty &&
+                    (route == _NewAppRoute.copy ||
+                        val.text.trim().length <= 20000);
+                return FilledButton(
+                  onPressed: canCreate
+                      ? () => Navigator.pop(ctx, (
+                          idea: ideaController.text,
+                          qna: route == _NewAppRoute.copy ? qna : false,
+                          design: offerDesign
+                              ? designFragmentForId(
+                                  designId,
+                                  custom: customDesignController.text,
+                                )
+                              : '',
+                          useAgent: route == _NewAppRoute.agent,
+                        ))
+                      : null,
+                  child: Text(
+                    route == _NewAppRoute.copy
+                        ? 'Create prompt'
+                        : 'Create with AI here',
+                  ),
+                );
+              },
             ),
           ],
         ),
@@ -1428,9 +1512,19 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     if (offerDesign) {
       unawaited(widget.store.setLastDesignThemeId(designId));
     }
-    await _showPrompt(
-      title,
-      build(idea: result.idea, designTheme: result.design, qna: result.qna),
+    if (!result.useAgent) {
+      await _showPrompt(
+        title,
+        build(idea: result.idea, designTheme: result.design, qna: result.qna),
+      );
+      return;
+    }
+    await _showAgentPrototype(
+      promptTextOverride: build(
+        idea: result.idea.trim(),
+        designTheme: result.design,
+        qna: false,
+      ),
     );
   }
 
@@ -1454,7 +1548,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           _step(1, 'Tap a prompt below and copy it.'),
           _step(
             2,
-            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) - it goes at the end of the prompt. Or pick "Write it in the AI instead" and replace the placeholder line there.',
+            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) - it goes at the end of the prompt. Or pick "Write it in the AI instead" and replace the placeholder line there. In the setup, pick Copy a prompt (default) or Create with AI here with your own provider key.',
           ),
           _step(
             3,
@@ -1466,30 +1560,6 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           ),
           const SizedBox(height: AppSpacing.lg),
           const SizedBox(height: AppSpacing.xxl),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Prototype: create with AI on this phone',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  const Text(
-                    'Uses your own AI provider key (DeepSeek by default) to draft and check an app right here. The key is stored encrypted on this phone only when you choose Remember. Nothing installs until the checks pass and you tap Install.',
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.auto_fix_high),
-                    label: const Text('Try the prototype'),
-                    onPressed: () => unawaited(_showAgentPrototype()),
-                  ),
-                ],
-              ),
-            ),
-          ),
           const SizedBox(height: AppSpacing.xxl),
           Semantics(
             header: true,
