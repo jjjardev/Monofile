@@ -141,12 +141,14 @@ it): `storePassword`, `keyPassword`, `keyAlias`, `storeFile`.
 
 Verified on a real device (TECNO KL6, Android 14): HTML, Python
 CLI/UI, and hybrid apps all run offline with private databases and safe
-upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.4.0);
-v1.4.0 carries the Stage-8 feature batch (Visual Git version
-history, Builder design themes, encrypted backups, community
-example-apps browse, onboarding, settings, app management, Pyodide
-preload warmup) on top of v1.3.1's swarm hardening and prompt
-coherence rounds. Example apps live in the separate Monofile Apps depository
+upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.5.0);
+v1.5.0 carries batch-2 (guided Python CLI with embedded help, Builder
+guidebook + QnA mode, library grid/pin, runner Improve action,
+export discoverability) on top of v1.4.0's Stage-8 feature batch
+(Visual Git version history, Builder design themes, encrypted
+backups, community example-apps browse, onboarding, settings, app
+management, Pyodide preload warmup) and v1.3.1's swarm hardening and
+prompt coherence rounds. Example apps live in the separate Monofile Apps depository
 (jjjardev/monofile-apps) — nothing is bundled in the APK (D92). Not yet
 on Google Play: name clearance (OQ-3), Play closed testing, and the
 one-time Pro billing (D88) are the remaining launch gates. See

@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-15
+
+Batch-2: guided Python CLI, Builder guidebook + QnA mode, library
+grid/pin, runner Improve action, export discoverability. Deep-tested
+on device with a real authored CLI app (help/usage, runs, upgrade,
+history restore, encrypted-backup roundtrip); two device-found bugs
+fixed (CLI page script elements/escapes, long-press menu anchoring).
+
+### Added
+- Guided Python CLI: Builder prompts require self-describing tools
+  (--help first, side-effect-free, manifest "usage"); the CLI page
+  shows the usage as an embedded help panel (generic Monofile CLI
+  rules when absent), a Run --help button, argv quoting guidance, a
+  run-header echo, and Copy output over the full untruncated buffer
+  via a host clipboard bridge
+- Builder guidebook ("Which builder should I pick?"): pick-when /
+  avoid-when / example cards for every builder, each able to start
+  that builder
+- QnA mode (persisted toggle in New/Improve/Convert setup): the AI
+  first gives a Monofile feasibility verdict, then asks <=4
+  multiple-choice questions with marked recommendations, then stops
+  for your answers instead of building straight away
+- Library grid showcase (persisted list/grid toggle in the search
+  bar + Settings), pin-to-top apps, long-press app menu
+- Copy app code (clipboard), export menu outcome subtitles,
+  details-sheet copy/export action group, "Duplicate in library"
+  naming
+- Improve this app from inside the runner (AppBar + fullscreen
+  pill): dialog over the running app, real code/schema in prompt
+- Settings: Library display section, feedback share action
+- Dialog keyboard-inset caps (backup/Builder setup dialogs)
+
+### Fixed
+- CLI host page could fail to load when its help elements were
+  missing from the served HTML; JS string escapes in help text
+- Long-press app menu anchoring (now via PopupMenuButton keys)
+
+
 ## [1.4.0] - 2026-12-15
 
 Feature batch (design-swarm lenses, device-verified on TECNO KL6):
