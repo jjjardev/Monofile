@@ -159,6 +159,831 @@ Future<void> showPromptPreview(
   );
 }
 
+bool _agentUrlValid(String raw) {
+  try {
+    validateAgentBaseUrl(raw);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+String _agentPreviewTruncate(String s) {
+  if (s.length <= 200000) return s;
+  return '${s.substring(0, 50000)}\n'
+      '[preview truncated; counts above are exact]\n'
+      '${s.substring(s.length - 50000)}';
+}
+
+// Payload preview before every send (D108, coh3 F2/F3/F6):
+// destination, model, attempt, header lines with the key hidden,
+// per-message counts, and the exact text on request. A message
+// containing the key itself hard-blocks the send.
+Future<bool> showAgentPayloadPreview(
+  BuildContext context,
+  AgentRequest request, {
+  required int attempt,
+  String? warningLine,
+}) async {
+  if (request.apiKey.isNotEmpty &&
+      request.messages.any((m) => m.content.contains(request.apiKey))) {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove your key from the text'),
+        content: const Text(
+          'Remove your key from the text before sending. It looks like the key itself is in the message.',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    return false;
+  }
+  var origin = request.baseUrl;
+  var host = request.baseUrl;
+  try {
+    final validated = validateAgentBaseUrl(request.baseUrl);
+    origin = validated.origin;
+    host = validated.uri.host;
+  } catch (_) {}
+  var showFull = false;
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: const Text('Send to provider?'),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Destination: $origin'),
+                  Text('Model: ${request.model}'),
+                  Text('Attempt $attempt of 3'),
+                  const Text('Authorization: Bearer [hidden]'),
+                  const Text('Content-Type: application/json'),
+                  if (request.extraBody.isNotEmpty)
+                    Text(
+                      'Extra settings: ${request.extraBody.keys.join(', ')}',
+                    ),
+                  for (var i = 0; i < request.messages.length; i++)
+                    Text(
+                      'Message ${i + 1} (${request.messages[i].role}): '
+                      '${request.messages[i].content.length} characters, '
+                      '${utf8.encode(request.messages[i].content).length} bytes',
+                    ),
+                  if (warningLine != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.sm),
+                      child: Text(
+                        warningLine,
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: AppSpacing.sm),
+                    child: Text(
+                      'Your key is sent only in the Authorization header. The text below shows exactly what is sent.',
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setLocal(() => showFull = !showFull),
+                      child: Text(
+                        showFull ? 'Hide full prompt' : 'Read full prompt',
+                      ),
+                    ),
+                  ),
+                  if (showFull)
+                    for (final m in request.messages) ...[
+                      Text(m.role, style: Theme.of(ctx).textTheme.titleSmall),
+                      SelectableText(_agentPreviewTruncate(m.content)),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Send to $host'),
+          ),
+        ],
+      ),
+    ),
+  );
+  return result ?? false;
+}
+
+Future<void> showAgentCreationFlow(
+  BuildContext context,
+  MonofileStore store, {
+  String? promptTextOverride,
+  AppFormat? expectedFormat,
+  String sourceLabel = 'Created with AI on this phone (prototype)',
+  Future<void> Function()? onCopyPromptInstead,
+  Future<(List<String>, List<String>)> Function(String code)? verifyOverride,
+  Future<void> Function(String code)? installOverride,
+  String applyLabel = 'Install app',
+  AppMeta? targetApp,
+  Future<AgentResult> Function(
+    Future<bool> Function(AgentRequest request) confirmSend,
+  )?
+  buildOverride,
+}) async {
+  // DeepSeek is the default preset (D110); the last used provider
+  // and model are remembered in prefs, keys in the Keystore.
+  final savedProvider = store.prefs.agentProvider;
+  var provider = kAgentProviderPresets.any((p) => p.id == savedProvider)
+      ? savedProvider!
+      : 'deepseek';
+  final initialPreset = kAgentProviderPresets.firstWhere(
+    (p) => p.id == provider,
+  );
+  final modelController = TextEditingController(
+    text: store.prefs.agentModel ?? initialPreset.defaultModel,
+  );
+  final keyController = TextEditingController();
+  var hasSavedKey = false;
+  var keyForgetFailed = false;
+  if (provider == 'custom') {
+    // Custom keys are session-only (coh3 C2/C3): never load one,
+    // and wipe any legacy custom slot once per dialog open.
+    final wiped = await deleteAgentKey(agentKeySlot('custom'));
+    if (!wiped) keyForgetFailed = true;
+  } else {
+    final savedKey = await loadAgentKey(agentKeySlot(provider));
+    if (savedKey != null) {
+      keyController.text = savedKey;
+      hasSavedKey = true;
+    }
+  }
+  var remember = true;
+  var thinkingOn = store.prefs.agentThinking;
+  var effort = store.prefs.agentEffort;
+  var timeoutSecs =
+      const {60, 120, 180, 300, 600}.contains(store.prefs.agentTimeoutSeconds)
+      ? store.prefs.agentTimeoutSeconds
+      : 180;
+  final maxTokensController = TextEditingController(
+    text: store.prefs.agentMaxTokens.toString(),
+  );
+  var keySaveFailed = false;
+  var loadTicket = 0;
+  final ideaController = TextEditingController();
+  final urlController = TextEditingController(
+    text: store.prefs.agentBaseUrl ?? '',
+  );
+  if (!context.mounted) {
+    modelController.dispose();
+    keyController.dispose();
+    ideaController.dispose();
+    urlController.dispose();
+    maxTokensController.dispose();
+    return;
+  }
+  final form = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: const Text('Create with AI on this phone'),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Your key is encrypted on this phone when Remember is on, and is sent only to the provider you choose. It is never put in app files. Nothing installs until the host checks pass and you tap Install.',
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  DropdownButtonFormField<String>(
+                    initialValue: provider,
+                    decoration: const InputDecoration(
+                      labelText: 'Provider',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final preset in kAgentProviderPresets)
+                        DropdownMenuItem(
+                          value: preset.id,
+                          child: Text(preset.label),
+                        ),
+                    ],
+                    onChanged: (v) async {
+                      final ticket = ++loadTicket;
+                      provider = v ?? 'deepseek';
+                      modelController.text = kAgentProviderPresets
+                          .firstWhere((p) => p.id == provider)
+                          .defaultModel;
+                      if (provider == 'custom') {
+                        keyController.clear();
+                        hasSavedKey = false;
+                        if (ctx.mounted) setLocal(() {});
+                        return;
+                      }
+                      final saved = await loadAgentKey(agentKeySlot(provider));
+                      if (ticket != loadTicket || !ctx.mounted) return;
+                      keyController.text = saved ?? '';
+                      hasSavedKey = saved != null;
+                      setLocal(() {});
+                    },
+                  ),
+                  if (provider == 'openai')
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.sm),
+                      child: Text(
+                        'Thinking and reasoning effort are not sent to this preset. Use DeepSeek or Custom for those controls.',
+                      ),
+                    )
+                  else ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Thinking mode'),
+                      subtitle: Text(
+                        provider == 'deepseek'
+                            ? 'On by default. Replies may take longer and use more tokens.'
+                            : 'Sends reasoning_effort to your endpoint. Turn off if your endpoint rejects it.',
+                      ),
+                      value: thinkingOn,
+                      onChanged: (v) => setLocal(() => thinkingOn = v),
+                    ),
+                    if (thinkingOn)
+                      DropdownButtonFormField<String>(
+                        initialValue: effort,
+                        decoration: const InputDecoration(
+                          labelText: 'Reasoning effort',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'low', child: Text('Low')),
+                          DropdownMenuItem(
+                            value: 'high',
+                            child: Text('High (default)'),
+                          ),
+                          DropdownMenuItem(value: 'max', child: Text('Max')),
+                        ],
+                        onChanged: (v) => setLocal(() => effort = v ?? 'high'),
+                      ),
+                  ],
+                  if (provider == 'custom') ...[
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: urlController,
+                      decoration: const InputDecoration(
+                        labelText: 'Base URL',
+                        hintText: 'https://your-endpoint.example/v1',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                    if (urlController.text.trim().isNotEmpty &&
+                        !_agentUrlValid(urlController.text))
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xs),
+                        child: Text(
+                          'That provider address is not valid.',
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(ctx).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: AppSpacing.md),
+                  TextField(
+                    controller: modelController,
+                    decoration: const InputDecoration(
+                      labelText: 'Model',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => setLocal(() {}),
+                  ),
+                  if (provider == 'deepseek')
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.sm),
+                      child: Text(
+                        'DeepSeek models: deepseek-flash (fast) or deepseek-v4-pro.',
+                      ),
+                    ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextField(
+                    controller: maxTokensController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Max tokens per reply',
+                      hintText: '8192',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => setLocal(() {}),
+                  ),
+                  if (thinkingOn &&
+                      (int.tryParse(maxTokensController.text.trim()) ?? 8192) <
+                          16384)
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Thinking on: replies may need 16384 or more max tokens to finish the file.',
+                      ),
+                    ),
+                  const SizedBox(height: AppSpacing.md),
+                  DropdownButtonFormField<int>(
+                    initialValue: timeoutSecs,
+                    decoration: const InputDecoration(
+                      labelText: 'Reply timeout',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 60, child: Text('60 seconds')),
+                      DropdownMenuItem(value: 120, child: Text('120 seconds')),
+                      DropdownMenuItem(
+                        value: 180,
+                        child: Text('180 seconds (default)'),
+                      ),
+                      DropdownMenuItem(value: 300, child: Text('300 seconds')),
+                      DropdownMenuItem(value: 600, child: Text('600 seconds')),
+                    ],
+                    onChanged: (v) => setLocal(() => timeoutSecs = v ?? 180),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextField(
+                    controller: keyController,
+                    obscureText: true,
+                    enableInteractiveSelection: false,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Your provider API key',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => setLocal(() {}),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Remember key on this phone'),
+                    subtitle: Text(
+                      provider == 'custom'
+                          ? 'Custom endpoints keep the key for this session only.'
+                          : 'Stored encrypted in the Android Keystore.',
+                    ),
+                    value: remember && provider != 'custom',
+                    onChanged: provider == 'custom'
+                        ? null
+                        : (v) => setLocal(() => remember = v),
+                  ),
+                  if (hasSavedKey)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(ctx);
+                          final ok = await deleteAgentKey(
+                            agentKeySlot(provider),
+                          );
+                          if (!ok) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not forget the saved key. Try again.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          keyController.clear();
+                          hasSavedKey = false;
+                          remember = false;
+                          if (ctx.mounted) setLocal(() {});
+                        },
+                        child: const Text('Forget saved key'),
+                      ),
+                    ),
+                  if (hasSavedKey)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(ctx);
+                          var allOk = true;
+                          for (final id in ['deepseek', 'openai', 'custom']) {
+                            final ok = await deleteAgentKey(agentKeySlot(id));
+                            if (!ok) allOk = false;
+                          }
+                          if (!allOk) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not forget all saved keys. Try again.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          keyController.clear();
+                          hasSavedKey = false;
+                          remember = false;
+                          if (ctx.mounted) setLocal(() {});
+                        },
+                        child: const Text('Forget all saved keys'),
+                      ),
+                    ),
+                  if (promptTextOverride == null) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: ideaController,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Your app idea',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                  const Text(
+                    'Up to 3 attempts per creation, including repairs. Each reply can use up to the max tokens above.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed:
+                keyController.text.trim().isNotEmpty &&
+                    modelController.text.trim().isNotEmpty &&
+                    modelController.text.trim().length <= 128 &&
+                    (promptTextOverride != null ||
+                        ideaController.text.trim().isNotEmpty) &&
+                    ideaController.text.trim().length <= 20000 &&
+                    (provider != 'custom' ||
+                        (urlController.text.trim().isNotEmpty &&
+                            _agentUrlValid(urlController.text))) &&
+                    (int.tryParse(maxTokensController.text.trim()) ?? 0) >=
+                        256 &&
+                    (int.tryParse(maxTokensController.text.trim()) ?? 0) <=
+                        65536
+                ? () async {
+                    if (remember && provider != 'custom') {
+                      final ok = await saveAgentKey(
+                        agentKeySlot(provider),
+                        keyController.text.trim(),
+                      );
+                      if (!ok) keySaveFailed = true;
+                    } else if (provider != 'custom') {
+                      final ok = await deleteAgentKey(agentKeySlot(provider));
+                      if (!ok) keyForgetFailed = true;
+                    }
+                    await store.setAgentDefaults(
+                      provider,
+                      modelController.text.trim(),
+                      thinking: thinkingOn,
+                      effort: effort,
+                      maxTokens:
+                          int.tryParse(maxTokensController.text.trim()) ?? 8192,
+                      baseUrl: urlController.text.trim().isEmpty
+                          ? null
+                          : urlController.text.trim(),
+                      timeoutSeconds: timeoutSecs,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  }
+                : null,
+            child: const Text('Create app'),
+          ),
+        ],
+      ),
+    ),
+  );
+  final apiKey = keyController.text.trim();
+  final model = modelController.text.trim();
+  final idea = ideaController.text.trim();
+  final preset = kAgentProviderPresets.firstWhere((p) => p.id == provider);
+  final usedPromptText = promptTextOverride ?? variantNewHtml(idea: idea);
+  final baseUrl = provider == 'custom'
+      ? urlController.text.trim()
+      : preset.baseUrl;
+  final parsedMaxTokens = int.tryParse(maxTokensController.text.trim()) ?? 8192;
+  final extraBody = agentRequestExtraBody(
+    providerId: provider,
+    thinking: thinkingOn,
+    effort: effort,
+  );
+  modelController.dispose();
+  keyController.dispose();
+  ideaController.dispose();
+  urlController.dispose();
+  maxTokensController.dispose();
+  if (form != true || !context.mounted) return;
+  if (keySaveFailed) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Could not save the key on this device. It will be used for this attempt only.',
+        ),
+      ),
+    );
+  }
+
+  BuildContext? busyCtx;
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dctx) {
+        busyCtx = dctx;
+        return const AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(semanticsLabel: 'Creating your app'),
+              SizedBox(height: AppSpacing.lg),
+              Text('Creating your app...'),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+  AgentResult result;
+  var sendAttempt = 0;
+  try {
+    Future<bool> confirmSend(AgentRequest req) async {
+      sendAttempt++;
+      return showAgentPayloadPreview(
+        context,
+        req,
+        attempt: sendAttempt,
+        warningLine: keySaveFailed
+            ? 'Could not save the key on this device. It will be used for this attempt only.'
+            : keyForgetFailed
+            ? 'Could not forget the saved key on this device. The previously saved key may still be present.'
+            : null,
+      );
+    }
+
+    result = buildOverride != null
+        ? await buildOverride(confirmSend)
+        : await buildAgentCandidate(
+            store: store,
+            transport: httpAgentTransport,
+            baseUrl: baseUrl,
+            apiKey: apiKey,
+            model: model,
+            promptText: usedPromptText,
+            expectedFormat: expectedFormat,
+            verifyOverride: verifyOverride,
+            maxTokensPerCall: parsedMaxTokens,
+            timeoutSeconds: timeoutSecs,
+            extraBody: extraBody,
+            confirmSend: confirmSend,
+          );
+  } finally {
+    if (busyCtx != null && busyCtx!.mounted) {
+      Navigator.of(busyCtx!).pop();
+    }
+  }
+  if (!context.mounted) return;
+  await showAgentResultDialog(
+    context,
+    store,
+    result,
+    sourceLabel: sourceLabel,
+    installOverride: installOverride,
+    applyLabel: applyLabel,
+    targetApp: targetApp,
+    onCopyPromptInstead:
+        onCopyPromptInstead ??
+        () async {
+          await showPromptPreview(context, 'New HTML app', usedPromptText);
+        },
+  );
+}
+
+String _agentChecksScopeText(AppFormat f) => switch (f) {
+  AppFormat.python =>
+    'Monofile did not run this Python file. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so Python syntax or runtime errors can still appear when you open the app.',
+  AppFormat.hybrid =>
+    'Monofile did not run this page or its Python code. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript or Python errors can still appear when you open the app.',
+  AppFormat.html =>
+    'Monofile did not run this page. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript errors can still appear when you open the app.',
+};
+
+Future<void> showAgentResultDialog(
+  BuildContext context,
+  MonofileStore store,
+  AgentResult result, {
+  String sourceLabel = 'Created with AI on this phone (prototype)',
+  Future<void> Function()? onCopyPromptInstead,
+  Future<void> Function(String code)? installOverride,
+  String applyLabel = 'Install app',
+  AppMeta? targetApp,
+}) async {
+  if (!context.mounted) return;
+  if (result.transportError != null) {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Could not reach the provider'),
+        content: Text(result.transportError!),
+        actions: [
+          if (onCopyPromptInstead != null)
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await onCopyPromptInstead();
+              },
+              child: const Text('Copy prompt instead'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    return;
+  }
+  if (!result.success) {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Checks did not pass'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final f in result.failures)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: Text('- $f'),
+                ),
+              if (result.notes.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Notes from the AI',
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                SelectableText(scrubAgentSecrets(result.notes)),
+              ],
+              const SizedBox(height: AppSpacing.md),
+              const Text('No app was installed.'),
+            ],
+          ),
+        ),
+        actions: [
+          if (onCopyPromptInstead != null)
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await onCopyPromptInstead();
+              },
+              child: const Text('Copy prompt instead'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    return;
+  }
+  final appName = parseManifest(result.code!)?.name ?? 'New app';
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Checks passed'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$appName (${result.formatLabel}) passed Monofile checks in ${result.attempts} attempt(s).',
+            ),
+            for (final w in result.warnings)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(w),
+              ),
+            if (result.notes.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'Notes from the AI',
+                style: Theme.of(ctx).textTheme.titleSmall,
+              ),
+              SelectableText(scrubAgentSecrets(result.notes)),
+            ],
+            if (targetApp != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'What will change',
+                style: Theme.of(ctx).textTheme.titleSmall,
+              ),
+              for (final line in migrationSummary(
+                planCodeUpgrade(targetApp, parseManifest(result.code!)).plan,
+              ))
+                Text('• $line'),
+              const SizedBox(height: AppSpacing.sm),
+              const Text(
+                'Your saved data stays in place. Permissions and network access declared by this update start turned off.',
+              ),
+            ],
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: Text(_agentChecksScopeText(result.format)),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            const Text(
+              'Installs with no permissions or network granted. You can change them later in your library: app menu, then Permissions.',
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            try {
+              if (installOverride != null) {
+                await installOverride(result.code!);
+              } else {
+                await installAgentCandidate(
+                  store,
+                  code: result.code!,
+                  sourceLabel: sourceLabel,
+                  formatLabel: result.formatLabel,
+                );
+              }
+            } catch (e) {
+              if (!ctx.mounted) return;
+              await showDialog<void>(
+                context: ctx,
+                builder: (dctx) => AlertDialog(
+                  title: const Text('Could not install this app'),
+                  content: Text(
+                    'Nothing was changed. ${scrubAgentSecrets('$e')}',
+                  ),
+                  actions: [
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dctx),
+                      child: const Text('Close'),
+                    ),
+                  ],
+                ),
+              );
+              return;
+            }
+            if (installOverride != null) {
+              // Console Fix install already popped to the library
+              // root inside the override; popping again is a no-op.
+              return;
+            }
+            if (ctx.mounted) {
+              Navigator.of(ctx).popUntil((r) => r.isFirst);
+            }
+          },
+          child: Text(applyLabel),
+        ),
+      ],
+    ),
+  );
+}
+
 enum _NewAppRoute { copy, agent }
 
 class PromptKitScreen extends StatefulWidget {
@@ -746,778 +1571,19 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     }
   }
 
-  bool _agentUrlValid(String raw) {
-    try {
-      validateAgentBaseUrl(raw);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  String _previewTruncate(String s) {
-    if (s.length <= 200000) return s;
-    return '${s.substring(0, 50000)}\n'
-        '[preview truncated; counts above are exact]\n'
-        '${s.substring(s.length - 50000)}';
-  }
-
-  // Payload preview before every send (D108, coh3 F2/F3/F6):
-  // destination, model, attempt, header lines with the key hidden,
-  // per-message counts, and the exact text on request. A message
-  // containing the key itself hard-blocks the send.
-  Future<bool> _showAgentPreview(
-    AgentRequest request, {
-    required int attempt,
-    String? warningLine,
-  }) async {
-    if (request.apiKey.isNotEmpty &&
-        request.messages.any((m) => m.content.contains(request.apiKey))) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Remove your key from the text'),
-          content: const Text(
-            'Remove your key from the text before sending. It looks like the key itself is in the message.',
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-      return false;
-    }
-    var origin = request.baseUrl;
-    var host = request.baseUrl;
-    try {
-      final validated = validateAgentBaseUrl(request.baseUrl);
-      origin = validated.origin;
-      host = validated.uri.host;
-    } catch (_) {}
-    var showFull = false;
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Send to provider?'),
-          content: SizedBox(
-            width: dialogWidth(ctx),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Destination: $origin'),
-                    Text('Model: ${request.model}'),
-                    Text('Attempt $attempt of 3'),
-                    const Text('Authorization: Bearer [hidden]'),
-                    const Text('Content-Type: application/json'),
-                    if (request.extraBody.isNotEmpty)
-                      Text(
-                        'Extra settings: ${request.extraBody.keys.join(', ')}',
-                      ),
-                    for (var i = 0; i < request.messages.length; i++)
-                      Text(
-                        'Message ${i + 1} (${request.messages[i].role}): '
-                        '${request.messages[i].content.length} characters, '
-                        '${utf8.encode(request.messages[i].content).length} bytes',
-                      ),
-                    if (warningLine != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.sm),
-                        child: Text(
-                          warningLine,
-                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(ctx).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    const Padding(
-                      padding: EdgeInsets.only(top: AppSpacing.sm),
-                      child: Text(
-                        'Your key is sent only in the Authorization header. The text below shows exactly what is sent.',
-                      ),
-                    ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: () => setLocal(() => showFull = !showFull),
-                        child: Text(
-                          showFull ? 'Hide full prompt' : 'Read full prompt',
-                        ),
-                      ),
-                    ),
-                    if (showFull)
-                      for (final m in request.messages) ...[
-                        Text(m.role, style: Theme.of(ctx).textTheme.titleSmall),
-                        SelectableText(_previewTruncate(m.content)),
-                        const SizedBox(height: AppSpacing.sm),
-                      ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text('Send to $host'),
-            ),
-          ],
-        ),
-      ),
-    );
-    return result ?? false;
-  }
-
   Future<void> _showAgentPrototype({
     String? promptTextOverride,
     AppFormat? expectedFormat,
     String sourceLabel = 'Created with AI on this phone (prototype)',
     Future<void> Function()? onCopyPromptInstead,
   }) async {
-    // DeepSeek is the default preset (D110); the last used provider
-    // and model are remembered in prefs, keys in the Keystore.
-    final savedProvider = widget.store.prefs.agentProvider;
-    var provider = kAgentProviderPresets.any((p) => p.id == savedProvider)
-        ? savedProvider!
-        : 'deepseek';
-    final initialPreset = kAgentProviderPresets.firstWhere(
-      (p) => p.id == provider,
-    );
-    final modelController = TextEditingController(
-      text: widget.store.prefs.agentModel ?? initialPreset.defaultModel,
-    );
-    final keyController = TextEditingController();
-    var hasSavedKey = false;
-    var keyForgetFailed = false;
-    if (provider == 'custom') {
-      // Custom keys are session-only (coh3 C2/C3): never load one,
-      // and wipe any legacy custom slot once per dialog open.
-      final wiped = await deleteAgentKey(agentKeySlot('custom'));
-      if (!wiped) keyForgetFailed = true;
-    } else {
-      final savedKey = await loadAgentKey(agentKeySlot(provider));
-      if (savedKey != null) {
-        keyController.text = savedKey;
-        hasSavedKey = true;
-      }
-    }
-    var remember = true;
-    var thinkingOn = widget.store.prefs.agentThinking;
-    var effort = widget.store.prefs.agentEffort;
-    var timeoutSecs =
-        const {
-          60,
-          120,
-          180,
-          300,
-          600,
-        }.contains(widget.store.prefs.agentTimeoutSeconds)
-        ? widget.store.prefs.agentTimeoutSeconds
-        : 180;
-    final maxTokensController = TextEditingController(
-      text: widget.store.prefs.agentMaxTokens.toString(),
-    );
-    var keySaveFailed = false;
-    var loadTicket = 0;
-    final ideaController = TextEditingController();
-    final urlController = TextEditingController(
-      text: widget.store.prefs.agentBaseUrl ?? '',
-    );
-    if (!mounted) {
-      modelController.dispose();
-      keyController.dispose();
-      ideaController.dispose();
-      urlController.dispose();
-      maxTokensController.dispose();
-      return;
-    }
-    final form = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Create with AI on this phone'),
-          content: SizedBox(
-            width: dialogWidth(ctx),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Your key is encrypted on this phone when Remember is on, and is sent only to the provider you choose. It is never put in app files. Nothing installs until the host checks pass and you tap Install.',
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    DropdownButtonFormField<String>(
-                      initialValue: provider,
-                      decoration: const InputDecoration(
-                        labelText: 'Provider',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: [
-                        for (final preset in kAgentProviderPresets)
-                          DropdownMenuItem(
-                            value: preset.id,
-                            child: Text(preset.label),
-                          ),
-                      ],
-                      onChanged: (v) async {
-                        final ticket = ++loadTicket;
-                        provider = v ?? 'deepseek';
-                        modelController.text = kAgentProviderPresets
-                            .firstWhere((p) => p.id == provider)
-                            .defaultModel;
-                        if (provider == 'custom') {
-                          keyController.clear();
-                          hasSavedKey = false;
-                          if (ctx.mounted) setLocal(() {});
-                          return;
-                        }
-                        final saved = await loadAgentKey(
-                          agentKeySlot(provider),
-                        );
-                        if (ticket != loadTicket || !ctx.mounted) return;
-                        keyController.text = saved ?? '';
-                        hasSavedKey = saved != null;
-                        setLocal(() {});
-                      },
-                    ),
-                    if (provider == 'openai')
-                      const Padding(
-                        padding: EdgeInsets.only(top: AppSpacing.sm),
-                        child: Text(
-                          'Thinking and reasoning effort are not sent to this preset. Use DeepSeek or Custom for those controls.',
-                        ),
-                      )
-                    else ...[
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Thinking mode'),
-                        subtitle: Text(
-                          provider == 'deepseek'
-                              ? 'On by default. Replies may take longer and use more tokens.'
-                              : 'Sends reasoning_effort to your endpoint. Turn off if your endpoint rejects it.',
-                        ),
-                        value: thinkingOn,
-                        onChanged: (v) => setLocal(() => thinkingOn = v),
-                      ),
-                      if (thinkingOn)
-                        DropdownButtonFormField<String>(
-                          initialValue: effort,
-                          decoration: const InputDecoration(
-                            labelText: 'Reasoning effort',
-                            border: OutlineInputBorder(),
-                          ),
-                          items: const [
-                            DropdownMenuItem(value: 'low', child: Text('Low')),
-                            DropdownMenuItem(
-                              value: 'high',
-                              child: Text('High (default)'),
-                            ),
-                            DropdownMenuItem(value: 'max', child: Text('Max')),
-                          ],
-                          onChanged: (v) =>
-                              setLocal(() => effort = v ?? 'high'),
-                        ),
-                    ],
-                    if (provider == 'custom') ...[
-                      const SizedBox(height: AppSpacing.md),
-                      TextField(
-                        controller: urlController,
-                        decoration: const InputDecoration(
-                          labelText: 'Base URL',
-                          hintText: 'https://your-endpoint.example/v1',
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (_) => setLocal(() {}),
-                      ),
-                      if (urlController.text.trim().isNotEmpty &&
-                          !_agentUrlValid(urlController.text))
-                        Padding(
-                          padding: const EdgeInsets.only(top: AppSpacing.xs),
-                          child: Text(
-                            'That provider address is not valid.',
-                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(ctx).colorScheme.error,
-                            ),
-                          ),
-                        ),
-                    ],
-                    const SizedBox(height: AppSpacing.md),
-                    TextField(
-                      controller: modelController,
-                      decoration: const InputDecoration(
-                        labelText: 'Model',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => setLocal(() {}),
-                    ),
-                    if (provider == 'deepseek')
-                      const Padding(
-                        padding: EdgeInsets.only(top: AppSpacing.sm),
-                        child: Text(
-                          'DeepSeek models: deepseek-flash (fast) or deepseek-v4-pro.',
-                        ),
-                      ),
-                    const SizedBox(height: AppSpacing.md),
-                    TextField(
-                      controller: maxTokensController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Max tokens per reply',
-                        hintText: '8192',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => setLocal(() {}),
-                    ),
-                    if (thinkingOn &&
-                        (int.tryParse(maxTokensController.text.trim()) ??
-                                8192) <
-                            16384)
-                      const Padding(
-                        padding: EdgeInsets.only(top: AppSpacing.xs),
-                        child: Text(
-                          'Thinking on: replies may need 16384 or more max tokens to finish the file.',
-                        ),
-                      ),
-                    const SizedBox(height: AppSpacing.md),
-                    DropdownButtonFormField<int>(
-                      initialValue: timeoutSecs,
-                      decoration: const InputDecoration(
-                        labelText: 'Reply timeout',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 60, child: Text('60 seconds')),
-                        DropdownMenuItem(
-                          value: 120,
-                          child: Text('120 seconds'),
-                        ),
-                        DropdownMenuItem(
-                          value: 180,
-                          child: Text('180 seconds (default)'),
-                        ),
-                        DropdownMenuItem(
-                          value: 300,
-                          child: Text('300 seconds'),
-                        ),
-                        DropdownMenuItem(
-                          value: 600,
-                          child: Text('600 seconds'),
-                        ),
-                      ],
-                      onChanged: (v) => setLocal(() => timeoutSecs = v ?? 180),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    TextField(
-                      controller: keyController,
-                      obscureText: true,
-                      enableInteractiveSelection: false,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Your provider API key',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (_) => setLocal(() {}),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Remember key on this phone'),
-                      subtitle: Text(
-                        provider == 'custom'
-                            ? 'Custom endpoints keep the key for this session only.'
-                            : 'Stored encrypted in the Android Keystore.',
-                      ),
-                      value: remember && provider != 'custom',
-                      onChanged: provider == 'custom'
-                          ? null
-                          : (v) => setLocal(() => remember = v),
-                    ),
-                    if (hasSavedKey)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () async {
-                            final messenger = ScaffoldMessenger.of(ctx);
-                            final ok = await deleteAgentKey(
-                              agentKeySlot(provider),
-                            );
-                            if (!ok) {
-                              messenger.showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Could not forget the saved key. Try again.',
-                                  ),
-                                ),
-                              );
-                              return;
-                            }
-                            keyController.clear();
-                            hasSavedKey = false;
-                            remember = false;
-                            if (mounted) setLocal(() {});
-                          },
-                          child: const Text('Forget saved key'),
-                        ),
-                      ),
-                    if (hasSavedKey)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () async {
-                            final messenger = ScaffoldMessenger.of(ctx);
-                            var allOk = true;
-                            for (final id in ['deepseek', 'openai', 'custom']) {
-                              final ok = await deleteAgentKey(agentKeySlot(id));
-                              if (!ok) allOk = false;
-                            }
-                            if (!allOk) {
-                              messenger.showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Could not forget all saved keys. Try again.',
-                                  ),
-                                ),
-                              );
-                              return;
-                            }
-                            keyController.clear();
-                            hasSavedKey = false;
-                            remember = false;
-                            if (mounted) setLocal(() {});
-                          },
-                          child: const Text('Forget all saved keys'),
-                        ),
-                      ),
-                    if (promptTextOverride == null) ...[
-                      const SizedBox(height: AppSpacing.md),
-                      TextField(
-                        controller: ideaController,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                          labelText: 'Your app idea',
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (_) => setLocal(() {}),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                    ],
-                    const Text(
-                      'Up to 3 attempts per creation, including repairs. Each reply can use up to the max tokens above.',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed:
-                  keyController.text.trim().isNotEmpty &&
-                      modelController.text.trim().isNotEmpty &&
-                      modelController.text.trim().length <= 128 &&
-                      (promptTextOverride != null ||
-                          ideaController.text.trim().isNotEmpty) &&
-                      ideaController.text.trim().length <= 20000 &&
-                      (provider != 'custom' ||
-                          (urlController.text.trim().isNotEmpty &&
-                              _agentUrlValid(urlController.text))) &&
-                      (int.tryParse(maxTokensController.text.trim()) ?? 0) >=
-                          256 &&
-                      (int.tryParse(maxTokensController.text.trim()) ?? 0) <=
-                          65536
-                  ? () async {
-                      if (remember && provider != 'custom') {
-                        final ok = await saveAgentKey(
-                          agentKeySlot(provider),
-                          keyController.text.trim(),
-                        );
-                        if (!ok) keySaveFailed = true;
-                      } else if (provider != 'custom') {
-                        final ok = await deleteAgentKey(agentKeySlot(provider));
-                        if (!ok) keyForgetFailed = true;
-                      }
-                      await widget.store.setAgentDefaults(
-                        provider,
-                        modelController.text.trim(),
-                        thinking: thinkingOn,
-                        effort: effort,
-                        maxTokens:
-                            int.tryParse(maxTokensController.text.trim()) ??
-                            8192,
-                        baseUrl: urlController.text.trim().isEmpty
-                            ? null
-                            : urlController.text.trim(),
-                        timeoutSeconds: timeoutSecs,
-                      );
-                      if (ctx.mounted) Navigator.pop(ctx, true);
-                    }
-                  : null,
-              child: const Text('Create app'),
-            ),
-          ],
-        ),
-      ),
-    );
-    final apiKey = keyController.text.trim();
-    final model = modelController.text.trim();
-    final idea = ideaController.text.trim();
-    final preset = kAgentProviderPresets.firstWhere((p) => p.id == provider);
-    final usedPromptText = promptTextOverride ?? variantNewHtml(idea: idea);
-    final baseUrl = provider == 'custom'
-        ? urlController.text.trim()
-        : preset.baseUrl;
-    final parsedMaxTokens =
-        int.tryParse(maxTokensController.text.trim()) ?? 8192;
-    final extraBody = agentRequestExtraBody(
-      providerId: provider,
-      thinking: thinkingOn,
-      effort: effort,
-    );
-    modelController.dispose();
-    keyController.dispose();
-    ideaController.dispose();
-    urlController.dispose();
-    maxTokensController.dispose();
-    if (form != true || !mounted) return;
-    if (keySaveFailed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not save the key on this device. It will be used for this attempt only.',
-          ),
-        ),
-      );
-    }
-
-    BuildContext? busyCtx;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dctx) {
-          busyCtx = dctx;
-          return const AlertDialog(
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircularProgressIndicator(semanticsLabel: 'Creating your app'),
-                SizedBox(height: AppSpacing.lg),
-                Text('Creating your app...'),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-    AgentResult result;
-    var sendAttempt = 0;
-    try {
-      result = await buildAgentCandidate(
-        store: widget.store,
-        transport: httpAgentTransport,
-        baseUrl: baseUrl,
-        apiKey: apiKey,
-        model: model,
-        promptText: usedPromptText,
-        expectedFormat: expectedFormat,
-        maxTokensPerCall: parsedMaxTokens,
-        timeoutSeconds: timeoutSecs,
-        extraBody: extraBody,
-        confirmSend: (req) async {
-          sendAttempt++;
-          return _showAgentPreview(
-            req,
-            attempt: sendAttempt,
-            warningLine: keySaveFailed
-                ? 'Could not save the key on this device. It will be used for this attempt only.'
-                : keyForgetFailed
-                ? 'Could not forget the saved key on this device. The previously saved key may still be present.'
-                : null,
-          );
-        },
-      );
-    } finally {
-      if (busyCtx != null && busyCtx!.mounted) {
-        Navigator.of(busyCtx!).pop();
-      }
-    }
-    if (!mounted) return;
-    await _showAgentResult(
-      result,
+    await showAgentCreationFlow(
+      context,
+      widget.store,
+      promptTextOverride: promptTextOverride,
+      expectedFormat: expectedFormat,
       sourceLabel: sourceLabel,
-      onCopyPromptInstead:
-          onCopyPromptInstead ??
-          () async {
-            await _showPrompt('New HTML app', usedPromptText);
-          },
-    );
-  }
-
-  String _agentChecksScopeText(AppFormat f) => switch (f) {
-    AppFormat.python =>
-      'Monofile did not run this Python file. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so Python syntax or runtime errors can still appear when you open the app.',
-    AppFormat.hybrid =>
-      'Monofile did not run this page or its Python code. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript or Python errors can still appear when you open the app.',
-    AppFormat.html =>
-      'Monofile did not run this page. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript errors can still appear when you open the app.',
-  };
-
-  Future<void> _showAgentResult(
-    AgentResult result, {
-    String sourceLabel = 'Created with AI on this phone (prototype)',
-    Future<void> Function()? onCopyPromptInstead,
-  }) async {
-    if (!mounted) return;
-    if (result.transportError != null) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Could not reach the provider'),
-          content: Text(result.transportError!),
-          actions: [
-            if (onCopyPromptInstead != null)
-              TextButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await onCopyPromptInstead();
-                },
-                child: const Text('Copy prompt instead'),
-              ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-    if (!result.success) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Checks did not pass'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final f in result.failures)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                    child: Text('- $f'),
-                  ),
-                if (result.notes.isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.md),
-                  Text(
-                    'Notes from the AI',
-                    style: Theme.of(ctx).textTheme.titleSmall,
-                  ),
-                  SelectableText(scrubAgentSecrets(result.notes)),
-                ],
-                const SizedBox(height: AppSpacing.md),
-                const Text('No app was installed.'),
-              ],
-            ),
-          ),
-          actions: [
-            if (onCopyPromptInstead != null)
-              TextButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  await onCopyPromptInstead();
-                },
-                child: const Text('Copy prompt instead'),
-              ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-    final appName = parseManifest(result.code!)?.name ?? 'New app';
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Checks passed'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$appName (${result.formatLabel}) passed Monofile checks in ${result.attempts} attempt(s).',
-              ),
-              for (final w in result.warnings)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.sm),
-                  child: Text(w),
-                ),
-              if (result.notes.isNotEmpty) ...[
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  'Notes from the AI',
-                  style: Theme.of(ctx).textTheme.titleSmall,
-                ),
-                SelectableText(scrubAgentSecrets(result.notes)),
-              ],
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.sm),
-                child: Text(_agentChecksScopeText(result.format)),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              const Text(
-                'Installs with no permissions or network granted. You can change them later in your library: app menu, then Permissions.',
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              await installAgentCandidate(
-                widget.store,
-                code: result.code!,
-                sourceLabel: sourceLabel,
-                formatLabel: result.formatLabel,
-              );
-              if (ctx.mounted) {
-                Navigator.of(ctx).popUntil((r) => r.isFirst);
-              }
-            },
-            child: const Text('Install app'),
-          ),
-        ],
-      ),
+      onCopyPromptInstead: onCopyPromptInstead,
     );
   }
 
