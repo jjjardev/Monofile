@@ -764,6 +764,10 @@ void main() {
       expect(page, contains('id="helpbtn"'));
       expect(page, contains('id="copyout"'));
       expect(page, contains('MANIFEST_USAGE'));
+      // Served JS must carry two-char \\n escapes, never literal
+      // newlines inside its string literals (device SyntaxError).
+      expect(page, contains(r'CLI rules:\n'));
+      expect(page, isNot(contains('CLI rules:\n')));
       final withUsage = pythonHostPage('Tool', usage: 'does <b>things</b>');
       expect(withUsage, contains('\\u003cb>things'));
       expect(withUsage, isNot(contains('<b>things</b>')));

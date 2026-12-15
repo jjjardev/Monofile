@@ -520,11 +520,11 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
      usageEl.textContent=MANIFEST_USAGE;
      document.getElementById('howto').open=true;
    } else {
-     usageEl.textContent='No built-in help for this tool yet. Generic Monofile CLI rules:\n'
-       + '- Arguments split on spaces; quotes group values with spaces. No shell pipes or redirects; a backslash eats the next character.\n'
-       + '- Input text is fed to the tool as stdin until the end.\n'
-       + '- "Choose input file instead" seeds that file into the tool workspace under the name shown in the status line.\n'
-       + '- Output is plain text - use Copy output or Save output as file to keep it.\n'
+     usageEl.textContent='No built-in help for this tool yet. Generic Monofile CLI rules:\\n'
+       + '- Arguments split on spaces; quotes group values with spaces. No shell pipes or redirects; a backslash eats the next character.\\n'
+       + '- Input text is fed to the tool as stdin until the end.\\n'
+       + '- "Choose input file instead" seeds that file into the tool workspace under the name shown in the status line.\\n'
+       + '- Output is plain text - use Copy output or Save output as file to keep it.\\n'
        + '- If this tool supports --help, the Run --help button above prints its own usage.';
    }
  })();
