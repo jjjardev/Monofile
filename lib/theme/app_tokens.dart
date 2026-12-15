@@ -25,6 +25,18 @@ abstract final class AppRadius {
 
 /// Dialog width cap shared by every sheet (Stage-2: replaces the
 /// 452/492/552/592 one-offs scattered across screens).
+/// Inset-aware dialog content cap (rev17, lens 10): the usable
+/// height above the on-screen keyboard, minus a reserve for the
+/// title and action rows, scaled by [fraction]. Replaces raw
+/// `size.height * 0.6` caps that ignored viewInsets and let dialog
+/// actions hide behind the keyboard on small screens.
+double dialogMaxHeight(BuildContext context, {double fraction = 0.62}) {
+  final mq = MediaQuery.of(context);
+  final visible = mq.size.height - mq.viewInsets.bottom - 140;
+  final capped = visible * fraction;
+  return capped < 160 ? 160 : capped;
+}
+
 double dialogWidth(BuildContext context) {
   final w = MediaQuery.sizeOf(context).width;
   return w > 560 ? 520 : w - 48;

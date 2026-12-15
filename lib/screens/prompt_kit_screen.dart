@@ -167,8 +167,6 @@ class PromptKitScreen extends StatefulWidget {
 }
 
 class _PromptKitScreenState extends State<PromptKitScreen> {
-  bool _includeRows = false;
-
   Future<void> _showPrompt(String title, String text, {String? warning}) =>
       showPromptPreview(context, title, text, warning: warning);
 
@@ -253,188 +251,14 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     required String title,
     String presetChangeRequest = '',
     bool offerDesign = false,
-  }) async {
-    // Sample-rows opt-in never carries across apps (Stage-2 F-12).
-    _includeRows = false;
-    final changeController = TextEditingController(text: presetChangeRequest);
-    changeController.selection = TextSelection.collapsed(
-      offset: changeController.text.length,
-    );
-    final includeRowsNotifier = ValueNotifier<bool>(_includeRows);
-    var designId = widget.store.prefs.lastDesignThemeId ?? 'none';
-    if (designThemeById(designId) == null && designId != 'custom') {
-      designId = 'none';
-    }
-    final designCustomController = TextEditingController();
-    final showDesign = offerDesign && app.format != 'python';
-    final result = await showDialog<({String change, String design})>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text('$title ${app.name}'),
-          content: SizedBox(
-            width: dialogWidth(ctx),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.6,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Describe the change you want (it goes at the end of the prompt for the AI):',
-                    ),
-                    if (presetChangeRequest.isNotEmpty) ...[
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        'This is a ready-made request - edit it, or add your focus at the end.',
-                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: AppSpacing.md),
-                    SizedBox(
-                      height: 140,
-                      child: TextField(
-                        controller: changeController,
-                        maxLines: null,
-                        expands: true,
-                        autofocus: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Change you want',
-                          hintText:
-                              'e.g. Add a search box and a dark mode toggle...',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    if (showDesign) ...[
-                      const SizedBox(height: AppSpacing.md),
-                      DesignThemePicker(
-                        value: designId,
-                        customController: designCustomController,
-                        onIdChanged: (v) => setDialogState(() => designId = v),
-                      ),
-                    ],
-                    ValueListenableBuilder<bool>(
-                      valueListenable: includeRowsNotifier,
-                      builder: (context, includeRowsLocal, child) => SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Include sample rows'),
-                        subtitle: const Text(
-                          'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
-                        ),
-                        value: includeRowsLocal,
-                        onChanged: (v) async {
-                          if (v) {
-                            final ok = await showDialog<bool>(
-                              context: ctx,
-                              builder: (dctx) => AlertDialog(
-                                title: const Text('Include sample rows?'),
-                                content: const Text(
-                                  'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(dctx, false),
-                                    child: const Text('Keep off'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () => Navigator.pop(dctx, true),
-                                    child: const Text('Include rows'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (ok != true) return;
-                          }
-                          includeRowsNotifier.value = v;
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            // Enabled by change text OR a chosen design (theme-only
-            // restyle fills the slot with the restyle sentence).
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: changeController,
-              builder: (context, val, child) {
-                final designOk =
-                    showDesign &&
-                    (designId != 'none' &&
-                        (designId != 'custom' ||
-                            designCustomController.text.trim().isNotEmpty));
-                final enabled = val.text.trim().isNotEmpty || designOk;
-                return FilledButton(
-                  onPressed: enabled
-                      ? () => Navigator.pop(ctx, (
-                          change: changeController.text,
-                          design: designFragmentForId(
-                            designId,
-                            custom: designCustomController.text,
-                          ),
-                        ))
-                      : null,
-                  child: const Text('Create prompt'),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-    designCustomController.dispose();
-    if (result == null || !mounted) return;
-    if (showDesign) {
-      unawaited(widget.store.setLastDesignThemeId(designId));
-    }
-    _includeRows = includeRowsNotifier.value;
-    final code = await widget.store.codeFile(app).readAsString();
-    // One dump call (P6-04): schema always; rows only when opted in.
-    final dump = await widget.store.schemaAndRows(
-      app,
-      includeRows: _includeRows,
-    );
-    final schemaText = dump.schema;
-    final rowsText = dump.rows;
-    // The REAL manifest (Stage-2 F-4): parse the stored file and use
-    // the one canonical serialization, so Improve embeds id/minHost/
-    // permissions/network/migrations exactly as the runner path does.
-    final parsed = parseManifest(code);
-    final manifestJson = jsonEncode(
-      (parsed ?? syntheticManifestFor(app)).toJson(),
-    );
-    final prompt = buildImprovePrompt(
-      code: code,
-      manifestJson: manifestJson,
-      schemaVersion: app.schemaVersion,
-      includeSampleRows: _includeRows,
-      sampleRowsText: rowsText,
-      schemaText: schemaText,
-      changeRequest: result.change,
-      runtime: app.format,
-      designTheme: result.design,
-    );
-    if (!mounted) return;
-    await _showPrompt(
-      '$title ${app.name}',
-      prompt,
-      warning: _includeRows
-          ? 'Includes up to 3 sample rows per table (values shortened) - anyone you copy or share this prompt to will see them.'
-          : null,
-    );
-  }
+  }) => showImproveFlow(
+    context,
+    widget.store,
+    app: app,
+    title: title,
+    presetChangeRequest: presetChangeRequest,
+    offerDesign: offerDesign,
+  );
 
   Future<void> _improve() async {
     if (widget.store.apps.isEmpty) {
@@ -519,6 +343,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
 
   Future<void> _convert() async {
     if (!mounted) return;
+    final qnaNotifier = ValueNotifier<bool>(widget.store.prefs.qnaMode);
     final sourceController = TextEditingController();
     final notesController = TextEditingController();
     final proceed = await showDialog<bool>(
@@ -527,37 +352,57 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         title: const Text('Convert a file to Monofile'),
         content: SizedBox(
           width: dialogWidth(ctx),
-          height: MediaQuery.of(context).size.height * 0.65,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features can’t carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.folder_open),
-                      label: const Text('Choose file'),
-                      onPressed: () async {
-                        final picked = await FilePicker.pickFiles(
-                          type: FileType.custom,
-                          allowedExtensions: ['html', 'htm', 'py', 'txt'],
-                        );
-                        if (picked.isEmpty || !ctx.mounted) return;
-                        final messenger = ScaffoldMessenger.of(ctx);
-                        final f = picked.single;
-                        // Streamed 32 MiB cap, counted during the read
-                        // (P6-12) - same bound as every intake path.
-                        final Uint8List bytes;
-                        if (f.path != null) {
-                          final out = BytesBuilder(copy: false);
-                          var total = 0;
-                          await for (final chunk in File(f.path!).openRead()) {
-                            total += chunk.length;
-                            if (total > kMaxIntakeBytes) {
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features can’t carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.folder_open),
+                        label: const Text('Choose file'),
+                        onPressed: () async {
+                          final picked = await FilePicker.pickFiles(
+                            type: FileType.custom,
+                            allowedExtensions: ['html', 'htm', 'py', 'txt'],
+                          );
+                          if (picked.isEmpty || !ctx.mounted) return;
+                          final messenger = ScaffoldMessenger.of(ctx);
+                          final f = picked.single;
+                          // Streamed 32 MiB cap, counted during the read
+                          // (P6-12) - same bound as every intake path.
+                          final Uint8List bytes;
+                          if (f.path != null) {
+                            final out = BytesBuilder(copy: false);
+                            var total = 0;
+                            await for (final chunk in File(
+                              f.path!,
+                            ).openRead()) {
+                              total += chunk.length;
+                              if (total > kMaxIntakeBytes) {
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'That file is larger than the 32 MB intake cap.',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              out.add(chunk);
+                            }
+                            bytes = out.takeBytes();
+                          } else {
+                            bytes = await f.readAsBytes();
+                            if (bytes.length > kMaxIntakeBytes) {
                               messenger.showSnackBar(
                                 const SnackBar(
                                   content: Text(
@@ -567,122 +412,127 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                               );
                               return;
                             }
-                            out.add(chunk);
                           }
-                          bytes = out.takeBytes();
-                        } else {
-                          bytes = await f.readAsBytes();
-                          if (bytes.length > kMaxIntakeBytes) {
+                          final String text;
+                          try {
+                            text = utf8.decode(bytes);
+                          } catch (_) {
                             messenger.showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  'That file is larger than the 32 MB intake cap.',
+                                  'That file is not valid UTF-8 text, so it cannot be used as source.',
                                 ),
                               ),
                             );
                             return;
                           }
-                        }
-                        final String text;
-                        try {
-                          text = utf8.decode(bytes);
-                        } catch (_) {
+                          if (!ctx.mounted) return;
+                          if (!await _confirmReplaceSource(
+                            ctx,
+                            sourceController,
+                          )) {
+                            return;
+                          }
+                          sourceController.text = text;
                           messenger.showSnackBar(
-                            const SnackBar(
+                            SnackBar(
                               content: Text(
-                                'That file is not valid UTF-8 text, so it cannot be used as source.',
+                                'Loaded ${f.name} (${bytes.length} bytes).',
                               ),
                             ),
                           );
-                          return;
-                        }
-                        if (!ctx.mounted) return;
-                        if (!await _confirmReplaceSource(
-                          ctx,
-                          sourceController,
-                        )) {
-                          return;
-                        }
-                        sourceController.text = text;
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Loaded ${f.name} (${bytes.length} bytes).',
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.paste),
-                      label: const Text('Paste'),
-                      onPressed: () async {
-                        final messenger = ScaffoldMessenger.of(ctx);
-                        final data = await Clipboard.getData('text/plain');
-                        if (data?.text == null || data!.text!.isEmpty) {
+                        },
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.paste),
+                        label: const Text('Paste'),
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(ctx);
+                          final data = await Clipboard.getData('text/plain');
+                          if (data?.text == null || data!.text!.isEmpty) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Clipboard has no text to paste.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          if (!ctx.mounted) return;
+                          if (!await _confirmReplaceSource(
+                            ctx,
+                            sourceController,
+                          )) {
+                            return;
+                          }
+                          sourceController.text = data.text!;
                           messenger.showSnackBar(
-                            const SnackBar(
-                              content: Text('Clipboard has no text to paste.'),
+                            SnackBar(
+                              content: Text(
+                                'Pasted ${data.text!.length} characters.',
+                              ),
                             ),
                           );
-                          return;
-                        }
-                        if (!ctx.mounted) return;
-                        if (!await _confirmReplaceSource(
-                          ctx,
-                          sourceController,
-                        )) {
-                          return;
-                        }
-                        sourceController.text = data.text!;
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Pasted ${data.text!.length} characters.',
-                            ),
-                          ),
-                        );
-                      },
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    height: 190,
+                    child: TextField(
+                      controller: sourceController,
+                      maxLines: null,
+                      expands: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Source file',
+                        hintText: 'Paste the existing file here...',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.md),
-                SizedBox(
-                  height: 190,
-                  child: TextField(
-                    controller: sourceController,
-                    maxLines: null,
-                    expands: true,
-                    autofocus: true,
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: sourceController,
+                    builder: (context, v, child) => Text(
+                      v.text.trim().isEmpty
+                          ? 'No source file yet'
+                          : '${utf8.encode(v.text).length} bytes of source (the final prompt is longer)',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextField(
+                    controller: notesController,
+                    maxLines: 3,
                     decoration: const InputDecoration(
-                      hintText: 'Paste the existing file here...',
+                      labelText: 'Notes for the AI (optional)',
+                      hintText:
+                          'e.g. Keep the dark theme; the sync button must stay',
                       border: OutlineInputBorder(),
                     ),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: sourceController,
-                  builder: (context, v, child) => Text(
-                    v.text.trim().isEmpty
-                        ? 'No source file yet'
-                        : '${utf8.encode(v.text).length} bytes of source (the final prompt is longer)',
-                    style: Theme.of(ctx).textTheme.bodySmall,
+                  const SizedBox(height: AppSpacing.md),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: qnaNotifier,
+                    builder: (context, qnaOn, child) => SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('QnA first'),
+                      subtitle: const Text(
+                        'The AI first checks whether this file can be converted to Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of converting straight away.',
+                      ),
+                      value: qnaOn,
+                      onChanged: (v) {
+                        qnaNotifier.value = v;
+                        unawaited(widget.store.setQnaMode(v));
+                      },
+                    ),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                TextField(
-                  controller: notesController,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Notes for the AI (optional)',
-                    hintText:
-                        'e.g. Keep the dark theme; the sync button must stay',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -703,14 +553,43 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ],
       ),
     );
+    qnaNotifier.dispose();
     if (proceed != true || !mounted) return;
     await _showPrompt(
       'Convert to Monofile',
       buildConverterPrompt(
         sourceCode: sourceController.text,
         notes: notesController.text,
+        qna: qnaNotifier.value,
       ),
     );
+  }
+
+  /// Starts the builder a guidebook card points at (rev17 guide).
+  void _guideAction(String? id) {
+    switch (id) {
+      case 'newHtml':
+        _newApp('New HTML app', variantNewHtml);
+        break;
+      case 'newPython':
+        _newApp('New Python app', variantNewPython, offerDesign: false);
+        break;
+      case 'newHybrid':
+        _newApp('New Hybrid app', variantHybrid);
+        break;
+      case 'convert':
+        _convert();
+        break;
+      case 'improve':
+        _improve();
+        break;
+      case 'optimize':
+        _optimize();
+        break;
+      case 'restyle':
+        _restyle();
+        break;
+    }
   }
 
   /// New-app flow (Stage-2 F-1 + design themes): describe the app
@@ -720,7 +599,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
   /// choice persists as lastDesignThemeId.
   Future<void> _newApp(
     String title,
-    String Function({String idea, String designTheme}) build, {
+    String Function({String idea, String designTheme, bool qna}) build, {
     bool offerDesign = true,
   }) async {
     final ideaController = TextEditingController();
@@ -729,7 +608,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     if (designThemeById(designId) == null && designId != 'custom') {
       designId = 'none';
     }
-    final result = await showDialog<({String idea, String design})>(
+    var qna = widget.store.prefs.qnaMode;
+    final result = await showDialog<({String idea, String design, bool qna})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
@@ -737,9 +617,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           content: SizedBox(
             width: dialogWidth(ctx),
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.6,
-              ),
+              constraints: BoxConstraints(maxHeight: dialogMaxHeight(ctx)),
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -759,6 +637,18 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                             'e.g. A checklist for my workshop inspections, with photos notes saved per job',
                         border: OutlineInputBorder(),
                       ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('QnA first'),
+                      subtitle: const Text(
+                        'The AI first checks whether this can be built in Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of writing code straight away.',
+                      ),
+                      value: qna,
+                      onChanged: (v) {
+                        setDialogState(() => qna = v);
+                        unawaited(widget.store.setQnaMode(v));
+                      },
                     ),
                     if (offerDesign) ...[
                       const SizedBox(height: AppSpacing.md),
@@ -788,6 +678,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             TextButton(
               onPressed: () => Navigator.pop(ctx, (
                 idea: '',
+                qna: qna,
                 design: offerDesign
                     ? designFragmentForId(
                         designId,
@@ -804,6 +695,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     ? null
                     : () => Navigator.pop(ctx, (
                         idea: ideaController.text,
+                        qna: qna,
                         design: offerDesign
                             ? designFragmentForId(
                                 designId,
@@ -826,7 +718,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     }
     await _showPrompt(
       title,
-      build(idea: result.idea, designTheme: result.design),
+      build(idea: result.idea, designTheme: result.design, qna: result.qna),
     );
   }
 
@@ -858,29 +750,76 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             'Copy the AI\'s file back into Monofile (paste or share): it runs on this device with its own private database and no Monofile servers; it can only contact hosts the app declares and you approve (none, if network is denied).',
           ),
           const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.xxl),
+          Text(
+            'Which builder should I pick?',
+            style: Theme.of(
+              context,
+            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          const Text(
+            'Starting from scratch, bringing a file, or changing an installed app? Find the card that sounds like you — expanding it shows when to avoid it and an example, and its button starts that builder.',
+          ),
+          const SizedBox(height: AppSpacing.md),
+          for (final entry in kBuilderGuide)
+            Card(
+              child: ExpansionTile(
+                title: Text(entry.name),
+                subtitle: Text(entry.pickBecause),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      0,
+                      AppSpacing.lg,
+                      AppSpacing.lg,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Avoid when: ${entry.avoidWhen}'),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text('Example: \u201c${entry.example}\u201d'),
+                        if (entry.actionId != null) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: () => _guideAction(entry.actionId),
+                              child: Text('Start: ${entry.name}'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           // Start-here first (Stage-2 F-2): the first-run path is New;
           // Improve/Convert need an existing file and come last.
           _tile(
             icon: Icons.web,
             title: 'New HTML app',
             subtitle:
-                'Start here - create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
+                'Create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
             onTap: () => _newApp('New HTML app', variantNewHtml),
           ),
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
             subtitle:
-                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. First opening takes ~10 s on the test phone to load bundled Python; runs while the app stays open are fast. A run with no progress for 10 s is stopped - keep work chunked',
+                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. Python loads in the background when the app opens; the first run may wait a few seconds, later runs are fast. A run with no progress for 10 s is stopped - keep work chunked',
             onTap: () =>
                 _newApp('New Python app', variantNewPython, offerDesign: false),
           ),
           _tile(
             icon: Icons.merge_type,
-            title: 'New hybrid app',
+            title: 'New Hybrid app',
             subtitle:
-                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code call each other. First Python call may take ~10 s loading; a call with no progress for 10 s is stopped - keep Python functions chunked',
-            onTap: () => _newApp('New hybrid app', variantHybrid),
+                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code call each other. Python loads in the background; the first Python call may wait a few seconds; a call with no progress for 10 s is stopped - keep Python functions chunked',
+            onTap: () => _newApp('New Hybrid app', variantHybrid),
           ),
           _tile(
             icon: Icons.transform,
@@ -1442,4 +1381,210 @@ class _CustomPromptsScreenState extends State<CustomPromptsScreen> {
             ),
     );
   }
+}
+
+/// Improve flow shared by the Builder tiles and the runner's
+/// "Improve this app" action (rev17, lens 6): dialog over the caller
+/// (runner state/WebView survive beneath), sample-rows consent reset
+/// per call, prompt preview at the end. Top-level so the runner can
+/// call it without pushing the whole Builder screen.
+Future<void> showImproveFlow(
+  BuildContext context,
+  MonofileStore store, {
+  required AppMeta app,
+  required String title,
+  String presetChangeRequest = '',
+  bool offerDesign = false,
+}) async {
+  // Sample-rows opt-in never carries across apps (Stage-2 F-12).
+  var includeRows = false;
+  final changeController = TextEditingController(text: presetChangeRequest);
+  changeController.selection = TextSelection.collapsed(
+    offset: changeController.text.length,
+  );
+  final includeRowsNotifier = ValueNotifier<bool>(includeRows);
+  var designId = store.prefs.lastDesignThemeId ?? 'none';
+  if (designThemeById(designId) == null && designId != 'custom') {
+    designId = 'none';
+  }
+  final designCustomController = TextEditingController();
+  final showDesign = offerDesign && app.format != 'python';
+  var qna = store.prefs.qnaMode;
+  final result = await showDialog<({String change, String design, bool qna})>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) => AlertDialog(
+        title: Text('$title ${app.name}'),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: dialogMaxHeight(ctx)),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Describe the change you want (it goes at the end of the prompt for the AI):',
+                  ),
+                  if (presetChangeRequest.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      'This is a ready-made request - edit it, or add your focus at the end.',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    height: 140,
+                    child: TextField(
+                      controller: changeController,
+                      maxLines: null,
+                      expands: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Change you want',
+                        hintText:
+                            'e.g. Add a search box and a dark mode toggle...',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  if (showDesign) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    DesignThemePicker(
+                      value: designId,
+                      customController: designCustomController,
+                      onIdChanged: (v) => setDialogState(() => designId = v),
+                    ),
+                  ],
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('QnA first'),
+                    subtitle: const Text(
+                      'The AI first checks whether this change can be made in Monofile without losing saved data, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of editing straight away.',
+                    ),
+                    value: qna,
+                    onChanged: (v) {
+                      setDialogState(() => qna = v);
+                      unawaited(store.setQnaMode(v));
+                    },
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: includeRowsNotifier,
+                    builder: (context, includeRowsLocal, child) => SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Include sample rows'),
+                      subtitle: const Text(
+                        'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
+                      ),
+                      value: includeRowsLocal,
+                      onChanged: (v) async {
+                        if (v) {
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dctx) => AlertDialog(
+                              title: const Text('Include sample rows?'),
+                              content: const Text(
+                                'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dctx, false),
+                                  child: const Text('Keep off'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(dctx, true),
+                                  child: const Text('Include rows'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok != true) return;
+                        }
+                        includeRowsNotifier.value = v;
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          // Enabled by change text OR a chosen design (theme-only
+          // restyle fills the slot with the restyle sentence).
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: changeController,
+            builder: (context, val, child) {
+              final designOk =
+                  showDesign &&
+                  (designId != 'none' &&
+                      (designId != 'custom' ||
+                          designCustomController.text.trim().isNotEmpty));
+              final enabled = val.text.trim().isNotEmpty || designOk;
+              return FilledButton(
+                onPressed: enabled
+                    ? () => Navigator.pop(ctx, (
+                        change: changeController.text,
+                        design: designFragmentForId(
+                          designId,
+                          custom: designCustomController.text,
+                        ),
+                        qna: qna,
+                      ))
+                    : null,
+                child: const Text('Create prompt'),
+              );
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+  designCustomController.dispose();
+  if (result == null || !context.mounted) return;
+  if (showDesign) {
+    unawaited(store.setLastDesignThemeId(designId));
+  }
+  includeRows = includeRowsNotifier.value;
+  final code = await store.codeFile(app).readAsString();
+  // One dump call (P6-04): schema always; rows only when opted in.
+  final dump = await store.schemaAndRows(app, includeRows: includeRows);
+  final schemaText = dump.schema;
+  final rowsText = dump.rows;
+  // The REAL manifest (Stage-2 F-4): parse the stored file and use
+  // the one canonical serialization, so Improve embeds id/minHost/
+  // permissions/network/migrations exactly as the runner path does.
+  final parsed = parseManifest(code);
+  final manifestJson = jsonEncode(
+    (parsed ?? syntheticManifestFor(app)).toJson(),
+  );
+  final prompt = buildImprovePrompt(
+    code: code,
+    manifestJson: manifestJson,
+    schemaVersion: app.schemaVersion,
+    includeSampleRows: includeRows,
+    sampleRowsText: rowsText,
+    schemaText: schemaText,
+    changeRequest: result.change,
+    runtime: app.format,
+    designTheme: result.design,
+    qna: result.qna,
+  );
+  if (!context.mounted) return;
+  await showPromptPreview(
+    context,
+    '$title ${app.name}',
+    prompt,
+    warning: includeRows
+        ? 'Includes up to 3 sample rows per table (values shortened) - anyone you copy or share this prompt to will see them.'
+        : null,
+  );
 }

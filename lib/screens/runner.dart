@@ -20,6 +20,7 @@ import '../export_block.dart';
 import '../models.dart';
 import '../theme/app_tokens.dart';
 import '../prompt_kit.dart';
+import 'prompt_kit_screen.dart' show showImproveFlow;
 import '../python_host.dart';
 import '../storage.dart';
 
@@ -1671,6 +1672,17 @@ window.monofile = (() => {
           : AppBar(
               title: Text(app.name),
               actions: [
+                IconButton(
+                  icon: const Icon(Icons.upgrade),
+                  tooltip: 'Improve ${app.name}',
+                  onPressed: () => showImproveFlow(
+                    context,
+                    widget.store,
+                    app: app,
+                    title: 'Improve',
+                    offerDesign: true,
+                  ),
+                ),
                 ValueListenableBuilder<int>(
                   valueListenable: _unreadErrors,
                   builder: (_, unread, _) => Semantics(
@@ -1741,7 +1753,7 @@ window.monofile = (() => {
                         horizontal: AppSpacing.xxxl,
                       ),
                       child: Text(
-                        'Python apps load the bundled Python system on first run (about 10 seconds).',
+                        'Python loads in the background when a Python app opens; the first run may wait a few seconds.',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -2103,6 +2115,18 @@ window.monofile = (() => {
                                 Icons.terminal,
                                 'Console',
                                 _showConsole,
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              _floatBtn(
+                                Icons.upgrade,
+                                'Improve ${app.name}',
+                                () => showImproveFlow(
+                                  context,
+                                  widget.store,
+                                  app: app,
+                                  title: 'Improve',
+                                  offerDesign: true,
+                                ),
                               ),
                               const SizedBox(width: AppSpacing.sm),
                               _floatBtn(Icons.refresh, 'Reload', () {
