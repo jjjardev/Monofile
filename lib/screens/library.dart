@@ -2506,21 +2506,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// Long-press shortcut (rev17): opens the same app menu anchored
-  /// at the pressed tile/card.
-  Future<void> _openAppMenu(AppMeta a, BuildContext from) async {
-    final box = from.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    final rect = box.localToGlobal(Offset.zero) & box.size;
-    final v = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        rect,
-        Offset.zero & MediaQuery.of(context).size,
-      ),
-      items: _appMenuItems(a),
-    );
-    if (v != null) await _onAppAction(a, v);
+  /// Long-press shortcut (rev17): opens the tile's own app menu via
+  /// its PopupMenuButton state (the button computes its own anchor
+  /// internally - deterministic, no manual rect math).
+  final Map<String, GlobalKey<PopupMenuButtonState<String>>> _menuKeys = {};
+
+  void _openAppMenu(AppMeta a) {
+    _menuKeys[a.uuid]?.currentState?.showButtonMenu();
   }
 
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
@@ -2745,7 +2737,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               );
               if (mounted) setState(() {});
             },
-            onLongPress: () => _openAppMenu(a, context),
+            onLongPress: () => _openAppMenu(a),
             child: MergeSemantics(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2796,6 +2788,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             top: 0,
             right: 0,
             child: PopupMenuButton<String>(
+              key: _menuKeys.putIfAbsent(
+                a.uuid,
+                () => GlobalKey<PopupMenuButtonState<String>>(),
+              ),
               tooltip: 'App options for ${a.name}',
               onSelected: (v) => _onAppAction(a, v),
               itemBuilder: (_) => _appMenuItems(a),
@@ -3221,6 +3217,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         trailing: PopupMenuButton<String>(
+                          key: _menuKeys.putIfAbsent(
+                            a.uuid,
+                            () => GlobalKey<PopupMenuButtonState<String>>(),
+                          ),
                           tooltip: 'App options for ${a.name}',
                           onSelected: (v) => _onAppAction(a, v),
                           itemBuilder: (_) => _appMenuItems(a),
@@ -3235,7 +3235,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           );
                           if (mounted) setState(() {});
                         },
-                        onLongPress: () => _openAppMenu(a, ctx),
+                        onLongPress: () => _openAppMenu(a),
                       );
                     },
                   ),
