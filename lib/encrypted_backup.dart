@@ -100,6 +100,11 @@ Uint8List _pbkdf2Sha256(Uint8List password, Uint8List salt, int iterations) {
   return out;
 }
 
+/// Public PBKDF2-HMAC-SHA256 (single 32-byte block) for the library
+/// move bundle (rev2), which shares the D101 KDF parameters.
+Uint8List pbkdf2Sha256(Uint8List password, Uint8List salt, int iterations) =>
+    _pbkdf2Sha256(password, salt, iterations);
+
 Uint8List _secureRandomBytes(int n) {
   final r = Random.secure();
   return Uint8List.fromList(List<int>.generate(n, (_) => r.nextInt(256)));
