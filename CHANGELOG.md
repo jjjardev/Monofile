@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+Polish round (D106, no version bump, no APK this round): removed em
+dashes and AI-slop phrasing from app strings, Builder prompts, and
+public docs (POLISH.md rules); completed dialog inset caps and
+accessibility labels; fixed Android backup rules to exclude the root
+domain where app data lives and turned Auto Backup off; added
+PRIVACY.md and STORE_LISTING.md drafts and TRADEMARK_RESEARCH.md
+(name collision with a live Monofile product; production name gate
+stands, OQ-3). No behavior changes beyond text, dialog sizing, and
+the backup rules.
+
 ## [1.5.0] - 2026-12-15
 
 Batch-2: guided Python CLI, Builder guidebook + QnA mode, library

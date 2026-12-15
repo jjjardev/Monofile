@@ -1,6 +1,5 @@
-// Barrel for the domain layer (Stage-8 coherence split): all
-// former models.dart symbols remain available here so existing
-// imports ({test,lib}/** -> models.dart) keep working unchanged.
+// Barrel re-exporting the domain layer so existing imports of
+// models.dart keep working unchanged.
 export 'domain/app_format.dart';
 export 'domain/app_meta.dart';
 export 'domain/community_catalog.dart';

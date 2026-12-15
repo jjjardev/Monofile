@@ -21,7 +21,7 @@ import 'package:flutter/foundation.dart' show compute;
 /// which is PBKDF2-HMAC-SHA1 at 100 iterations). AAD binds
 /// magic|version|algo|iterations|salt|nonce so header tampering
 /// fails authentication. Wrong password and tampered ciphertext are
-/// indistinguishable under GCM - both surface as BakAuthException.
+/// indistinguishable under GCM: both surface as BakAuthException.
 
 const String kBakMagic = 'monofile-bak';
 const int kBakVersion = 1;

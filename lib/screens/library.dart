@@ -58,7 +58,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
-    _sortMode = store.sortMode; // persisted choice (UX4-08)
+    _sortMode = store.sortMode; // persisted choice
     _libraryGrid = store.prefs.libraryGrid;
     widget.intake.addListener(_onIntake);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowOnboarding());
@@ -66,7 +66,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool _onboardingVisible = false;
 
-  /// First-launch welcome guide (lens 7): pushed over the always-
+  /// First-launch welcome guide: pushed over the always-
   /// mounted library. Intake wins: a cold-start payload already in
   /// the notifier (or queued) suppresses the guide for this session,
   /// and live intents queue behind it (see _drainIntake pause).
@@ -108,7 +108,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final p = widget.intake.value;
     if (p == null) return;
     widget.intake.value = null;
-    // The too-large sentinel queues like any payload (lens 7 OB-09):
+    // The too-large sentinel queues like any payload:
     // while the welcome guide is open, _drainIntake stays paused and
     // the error dialog appears after, never on top of the guide.
     if (p.source != '__error_too_large__' && p.text.trim().isEmpty) return;
@@ -119,7 +119,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // Sequential queue: a second delivery while one import is open waits
   // its turn instead of being dropped by the busy guard (F3 follow-up).
   // Paused while the welcome guide is visible: payloads queue and
-  // drain when it closes (lens 7).
+  // drain when it closes.
   Future<void> _drainIntake() async {
     if (_draining || _onboardingVisible) return;
     _draining = true;
@@ -128,7 +128,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (p.source == '__error_too_large__') {
         await _errorDialog(
           'File too large',
-          'That shared file is larger than the 32 MB intake cap. Nothing was installed.',
+          'That shared file is larger than the 32 MB limit. Nothing was installed.',
         );
         continue;
       }
@@ -138,11 +138,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   int _sortMode = 0; // 0 recent, 1 A-Z, 2 recently added
-  bool _libraryGrid = false; // persisted grid/list showcase (rev17)
+  bool _libraryGrid = false; // persisted grid/list showcase
 
   List<AppMeta> get _visible {
     final q = _query.trim().toLowerCase();
-    // Lowercase once per computation (PERF6-07): the former comparator
+    // Lowercase once per computation: the former comparator
     // allocated fresh toLowerCase() strings inside every comparison.
     final lowerName = {
       for (final a in store.apps) a.uuid: a.name.toLowerCase(),
@@ -154,7 +154,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               a.format.toLowerCase().contains(q) ||
               a.tags.any((t) => t.toLowerCase().contains(q));
         }).toList()..sort((a, b) {
-          // Pinned apps always stay on top (rev17), within every sort.
+          // Pinned apps always stay on top, within every sort.
           if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
           if (_sortMode == 1) {
             return lowerName[a.uuid]!.compareTo(lowerName[b.uuid]!);
@@ -176,18 +176,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     final f = files.isEmpty ? null : files.single;
     if (f == null || !mounted) return;
-    // Reject oversized files from metadata BEFORE reading them (R-03).
-    // Unified 32 MB intake cap (Stage-1 F1): an export-with-data of a
+    // Reject oversized files from metadata BEFORE reading them.
+    // Unified 32 MB limit: an export-with-data of a
     // large app DB must be re-importable through every path.
     final knownSize = f.path != null ? await File(f.path!).length() : 0;
     if (knownSize > kMaxIntakeBytes) {
       await _errorDialog(
         'File too large',
-        'This file is larger than the 32 MB intake cap. Nothing was installed.',
+        'This file is larger than the 32 MB limit. Nothing was installed.',
       );
       return;
     }
-    // Streamed counted read (DS7-07): the cap is enforced DURING the
+    // Streamed counted read: the cap is enforced DURING the
     // read, never after materializing a potentially huge file.
     final Uint8List bytes;
     if (f.path != null) {
@@ -198,7 +198,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (total > kMaxIntakeBytes) {
           await _errorDialog(
             'File too large',
-            'This file is larger than the 32 MB intake cap. Nothing was installed.',
+            'This file is larger than the 32 MB limit. Nothing was installed.',
           );
           return;
         }
@@ -210,7 +210,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (bytes.length > kMaxIntakeBytes) {
         await _errorDialog(
           'File too large',
-          'This file is larger than the 32 MB intake cap. Nothing was installed.',
+          'This file is larger than the 32 MB limit. Nothing was installed.',
         );
         return;
       }
@@ -223,7 +223,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       return;
     }
-    // Enqueue through the notifier (INT-04): sequential with share
+    // Enqueue through the notifier: sequential with share
     // intents, never dropped while another import is busy.
     widget.intake.value = IntakePayload(text, 'file: ${f.name}');
   }
@@ -236,15 +236,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         title: const Text('Paste AI output'),
         content: SizedBox(
           width: dialogWidth(ctx),
-          height: MediaQuery.of(context).size.height * 0.55,
+          height: dialogMaxHeight(context, fraction: 0.85),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Paste the AI\'s whole reply here. Monofile cleans it '
-                'automatically: its self-check notes, markdown fences, '
-                'and any words before or after the file are removed. '
-                'Only the app file is installed.',
+                'Paste the AI\'s whole reply here. Monofile removes its self-check '
+                'notes, the lines that mark where the file starts and ends, and '
+                'any words before or after the file. Only the app file is installed.',
               ),
               const SizedBox(height: AppSpacing.md),
               Expanded(
@@ -281,7 +280,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     controller.dispose();
-    // Byte-accurate cap (DS7-07): UTF-16 char count undercounts UTF-8
+    // Byte-accurate cap: UTF-16 char count undercounts UTF-8
     // bytes by up to 4x, so measure the encoded form.
     if (text != null &&
         (text.length > kMaxIntakeBytes ||
@@ -289,7 +288,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         mounted) {
       await _errorDialog(
         'Paste too large',
-        'That paste is larger than the 32 MB intake cap. Nothing was installed.',
+        'That paste is larger than the 32 MB limit. Nothing was installed.',
       );
       return;
     }
@@ -298,7 +297,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// Create-password dialog (lens 5 §5): length hint only, confirm
+  /// Create-password dialog: length hint only, confirm
   /// match, eye toggles, mandatory forgotten-password warning.
   /// Returns the password, or null on cancel.
   Future<String?> _askBackupPassword() async {
@@ -334,9 +333,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ? 'Use at least 8 characters - a short phrase you can remember works well.'
                             : len < 12
                             ? 'Okay, but longer is safer.'
-                            : 'Good length.';
+                            : '12 characters or more.';
                         return TextField(
                           controller: pw,
+                          autofocus: true,
+                          textInputAction: TextInputAction.next,
                           obscureText: obscure1,
                           enableSuggestions: false,
                           autocorrect: false,
@@ -367,13 +368,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         final mismatch = v.text.isNotEmpty && v.text != pw.text;
                         return TextField(
                           controller: confirm,
+                          textInputAction: TextInputAction.done,
                           obscureText: obscure2,
                           enableSuggestions: false,
                           autocorrect: false,
                           decoration: InputDecoration(
                             labelText: 'Confirm password',
                             errorText: mismatch
-                                ? "Those passwords don't match"
+                                ? "Those passwords do not match"
                                 : null,
                             border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
@@ -515,7 +517,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return await restoreFromBytesIsolated(bytes, password);
       } on BakAuthException {
         errorText =
-            "That password didn't unlock this backup. Check it and try again, or cancel. Nothing was installed.";
+            "That password did not unlock this backup. Check it and try again, or cancel. Nothing was installed.";
       } on FormatException {
         if (mounted) {
           await _errorDialog(
@@ -549,7 +551,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
   }
 
-  /// Encrypted backup export (lens 5): password -> produce export ->
+  /// Encrypted backup export: password -> produce export ->
   /// size gates -> encrypt in isolate -> write .monofile.bak -> share.
   /// Returns true only when the share actually completed/timed out
   /// into a chosen target (delete-flow safety rule).
@@ -665,7 +667,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _importText(String rawText, String source) async {
     if (_busy) return;
-    // Encrypted backup sniff BEFORE the busy dialog (lens 5): unlock
+    // Encrypted backup sniff BEFORE the busy dialog: unlock
     // first, then fall through with the plaintext export text so the
     // existing decode/confirm flow applies unchanged.
     var effectiveText = rawText;
@@ -679,7 +681,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context: context,
       barrierDismissible: false,
       // Same surface treatment as the upgrade/rollback busy dialogs
-      // (V3-02/A5-9): theme-surface card, onSurface text - the former
+      //: theme-surface card, onSurface text: the former
       // bare white-on-scrim label had no surface of its own.
       builder: (_) => AlertDialog(
         content: Column(
@@ -701,7 +703,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ExportData? embedded;
       var code = effectiveText;
       try {
-        // Off-isolate (PERF6-06): regex capture + base64 + SHA-256 of a
+        // Off-isolate: regex capture + base64 + SHA-256 of a
         // 15MB-class export froze the UI isolate sync, unlike encode
         // which already ran in compute().
         embedded = await compute(decodeExport, effectiveText);
@@ -736,10 +738,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
         return;
       }
-      // Name resolution (P5-05): manifest name wins unless it is the
+      // Name resolution: manifest name wins unless it is the
       // parser's 'Untitled app' default; then <title>, then the
       // Intent line (case-insensitive key, first segment only,
-      // truncated - a whole Intent sentence used to become the name
+      // truncated: a whole Intent sentence used to become the name
       // and break identity matching).
       final intent = header.entries
           .where((e) => e.key.toLowerCase() == 'intent')
@@ -757,7 +759,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               manifestName != 'Untitled app')
           ? manifestName
           : (titleOf(code) ?? intentName ?? 'Untitled app');
-      // Header vs manifest drift note (P5-04): host reads manifest
+      // Header vs manifest drift note: host reads manifest
       // only; surface a mismatch instead of silently ignoring it.
       final headerMismatches = <String>[];
       if (manifest != null) {
@@ -782,7 +784,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       final hash = sha256.convert(utf8.encode(code)).toString();
       AppMeta? existing;
-      // Two-pass identity via the pure matcher (Stage-1 F16, lens 8):
+      // Two-pass identity via the pure matcher:
       // an id match is authoritative and wins over name-only matches.
       final found = findImportMatch(
         store.apps,
@@ -792,7 +794,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       existing = found.match;
       var existingById = found.byId;
       if (!mounted) return;
-      Navigator.pop(context); // progress
+      Navigator.pop(context);
       if (existing != null) {
         final choice = await showDialog<String>(
           context: context,
@@ -800,10 +802,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             title: const Text('An app like this already exists'),
             content: Text(
               'Existing: ${existing!.name} v${existing.version}\n'
-              'Source: ${existing.source} · first hash ${existing.contentHash.substring(0, 12)}…\n\n'
+              'Source: ${existing.source} · first file ID ${existing.contentHash.substring(0, 12)}…\n\n'
               'New file from: $source\n'
               'Hash: ${hash.substring(0, 12)}…\n\n'
-              'Upgrade replaces the code but keeps (and migrates) the existing database. Install as copy creates a separate app with its own database.'
+              'Upgrade replaces the code but keeps the existing database and updates it to match the new file. Install as copy creates a separate app with its own database.'
               '${existingById ? '' : '\n\nThis file matches by name only (no app-id match), so it is not treated as an upgrade of that app by default. Install as copy is recommended.'}',
             ),
             actions: [
@@ -855,7 +857,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text('Install $name?'),
-          // Nutrition label as readable icon rows (Stage-2), scrollable
+          // Nutrition label as readable icon rows, scrollable
           // at large font scales; provenance tucked into File details.
           content: SingleChildScrollView(
             child: Column(
@@ -930,7 +932,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.sm),
                     child: Text(
-                      '${(manifest?.networkAllowlist.length ?? 0) - hosts.length} declared host(s) were invalid and will be ignored (bare DNS names only - no IPs, ports, or URLs).',
+                      '${(manifest?.networkAllowlist.length ?? 0) - hosts.length} declared host(s) were invalid and will be ignored (host names only, such as example.com).',
                       style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                         color: Theme.of(ctx).colorScheme.error,
                       ),
@@ -940,7 +942,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.sm),
                     child: Text(
-                      'Note: this file\'s header disagrees with its manifest (${headerMismatches.join(', ')}). Monofile uses the manifest.',
+                      'Note: the summary at the top of this file disagrees with the app details stored in the file (${headerMismatches.join(', ')}). Monofile uses the stored app details.',
                       style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                         color: Theme.of(ctx).colorScheme.error,
                       ),
@@ -1072,7 +1074,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         embedded?.schemaVersion ?? 0,
       );
     } catch (_) {
-      // No half-installed app dirs left behind on failure (R-12/F-12).
+      // No half-installed app dirs left behind on failure.
       try {
         await store.appDir(meta.uuid).delete(recursive: true);
       } catch (_) {}
@@ -1122,7 +1124,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       return;
     }
-    // Summary FIRST (UX-08): the user decides from the plan alone,
+    // Summary FIRST: the user decides from the plan alone,
     // before any snapshot is taken. Deltas vs currently approved
     // permissions/hosts and the embedded-data caveat are shown here.
     final summary = migrationSummary(plan);
@@ -1139,7 +1141,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               !meta.approvedHosts.contains(h) && !meta.deniedHosts.contains(h),
         )
         .toList();
-    // Stage-1 F12: approvals for capabilities the new file no longer
+    // Approvals for capabilities the new file no longer
     // declares are pruned at apply time (and disclosed here).
     final declaredPermSet = (manifest?.declaredPermissions ?? const <String>[])
         .toSet();
@@ -1159,7 +1161,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         content: Text(
           '${plan.isEmpty ? 'Only the code changes. Your saved data stays as-is.' : 'What will change:\n${summary.map((s) => '• $s').join('\n')}'}'
           '${newPerms.isEmpty && newHosts.isEmpty ? '' : '\n\nNew in this update - you will be asked to approve these next, before anything is applied:\n${[...newPerms.map((p) => '• ${permissionLabel(p)}'), ...newHosts.map((h) => '• Network access to $h')].join('\n')}'}'
-          '${removedPerms.isEmpty && removedHosts.isEmpty ? '' : '\n\nCapabilities this file no longer declares will be turned off:\n${[...removedPerms.map((p) => '• ${permissionLabel(p)}'), ...removedHosts.map((h) => '• Network access to $h')].join('\n')}'}'
+          '${removedPerms.isEmpty && removedHosts.isEmpty ? '' : '\n\nPermissions and network access this file no longer asks for will be turned off:\n${[...removedPerms.map((p) => '• ${permissionLabel(p)}'), ...removedHosts.map((h) => '• Network access to $h')].join('\n')}'}'
           '${manifest == null && (meta.manifestId != null || meta.schemaVersion > 0) ? '\n\nNote: this file does not include a permission/network list, so its declared permissions and network access will be removed.' : ''}'
           '${hasEmbeddedData ? '\n\nNote: data embedded in the new file will not be imported by an upgrade.' : ''}'
           '\n\nA safety copy of your saved data will be taken first; you can roll back from the app menu.',
@@ -1178,8 +1180,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     if (ok != true) return;
     if (!mounted) return;
-    // One permission conversation (UX4-03): new asks are decided HERE,
-    // before Apply - not deferred to a third ask at next open. Each
+    // One permission conversation: new asks are decided HERE,
+    // before Apply: not deferred to a third ask at next open. Each
     // capability defaults to the manifest declaration (on).
     final approvedNewPerms = <String>{...newPerms};
     final approvedNewHosts = <String>{...newHosts};
@@ -1238,12 +1240,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (picked != true) return;
     }
     if (!mounted) return;
-    // Crash-safe apply (Stage-1 F4): quiesce the bridge, snapshot
+    // Crash-safe apply: quiesce the bridge, snapshot
     // (pruned + integrity-verified inside takeSnapshot), migrate the
     // verified COPY, then swap db -> code -> meta with an intent
     // journal on disk so a kill mid-swap rolls back on next launch (D34).
     // Quiesce (with in-flight drain) happens inside the try below,
-    // after the busy dialog is up, so the wait is visible (DS7-01).
+    // after the busy dialog is up, so the wait is visible.
     final stage = ValueNotifier<String>(
       'Making a safety copy of your saved data…',
     );
@@ -1258,7 +1260,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const CircularProgressIndicator(),
+                CircularProgressIndicator(
+                  semanticsLabel: 'Upgrading ${meta.name}',
+                ),
                 const SizedBox(height: AppSpacing.lg),
                 ValueListenableBuilder<String>(
                   valueListenable: stage,
@@ -1284,7 +1288,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Pre-mutation metadata snapshot: the catch path restores these
     // fields before clearing the journal, so a failed save() after
     // the swap can never stamp the new schema over the old DB
-    // (DS7-03 - formerly meta was left mutated in memory).
+    // (formerly meta was left mutated in memory).
     final preVersion = meta.version;
     final preSchema = meta.schemaVersion;
     final preManifestId = meta.manifestId;
@@ -1313,7 +1317,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           closeBusy();
           await _errorDialog(
             'Upgrade refused: nothing changed',
-            'A trial run of the migration failed:\n${problems.join('\n')}\nYour app and data are untouched. A rollback snapshot was kept.',
+            'Checking the update on a copy failed:\n${problems.join('\n')}\nYour app and data are unchanged. The saved copy made before the update was kept.',
           );
           return;
         }
@@ -1352,7 +1356,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ];
       await store.save();
       await store.clearUpgradeIntent(meta);
-      // Visual Git: record the upgraded state (own try - a history
+      // Visual Git: record the upgraded state (own try: a history
       // failure must never trigger the rollback catch above).
       try {
         await store.recordCurrentState(
@@ -1381,7 +1385,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           }
           // Restore pre-upgrade metadata BEFORE clearing the journal
           // and re-save it, so in-memory/persisted meta matches the
-          // rolled-back files (DS7-03).
+          // rolled-back files.
           meta
             ..version = preVersion
             ..schemaVersion = preSchema
@@ -1438,7 +1442,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _errorDialog(String title, String body) async {
     if (!mounted) return;
     // Plain-language headline first; raw details collapsed behind an
-    // expander (DC-2: stack-ish text never leads the dialog).
+    // expander (stack text never leads the dialog).
     final split = body.indexOf('\n\nDetails: ');
     final lead = split >= 0 ? body.substring(0, split) : body;
     final details = split >= 0 ? body.substring(split + 12) : null;
@@ -1478,7 +1482,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<bool> _export(AppMeta meta, {required bool withData}) async {
-    // Busy indicator for with-data exports (PERF6-08): a multi-MB
+    // Busy indicator for with-data exports: a multi-MB
     // snapshot+encode looked like a freeze with no feedback before.
     BuildContext? busyCtx;
     if (withData && mounted) {
@@ -1569,8 +1573,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String out;
     var mime = 'text/html';
     if (withData) {
-      // Backup honesty (DS7-06): an export larger than the intake cap
-      // can never be re-imported - and export is the ONLY backup path
+      // Backup honesty: an export larger than the intake cap
+      // can never be re-imported: and export is the ONLY backup path
       // (Auto Backup excluded, D87). Refuse BEFORE snapshotting with a
       // plain explanation instead of producing a dead file (worst
       // case: "export then delete" trusting an un-restorable backup).
@@ -1605,7 +1609,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await dir.create(recursive: true);
     final safe = meta.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
     final ext = meta.format == 'python' ? 'py' : 'html';
-    // Timestamped so repeated exports never silently overwrite (UX-21).
+    // Timestamped so repeated exports never silently overwrite.
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final file = File('${dir.path}/$safe-$stamp.$ext');
     await file.writeAsString(out);
@@ -1618,12 +1622,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Tags for ${meta.name}'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Tags',
-            hintText: 'Separate tags with commas, e.g. health, work',
-            border: OutlineInputBorder(),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: TextField(
+                controller: controller,
+                autofocus: true,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'Tags',
+                  hintText: 'Separate tags with commas, e.g. health, work',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
           ),
         ),
         actions: [
@@ -1687,7 +1703,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     // Companion code file is mandatory: without it rollback would pair
-    // an old database with new code (R-06). Abort BEFORE touching data.
+    // an old database with new code. Abort BEFORE touching data.
     final companion = File(snap.path.replaceAll(RegExp(r'\.db$'), '.html'));
     if (!await companion.exists()) {
       if (!mounted) return;
@@ -1697,14 +1713,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       return;
     }
-    // Never roll back onto a corrupt snapshot (Stage-1 F3): verify the
+    // Never roll back onto a corrupt snapshot: verify the
     // snapshot database before the confirm dialog even offers it.
     final snapProblems = await store.fileIntegrityProblems(snap);
     if (snapProblems.isNotEmpty) {
       if (!mounted) return;
       await _errorDialog(
         'Roll back unavailable',
-        'This snapshot failed its integrity check (${snapProblems.first}), so rolling back to it could lose data. Your app is unchanged.',
+        'This saved copy is damaged (${snapProblems.first}), so rolling back to it could lose data. Your app is unchanged.',
       );
       return;
     }
@@ -1732,7 +1748,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    // Busy indicator during the restore copy (UX-22).
+    // Busy indicator during the restore copy.
     BuildContext? busyCtx;
     unawaited(
       showDialog<void>(
@@ -1764,12 +1780,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final rbPreFormat = meta.format;
     try {
       await store.quiesceApp(meta.uuid); // drains in-flight bridge work
-      // Same intent journal as upgrades (Stage-1 F4): a kill mid-restore
+      // Same intent journal as upgrades: a kill mid-restore
       // reconciles to this exact snapshot on next launch.
       await store.writeUpgradeIntent(meta, snap.path);
       await store.closeDb(meta.uuid);
       await store.replaceDbFile(snap, meta);
-      // Restore code + metadata from the snapshot companion (F5/R-06),
+      // Restore code + metadata from the snapshot companion,
       // code via temp+rename so a kill cannot truncate the live file.
       final companionCode = await companion.readAsString();
       await store.writeCodeAtomically(meta, companionCode);
@@ -1794,7 +1810,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } catch (e) {
       // Restore pre-rollback meta in memory; the retained journal
       // reconciles files+meta from its recorded snapshot at next
-      // launch if this restore also failed partway (DS7-03 shape).
+      // launch if this restore also failed partway.
       meta
         ..version = rbPreVersion
         ..schemaVersion = rbPreSchema
@@ -1824,7 +1840,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// Revocable permissions (D8/F12/G5): shows approved permissions and
+  /// Revocable permissions: shows approved permissions and
   /// network hosts with switches; changes take effect the next time the
   /// app is opened (network approvals need a reload of the running page).
   Future<void> _permissions(AppMeta meta) async {
@@ -1859,81 +1875,91 @@ class _LibraryScreenState extends State<LibraryScreen> {
           title: Text('${meta.name} permissions'),
           content: SizedBox(
             width: dialogWidth(ctx),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (allPerms.isEmpty && allHosts.isEmpty)
-                  const Text(
-                    'This app asks for no permissions and runs fully offline.',
-                  ),
-                ...allPerms.map(
-                  (p) => SwitchListTile(
-                    title: Text(p == 'notifications' ? 'Notifications' : p),
-                    subtitle: Text(
-                      meta.approvedPermissions.contains(p)
-                          ? 'Allowed: this app may show system notifications.'
-                          : 'Denied: notifications from this app are blocked.',
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (allPerms.isEmpty && allHosts.isEmpty)
+                      const Text(
+                        'This app asks for no permissions and runs fully offline.',
+                      ),
+                    ...allPerms.map(
+                      (p) => SwitchListTile(
+                        title: Text(p == 'notifications' ? 'Notifications' : p),
+                        subtitle: Text(
+                          meta.approvedPermissions.contains(p)
+                              ? 'Allowed: this app may show system notifications.'
+                              : 'Denied: notifications from this app are blocked.',
+                        ),
+                        value: meta.approvedPermissions.contains(p),
+                        onChanged: (v) async {
+                          if (v) {
+                            meta.approvedPermissions = {
+                              ...meta.approvedPermissions,
+                              p,
+                            }.toList();
+                            meta.deniedPermissions = meta.deniedPermissions
+                                .where((x) => x != p)
+                                .toList();
+                          } else {
+                            meta.approvedPermissions = meta.approvedPermissions
+                                .where((x) => x != p)
+                                .toList();
+                            meta.deniedPermissions = {
+                              ...meta.deniedPermissions,
+                              p,
+                            }.toList();
+                          }
+                          await apply();
+                          setLocal(() {});
+                        },
+                      ),
                     ),
-                    value: meta.approvedPermissions.contains(p),
-                    onChanged: (v) async {
-                      if (v) {
-                        meta.approvedPermissions = {
-                          ...meta.approvedPermissions,
-                          p,
-                        }.toList();
-                        meta.deniedPermissions = meta.deniedPermissions
-                            .where((x) => x != p)
-                            .toList();
-                      } else {
-                        meta.approvedPermissions = meta.approvedPermissions
-                            .where((x) => x != p)
-                            .toList();
-                        meta.deniedPermissions = {
-                          ...meta.deniedPermissions,
-                          p,
-                        }.toList();
-                      }
-                      await apply();
-                      setLocal(() {});
-                    },
-                  ),
-                ),
-                ...allHosts.map(
-                  (h) => SwitchListTile(
-                    title: Text('Network: $h'),
-                    subtitle: Text(
-                      meta.approvedHosts.contains(h)
-                          ? 'Allowed: this app may contact this host.'
-                          : 'Denied: contact with this host is blocked.',
+                    ...allHosts.map(
+                      (h) => SwitchListTile(
+                        title: Text('Network: $h'),
+                        subtitle: Text(
+                          meta.approvedHosts.contains(h)
+                              ? 'Allowed: this app may contact this host.'
+                              : 'Denied: contact with this host is blocked.',
+                        ),
+                        value: meta.approvedHosts.contains(h),
+                        onChanged: (v) async {
+                          if (v) {
+                            meta.approvedHosts = {
+                              ...meta.approvedHosts,
+                              h,
+                            }.toList();
+                            meta.deniedHosts = meta.deniedHosts
+                                .where((x) => x != h)
+                                .toList();
+                          } else {
+                            meta.approvedHosts = meta.approvedHosts
+                                .where((x) => x != h)
+                                .toList();
+                            meta.deniedHosts = {
+                              ...meta.deniedHosts,
+                              h,
+                            }.toList();
+                          }
+                          await apply();
+                          setLocal(() {});
+                        },
+                      ),
                     ),
-                    value: meta.approvedHosts.contains(h),
-                    onChanged: (v) async {
-                      if (v) {
-                        meta.approvedHosts = {
-                          ...meta.approvedHosts,
-                          h,
-                        }.toList();
-                        meta.deniedHosts = meta.deniedHosts
-                            .where((x) => x != h)
-                            .toList();
-                      } else {
-                        meta.approvedHosts = meta.approvedHosts
-                            .where((x) => x != h)
-                            .toList();
-                        meta.deniedHosts = {...meta.deniedHosts, h}.toList();
-                      }
-                      await apply();
-                      setLocal(() {});
-                    },
-                  ),
+                    const SizedBox(height: AppSpacing.sm),
+                    const Text(
+                      'Changes take effect the next time the app is opened. Denied features stop working. The app keeps running.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: AppSpacing.sm),
-                const Text(
-                  'Changes take effect the next time the app is opened. Denied features simply stop working; the app keeps running.',
-                  style: TextStyle(fontSize: 12),
-                ),
-              ],
+              ),
             ),
           ),
           actions: [
@@ -1992,20 +2018,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final backedUp = await _backupEncrypted(meta);
       // Same rule as plain export: re-offer delete only when the
       // backup actually left the device. A cancelled password dialog
-      // must never funnel into deletion (BAK-09).
+      // must never funnel into deletion.
       if (backedUp && mounted) await _delete(meta);
       return;
     }
     if (action == 'export') {
       final exported = await _export(meta, withData: true);
       // Offer the delete decision again ONLY if the backup actually
-      // left the device (UX4-12/DS7-06): a cancelled or refused export
+      // left the device: a cancelled or refused export
       // must never funnel into deletion.
       if (exported && mounted) await _delete(meta);
       return;
     }
     if (action != 'delete') return;
-    // Staged delete with Undo (Stage-2): metadata goes now, files are
+    // Staged delete with Undo: metadata goes now, files are
     // purged only after the undo window closes.
     await store.stageDelete(meta);
     if (!mounted) return;
@@ -2014,7 +2040,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     messenger.showSnackBar(
       SnackBar(
         content: Text('Deleted ${meta.name}.'),
-        // 15s (A5-2): a 5s window is not operable by TalkBack/switch
+        // 15s: a 5s window is not operable by TalkBack/switch
         // scanning; purge follows at 16s. Amends D93's 5s (see D99).
         duration: const Duration(seconds: 15),
         action: SnackBarAction(
@@ -2106,11 +2132,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         children: [
                           row('Code', formatBytes(s.codeBytes)),
                           row(
-                            'Database',
+                            'Saved data',
                             formatBytes(s.dbBytes + s.walBytes + s.shmBytes),
                           ),
                           if (s.walBytes > 0)
-                            row('  including journal', formatBytes(s.walBytes)),
+                            row(
+                              '  including temporary database files',
+                              formatBytes(s.walBytes),
+                            ),
                           row(
                             'Thumbnail',
                             s.thumbBytes > 0
@@ -2147,7 +2176,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ),
                           ),
                           Text(
-                            'Exports matching this name is an estimate by file name and is not counted in the total. Sizes are measured when this sheet opens and can change while an app runs.',
+                            'The amount for exports matching this name is an estimate based on file name, so it is not included in the total. Sizes are measured when this sheet opens and can change while an app runs.',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -2167,15 +2196,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'export_code'),
-              child: const Text('Code only'),
+              child: const Text('Export code only'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, 'export_data'),
-              child: const Text('With data'),
+              child: const Text('Export with data'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, 'backup_encrypted'),
-              child: const Text('Encrypted backup'),
+              child: const Text('Export encrypted backup'),
             ),
           ],
         );
@@ -2210,39 +2239,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
         title: const Text('Rename app'),
         content: SizedBox(
           width: dialogWidth(ctx),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: controller,
-                builder: (context, v, child) {
-                  final normalized = normalizeAppName(v.text);
-                  final err = appNameError(
-                    normalized,
-                    self: a,
-                    apps: store.apps,
-                  );
-                  return TextField(
-                    controller: controller,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: 'App name',
-                      helperText:
-                          'Shown in your library. This does not change the app file itself.',
-                      errorText: err,
-                      border: const OutlineInputBorder(),
-                    ),
-                  );
-                },
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: controller,
+                    builder: (context, v, child) {
+                      final normalized = normalizeAppName(v.text);
+                      final err = appNameError(
+                        normalized,
+                        self: a,
+                        apps: store.apps,
+                      );
+                      return TextField(
+                        controller: controller,
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          labelText: 'App name',
+                          helperText:
+                              'Shown in your library. This does not change the app file itself.',
+                          errorText: err,
+                          border: const OutlineInputBorder(),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    a.manifestId == null
+                        ? 'Heads up: this app has no app ID in its file, so future updates are matched by this name. After renaming, a future update may install as a separate copy instead of upgrading this app and its saved data.'
+                        : 'Future updates with the same app ID will still match this app.',
+                  ),
+                ],
               ),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                a.manifestId == null
-                    ? 'Heads up: this app has no app ID in its file, so future updates are matched by this name. After renaming, a future update may install as a separate copy instead of upgrading this app and its saved data.'
-                    : 'Future updates with the same app ID will still match this app.',
-              ),
-            ],
+            ),
           ),
         ),
         actions: [
@@ -2329,75 +2365,83 @@ class _LibraryScreenState extends State<LibraryScreen> {
           title: const Text('Duplicate app?'),
           content: SizedBox(
             width: dialogWidth(ctx),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'This creates a separate copy called "${a.name}" with the same code and a copy of its saved data as of now. The two apps will not share changes afterwards.',
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: nameController,
-                    builder: (context, v, child) {
-                      final err = appNameError(
-                        normalizeAppName(v.text),
-                        self: dummy,
-                        apps: store.apps,
-                      );
-                      return TextField(
-                        controller: nameController,
-                        decoration: InputDecoration(
-                          labelText: 'Name for the copy',
-                          errorText: err,
-                          border: const OutlineInputBorder(),
-                        ),
-                      );
-                    },
-                  ),
-                  if (declaredPerms.isNotEmpty || declaredHosts.isNotEmpty) ...[
-                    const SizedBox(height: AppSpacing.md),
-                    for (final perm in declaredPerms)
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(permissionLabel(perm)),
-                        subtitle: const Text(
-                          'This copy may show system notifications',
-                        ),
-                        value: approvedPerms.contains(perm),
-                        onChanged: (v) => setDialogState(() {
-                          v
-                              ? approvedPerms.add(perm)
-                              : approvedPerms.remove(perm);
-                        }),
-                      ),
-                    for (final host in declaredHosts)
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('Network access to $host'),
-                        subtitle: const Text(
-                          'This copy may contact this host (https only)',
-                        ),
-                        value: approvedHosts.contains(host),
-                        onChanged: (v) => setDialogState(() {
-                          v
-                              ? approvedHosts.add(host)
-                              : approvedHosts.remove(host);
-                        }),
-                      ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      'The copy starts with what you choose here. You can change this later in Permissions.',
-                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      'This creates a separate copy called "${a.name}" with the same code and a copy of its saved data as of now. The two apps will not share changes afterwards.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: nameController,
+                      builder: (context, v, child) {
+                        final err = appNameError(
+                          normalizeAppName(v.text),
+                          self: dummy,
+                          apps: store.apps,
+                        );
+                        return TextField(
+                          controller: nameController,
+                          autofocus: true,
+                          textInputAction: TextInputAction.done,
+                          decoration: InputDecoration(
+                            labelText: 'Name for the copy',
+                            errorText: err,
+                            border: const OutlineInputBorder(),
+                          ),
+                        );
+                      },
+                    ),
+                    if (declaredPerms.isNotEmpty ||
+                        declaredHosts.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      for (final perm in declaredPerms)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(permissionLabel(perm)),
+                          subtitle: const Text(
+                            'This copy may show system notifications',
+                          ),
+                          value: approvedPerms.contains(perm),
+                          onChanged: (v) => setDialogState(() {
+                            v
+                                ? approvedPerms.add(perm)
+                                : approvedPerms.remove(perm);
+                          }),
+                        ),
+                      for (final host in declaredHosts)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text('Network access to $host'),
+                          subtitle: const Text(
+                            'This copy may contact this host (https only)',
+                          ),
+                          value: approvedHosts.contains(host),
+                          onChanged: (v) => setDialogState(() {
+                            v
+                                ? approvedHosts.add(host)
+                                : approvedHosts.remove(host);
+                          }),
+                        ),
+                      Text(
+                        'The copy starts with what you choose here. You can change this later in Permissions.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
                       ),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    const Text(
+                      'Tags are copied. Safety snapshots are not. Anything stored only inside the app page - not in its Monofile database - is not copied.',
                     ),
                   ],
-                  const SizedBox(height: AppSpacing.md),
-                  const Text(
-                    'Tags are copied. Safety snapshots are not. Anything stored only inside the app page - not in its Monofile database - is not copied.',
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -2506,9 +2550,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// Long-press shortcut (rev17): opens the tile's own app menu via
+  /// Long-press shortcut: opens the tile's own app menu via
   /// its PopupMenuButton state (the button computes its own anchor
-  /// internally - deterministic, no manual rect math).
+  /// internally: deterministic, no manual rect math).
   final Map<String, GlobalKey<PopupMenuButtonState<String>>> _menuKeys = {};
 
   void _openAppMenu(AppMeta a) {
@@ -2517,7 +2561,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
     final scheme = Theme.of(context).colorScheme;
-    // Cached flag (PERF6-11): no sync directory IO while building a menu.
+    // Cached flag: no sync directory IO while building a menu.
     final hasSnapshot = a.hasSnapshot;
     Row item(IconData icon, String label, [Color? color]) => Row(
       children: [
@@ -2526,7 +2570,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Text(label, style: TextStyle(color: color)),
       ],
     );
-    // Export trio with outcome subtitles (rev17, lens 5): the three
+    // Export trio with outcome subtitles: the three
     // exports differ in data/password, and users conflated them.
     Widget exportItem(IconData icon, String label, String sub) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2558,7 +2602,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         child: exportItem(
           Icons.code,
           'Export code only',
-          'Just the app file; starts with empty saved data',
+          'App file only. It starts with empty saved data.',
         ),
       ),
       PopupMenuItem(
@@ -2676,7 +2720,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// About/Settings surface (UX4-08): the spec's shell owns a
+  /// About/Settings surface: the spec's shell owns a
   /// settings surface; previously version/offline info was a tiny
   /// non-interactive line and per-app settings hid behind ⋮ with no
   /// signpost.
@@ -2705,7 +2749,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   /// One numbered step row for the empty-library state, merged into a
-  /// single TalkBack stop (Stage-2).
+  /// single TalkBack stop.
   Widget _emptyStep(int n, String text) => StepRow(n: n, text: text);
 
   Widget _gridThumb(AppMeta a) {
@@ -2775,7 +2819,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                     child: Text(
                       '${a.pinned ? 'Pinned \u00b7 ' : ''}v${a.version} \u00b7 ${formatLabel(a.format)}',
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -2804,8 +2848,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _thumb(AppMeta a) {
     // Real captured thumbnail from first run when available (D38).
-    // Existence is cached on the meta (Stage-1 perf: no sync stat in
-    // build), and decoding is capped to the 52dp tile at 2x.
+    // Existence is cached on the meta, so build does no sync stat;
+    // decoding is capped to the 52dp tile at 2x.
     if (a.thumbReady) {
       final scheme = Theme.of(context).colorScheme;
       return Container(
@@ -2940,7 +2984,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       unawaited(store.saveSortMode(v));
                     },
                     // CheckedPopupMenuItem: TalkBack announces the
-                    // current mode as checked (A5-5) - a visual-only
+                    // current mode as checked: a visual-only
                     // check icon was inaudible.
                     itemBuilder: (_) => [
                       for (final (value, label) in const [
@@ -2960,7 +3004,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onChanged: (v) => setState(() => _query = v),
               ),
             ),
-          // Version/offline reassurance shows in both states (Stage-2:
+          // Version/offline reassurance shows in both states:
           // previously hidden exactly on first run).
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -2981,8 +3025,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           if (store.apps.any((a) => a.tags.isNotEmpty))
             SizedBox(
-              // 56 (A5-3/A5-6): 48px-tall chips clipped at large text scales.
-              height: 56,
+              // 56: 48px-tall chips clipped at large text scales.
+              height: 56 * MediaQuery.textScalerOf(context).scale(14) / 14,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -3074,7 +3118,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             onPressed: _importFromFile,
                           ),
                           const SizedBox(height: AppSpacing.lg),
-                          // Example apps live in the depository, not in
+                          // Example apps live in the Monofile Apps collection, not in
                           // the APK (D93): Monofile is offline-first, so
                           // the card points at where to get a file and
                           // how to bring it in (share, picker, paste).
@@ -3084,7 +3128,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               child: Column(
                                 children: [
                                   const Text(
-                                    'Or try a real app first',
+                                    'Or try an example app first',
                                     style: TextStyle(
                                       fontWeight: FontWeight.w600,
                                     ),
@@ -3130,7 +3174,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                         messenger.showSnackBar(
                                           const SnackBar(
                                             content: Text(
-                                              'No browser available. Use Copy depository link below instead.',
+                                              'No browser available. Use Copy Monofile Apps link below instead.',
                                             ),
                                           ),
                                         );
@@ -3140,7 +3184,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   const SizedBox(height: AppSpacing.sm),
                                   TextButton.icon(
                                     icon: const Icon(Icons.link),
-                                    label: const Text('Copy depository link'),
+                                    label: const Text(
+                                      'Copy Monofile Apps link',
+                                    ),
                                     onPressed: () async {
                                       final messenger = ScaffoldMessenger.of(
                                         context,
@@ -3155,7 +3201,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       messenger.showSnackBar(
                                         const SnackBar(
                                           content: Text(
-                                            'Depository link copied.',
+                                            'Monofile Apps link copied.',
                                           ),
                                         ),
                                       );
@@ -3194,13 +3240,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : _libraryGrid
                 ? GridView.builder(
                     padding: const EdgeInsets.all(AppSpacing.lg),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 190,
-                          mainAxisExtent: 212,
-                          mainAxisSpacing: AppSpacing.md,
-                          crossAxisSpacing: AppSpacing.md,
-                        ),
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 190,
+                      mainAxisExtent:
+                          212 * MediaQuery.textScalerOf(context).scale(14) / 14,
+                      mainAxisSpacing: AppSpacing.md,
+                      crossAxisSpacing: AppSpacing.md,
+                    ),
                     itemCount: visible.length,
                     itemBuilder: (ctx, i) => _gridCard(visible[i]),
                   )
@@ -3213,8 +3259,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         title: Text(a.name),
                         subtitle: Text(
                           '${a.pinned ? 'Pinned · ' : ''}v${a.version} · ${formatLabel(a.format)} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
                         trailing: PopupMenuButton<String>(
                           key: _menuKeys.putIfAbsent(
@@ -3276,8 +3320,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 width: 56,
                 height: 56,
                 child: Card(
-                  // margin zero (V3-01): CardTheme's vertical 4dp margin
-                  // inset the circle to ~56x48 - an ellipse. Explicit
+                  // margin zero: CardTheme's vertical 4dp margin
+                  // inset the circle to ~56x48: an ellipse. Explicit
                   // elevation restores standard FAB tonal depth.
                   margin: EdgeInsets.zero,
                   elevation: 6,

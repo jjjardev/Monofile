@@ -6,9 +6,9 @@ import '../domain/community_catalog.dart';
 import '../theme/app_tokens.dart';
 import 'library.dart' show IntakePayload;
 
-/// Community example-apps browse (lens 6): a fixed-repo, payment-free
+/// Community example-apps browse: a fixed-repo, payment-free
 /// listing. Tapping Install downloads the file and hands it to the
-/// EXISTING intake queue - the nutrition label, confirm sheet and
+/// EXISTING intake queue: the nutrition label, confirm sheet and
 /// duplicate dialog always run; nothing auto-installs here.
 class CommunityStoreScreen extends StatefulWidget {
   final ValueNotifier<IntakePayload?> intake;
@@ -42,8 +42,7 @@ class _CommunityStoreScreenState extends State<CommunityStoreScreen> {
       'GitHub is busy right now (its free limit). Try again in a bit, or open the collection in your browser.',
     CommunityFetchKind.httpStatus =>
       'GitHub could not load the example list right now. Try again, or open the collection in your browser.',
-    CommunityFetchKind.tooLarge =>
-      'That file is larger than the 32 MB intake cap.',
+    CommunityFetchKind.tooLarge => 'That file is larger than the 32 MB limit.',
     CommunityFetchKind.badRedirect =>
       'GitHub sent us somewhere unexpected. Nothing was downloaded.',
     CommunityFetchKind.integrity =>
@@ -246,7 +245,7 @@ class _CommunityStoreScreenState extends State<CommunityStoreScreen> {
                                 ),
                                 TextButton(
                                   onPressed: () => _loadFiles(app.slug),
-                                  child: const Text('Retry'),
+                                  child: const Text('Try again'),
                                 ),
                               ],
                             ),
@@ -262,15 +261,26 @@ class _CommunityStoreScreenState extends State<CommunityStoreScreen> {
                                     'Too large for Monofile (> 32 MB)',
                                 ].join(' - '),
                               ),
-                              trailing: FilledButton(
-                                onPressed:
-                                    (_downloading != null || file.oversized)
-                                    ? null
-                                    : () => _install(app, file),
-                                child: Text(
-                                  _downloading == '${app.slug}/${file.name}'
-                                      ? 'Downloading...'
-                                      : 'Install',
+                              trailing: Semantics(
+                                container: true,
+                                button: true,
+                                enabled:
+                                    !(_downloading != null || file.oversized),
+                                label: file.oversized
+                                    ? 'Install ${file.name}, too large for Monofile'
+                                    : 'Install ${file.name}',
+                                child: ExcludeSemantics(
+                                  child: FilledButton(
+                                    onPressed:
+                                        (_downloading != null || file.oversized)
+                                        ? null
+                                        : () => _install(app, file),
+                                    child: Text(
+                                      _downloading == '${app.slug}/${file.name}'
+                                          ? 'Downloading...'
+                                          : 'Install',
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

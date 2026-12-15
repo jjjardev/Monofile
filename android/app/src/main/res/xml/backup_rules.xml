@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pre-API-31 counterpart of data_extraction_rules.xml (D2). -->
+<!-- Pre-API-31 counterpart of data_extraction_rules.xml (D2).
+     android:allowBackup="false" in the manifest turns Auto Backup
+     off for these versions; this file stays as a belt-and-braces
+     exclusion for the files domain. -->
 <full-backup-content>
     <exclude domain="file" path="monofile/" />
 </full-backup-content>

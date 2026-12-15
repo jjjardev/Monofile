@@ -1,11 +1,11 @@
-# Monofile — Normative Specification
+# Monofile: Normative Specification
 
 | Field | Value |
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | REVIEW (revision 17 — D96 pending Oracle decision; D105 decided under automode, for ratification) |
-| Decisions | 105 (D1 to D105), 2 OPEN (D52 waived D68; D96 pending Oracle) |
+| Status | REVIEW (revision 18: D96 pending Oracle decision; D105 and D106 decided under automode, for ratification) |
+| Decisions | 106 (D1 to D106), 2 OPEN (D52 waived D68; D96 pending Oracle) |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -127,7 +127,7 @@ Hybrid detection follows the canonical form: an HTML file embedding a Python scr
 3.27. The prompt MUST carry a version stamp, and generated manifests MUST declare `minHost` (the manifest is authoritative; the file header mirrors it). The host MUST compare dotted versions numerically with zero-padding and MUST block installation when `minHost` exceeds the host version, with a plain-language update message. (D47) (D62)
 3.28. The prompt MAY instruct the external AI to ask at most 3 forced-choice questions before coding, and only when intent is ambiguous. (D48)
 3.29. The "Improve this app" variant MUST embed the current header, manifest, and real schema, and MUST default to schema-only (sample rows only on opt-in) plus the upgrade protocol of plain-language diff, migration, and version bump. (D45) (D32)
-3.30. New-HTML and Improve shipped in v1. The New-Python and Hybrid tails ship with the gated Python phase; the D81 spike gate passed and the prohibition on offering them while absent is lifted (D95) — they MUST be offered only while the corresponding runtime is present and passing its gate. (D15) (D46) (D81) (D95)
+3.30. New-HTML and Improve shipped in v1. The New-Python and Hybrid tails ship with the gated Python phase; the D81 spike gate passed and the prohibition on offering them while absent is lifted (D95). They MUST be offered only while the corresponding runtime is present and passing its gate. (D15) (D46) (D81) (D95)
 
 ### 3.8 Python phase (gated)
 3.31. Python MUST execute as Pyodide (CPython-to-WASM) inside a module worker, stdlib subset only, with threading/sockets/ssl-class limitations documented in the prompt tail. Stdlib CLI tools are supported in one-shot mode (section 3.8 CLI rules below); curses/TTY programs, subprocess, and network sockets remain unsupported. (D17) (D5) (D70) (D71) Host-mediated fetch for Python is provided by D82 (`monofile.net.post`/`sleep`, approved-hosts only); Python itself still has no sockets.
@@ -246,7 +246,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D53 [DECIDED] Per-app WebView isolation uses a unique per-app origin plus an unforgeable per-instance bridge token validated host-side; a shared origin is never the trust boundary; storage isolated per app profile/process
 - D54 [DECIDED] Bridge SQL is statement-allowlisted (SELECT/INSERT/UPDATE/DELETE only, single statement verified, bound params); DDL is migrations-only; ATTACH/PRAGMA/VACUUM and transaction control are denied to app code
 - D55 [DECIDED] Python worker reaches the bridge only via a page-side relay shim with a session token; protocol adds begin/commit/rollback session calls and atomic executemany; direct window/fetch access from the worker is denied
-- D56 [DECIDED] Host UUID is authoritative identity; manifest id is a claim — any identity/name match on import requires explicit user confirmation showing provenance; never a silent overwrite
+- D56 [DECIDED] Host UUID is authoritative identity; manifest id is a claim: any identity/name match on import requires explicit user confirmation showing provenance; never a silent overwrite
 - D57 [DECIDED] A strict CSP is injected per app WebView: remote script execution denied, connect-src limited to approved allowlist (covers fetch/WebSocket/workers), object/base denied
 - D58 [DECIDED] Export data block is base64 SQLite snapshot with versioned delimiter lines carrying SHA-256 and byte length; import must verify both before use and reject on mismatch
 - D59 [DECIDED] Manifest schema must define initial creation; migration chain must be complete and contiguous from version 0 to schema.version; fresh installs run the full chain in one transaction
@@ -258,7 +258,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D65 [DECIDED] AC-2 metric defined (attempt = first import of a Builder-generated file; success = reaches first screen and completes a save+reload smoke workflow with no host edits; denominator = all logged attempts with n reported); spike gate must record exact device model/Android/WebView version in evidence
 - D66 [DECIDED] Error matrix gains disk-full (abort upgrade/save, old version intact) and corrupt-export-checksum (reject import) rows
 - D67 [DECIDED] Performance/hardening set: Safe Browsing on, shared intents staged privately and treated untrusted, log exports redact row values, WebViews destroyed on app close, Python payload unpacked once per payload version with integrity re-verified, library sorts last-opened first then name, touch targets >=48dp with TalkBack labels
-- D68 [DECIDED] Freeze waiver for D52 — waived for v1 because trademark clearance gates production launch (D52/D13; cross-ref corrected rev15/D98), not closed testing or the Stage 2 build
+- D68 [DECIDED] Freeze waiver for D52: waived for v1 because trademark clearance gates production launch (D52/D13; cross-ref corrected rev15/D98), not closed testing or the Stage 2 build
 - D69 [DECIDED] Author attribution corrected to Jessie James Jarder (jjjardev); metadata only, no normative change
 - D70 [DECIDED] Python CLI tool support added by amendment, standard-library only; curses/TTY, subprocess, pip, sockets, threading remain unsupported
 - D71 [DELEGATED] CLI execution is one-shot per run: argv in, pre-supplied stdin, captured stdout/stderr, exit banner, no session state between runs
@@ -286,11 +286,18 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D92 [DECIDED] Sample transfer (production-polish, owner-directed): the bundled Isekai Indexer sample is removed from the Monofile APK/repo and transferred byte-identical to the Monofile Apps depository (jjjardev/monofile-apps, apps/isekai-indexer/, paired hybrid UI + CLI sharing id/schema v12). §3.43 is rewritten: no bundled samples; the empty-library state points at the depository and offers in-app open/paste paths; depository files install only via the standard confirm intake. Supersedes D83
 - D93 [DECIDED] Stage-2 UX system recorded (mechanism/presentation under DC-1..DC-8, no normative change): extracted theme with design tokens and Material You dynamic colour (branded-seed fallback, dynamic_color pinned 1.7.0 for this toolchain); 48dp minimums enforced in button themes; nutrition label as icon rows with human glossary labels (formatLabel/permissionLabel) and collapsed provenance; one permission conversation with persisted 7-day Ask-later snooze (permissionsAskedAtMs); error dialogs lead plain and collapse raw details; Builder reordered New-first with an in-app idea dialog (idea replaces the placeholder, prompt still ends with the user's text), real Manifest.toJson() serialization shared by Improve and console copy (single user slot in full-context copy, always-full log regardless of the Errors-only filter), shared enumerated self-check list across variants, hybrid worked snippet; console sheet is log-first with coloured error lines and confirmed Clear; Back walks WebView history before popping; WebView Semantics wrapper removed; fullscreen chrome auto-hides (3s) and reappears on tap; staged delete with 5s Undo; empty state shows version line, hideable search, semantic step rows. Splash uses bitmap launch backgrounds (API-31 SplashScreen styles reverted: resource linking fails on android:style/Theme.SplashScreen under this AGP/compileSdk pairing, verified on-device build)
 - D94 [DECIDED] Python bridge surface completion: monofile.ui.text_input/button/slider/table/chart enumerated in §3.10 as host-rendered dialogs under the D63/D55 relay umbrella; PLAY_POLICY_REVIEW re-run recorded (rev15)
-- D95 [DECIDED] Python spike gate passed (D81): §3.30 prohibition lifted, NG-4/D81 restated — HTML-embedding-Python hybrid shipped; py-embedding-HTML remains later phase (rev15)
+- D95 [DECIDED] Python spike gate passed (D81): §3.30 prohibition lifted, NG-4/D81 restated: HTML-embedding-Python hybrid shipped; py-embedding-HTML remains later phase (rev15)
 - D96 [OPEN] Sandbox equivalence promotion to normative text (§§3.4–3.8/§5 outcome restatement, Safe Browsing disposition, watchdog-not-RSS cap, js-module residual): mechanism fixes landed (pinned dom/database storage off, safeBrowsing pinned on), normative restatement awaits explicit Oracle acceptance of relaxed MUSTs
 - D97 [DECIDED] Distribution channel semantics: signed GitHub sideload tags v1.0.0+ are the pre-production/development channel (RELEASE.md process); Play closed testing → production (§3.39) remains the mandatory Play sequence and is not satisfied by sideload tags
 - D98 [DECIDED] Decision-log errata (append-only): D83 superseded by D92; D85 production deferral superseded by D89; D50 term resolved by D51; D68 gate ref corrected to D52/D13; revision-heading map Rev11→Rev14→Rev13→Rev12 with Rev5/Rev10 headings folded into neighbours; §6 index restored to numeric order at rev15
-- D99 [DECIDED] Staged-delete undo window extended 5s→15s (purge at 16s) so TalkBack/switch users can operate Undo (mechanism under DC-7/D93; amends D93 timing only) — recorded under Oracle automode instruction 2026-12-14, for Oracle ratification
+- D99 [DECIDED] Staged-delete undo window extended 5s→15s (purge at 16s) so TalkBack/switch users can operate Undo (mechanism under DC-7/D93; amends D93 timing only). Recorded under Oracle automode instruction 2026-12-14, for Oracle ratification
+- D100 [DECIDED] Community example-apps browse: fixed-host, payment-free browse of jjjardev/monofile-apps through the standard intake confirm flow; nothing auto-installs (amends the NG-2 reading)
+- D101 [DECIDED] Encrypted backup (.monofile.bak): PBKDF2-HMAC-SHA256 plus AES-256-GCM envelope; wrong password and tampering are indistinguishable; shipped ungated with the D88 tension flagged for the Stage-9 billing round
+- D102 [DECIDED] Visual Git version history: append-only restore nodes (newest 30 and at most 96 MiB per app), journaled restore that rolls forward; shipped ungated with the same D88 flag
+- D103 [DECIDED] Duplicate app: separate library entry via verified snapshot restore, shared manifestId, re-consented permissions and hosts, duplicate genesis node
+- D104 [DECIDED] Pyodide cold-start warmup: CLI host page preloads an empty init and queues the first real run behind it; runner prefetches verified assets during prepare; hidden warm WebView rejected
+- D105 [DECIDED] Batch-2 feature set: guided Python CLI with embedded help and Copy output, Builder guidebook, QnA mode, library grid and pin, runner Improve action, export discoverability, dialog inset caps (rev17)
+- D106 [DECIDED] Polish-round punctuation: new decision entries carry no em dash in entry text; the structural source suffix keeps the em dash form the spec verifier requires; live text (app strings, prompts, public docs) carries zero em dashes. Entries D1 to D105 unchanged.
 
 ## 7. Acceptance Criteria
 
@@ -331,7 +338,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 
 ## 10. Open Questions
 
-- OQ-3 (D52): Does "Monofile" clear USPTO/EUIPO/WIPO trademark, Google Play, GitHub, and domain checks, and what is the fallback name — blocks production launch under this name, not closed testing or the Stage 2 build. Waived at the freeze gate for v1 closed testing (D68); the launch gate in section 3.41 remains in force.
-- OQ-4 (D96): Restate §§3.4–3.8/§5 sandbox MUSTs as outcome requirements with the D86 equivalence (unique per-app origin + interception + token-validated handler; Safe Browsing pinned on for plugin 6.1.5; 256 MB cap watchdog-enforced; js-module probe S8-13 pending) — explicit Oracle acceptance of the relaxed MUSTs required before re-freezing those clauses at rev 16.
+- OQ-3 (D52): Does "Monofile" clear USPTO/EUIPO/WIPO trademark, Google Play, GitHub, and domain checks, and what is the fallback name? It blocks production launch under this name, not closed testing or the Stage 2 build. Waived at the freeze gate for v1 closed testing (D68); the launch gate in section 3.41 remains in force.
+- OQ-4 (D96): Restate §§3.4–3.8/§5 sandbox MUSTs as outcome requirements with the D86 equivalence (unique per-app origin + interception + token-validated handler; Safe Browsing pinned on for plugin 6.1.5; 256 MB cap watchdog-enforced; js-module probe S8-13 pending). Explicit Oracle acceptance of the relaxed MUSTs is required before re-freezing those clauses at the next frozen revision.
 
 ---

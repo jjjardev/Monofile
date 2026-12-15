@@ -88,14 +88,14 @@ class _MonofileAppState extends State<MonofileApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     // Material You dynamic colour when the OS offers it, branded seed
-    // fallback otherwise (Stage-2 design system).
+    // fallback otherwise.
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) => ValueListenableBuilder<ThemeMode>(
         valueListenable: widget.store.themeModeNotifier,
         builder: (context, mode, _) => MaterialApp(
           title: 'Monofile',
           debugShowCheckedModeBanner: false,
-          // Harmonized (V3-04): wallpaper hue survives, but semantic
+          // Harmonized: wallpaper hue survives, but semantic
           // roles stay anchored toward the brand hue instead of clashing.
           theme: buildAppTheme(
             Brightness.light,

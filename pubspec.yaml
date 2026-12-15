@@ -1,5 +1,5 @@
 name: monofile
-description: "Monofile — run single-file AI apps (.html/.py/hybrid) offline on Android, each with a private SQLite database. No account, no servers."
+description: "Monofile: run single-file AI apps (.html/.py/hybrid) on Android, each with a private SQLite database. No account, no Monofile servers."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev

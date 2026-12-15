@@ -649,12 +649,12 @@ void main() {
       'python tail carries a complete worked example + host limits (F-03/F-15)',
       () {
         final py = variantNewPython();
-        expect(py, contains('Complete mini example'));
+        expect(py, contains('Example (adapt it):'));
         expect(py, contains('com.yourname.counter'));
         expect(py, contains('10 seconds'));
         // Honest limits (P3-01): 256 MB was never enforced (watchdog
         // only, recorded deviation) - prompt must not claim a cap.
-        expect(py, contains('NO enforced'));
+        expect(py, contains('No enforced memory cap'));
         expect(py, isNot(contains('memory cap is 256 MB')));
         expect(variantHybrid(), contains('no pip imports'));
       },
@@ -715,6 +715,10 @@ void main() {
       );
       expect(imp, contains('FEASIBILITY FIRST'));
       expect(imp, contains('existing data must survive'));
+      expect(imp, contains('Verdict:'));
+      expect(imp, contains('STOP after step 3'));
+      expect(imp, contains('Recommended:'));
+      expect(wordCount(imp), lessThanOrEqualTo(1750));
       final impOff = buildImprovePrompt(
         code: 'x',
         manifestJson: '{}',
@@ -723,6 +727,10 @@ void main() {
       expect(impOff, isNot(contains('FEASIBILITY FIRST')));
       final conv = buildConverterPrompt(sourceCode: '<html></html>', qna: true);
       expect(conv, contains('FEASIBILITY FIRST'));
+      expect(conv, contains('Verdict:'));
+      expect(conv, contains('STOP after step 3'));
+      expect(conv, contains('Recommended:'));
+      expect(wordCount(conv), lessThanOrEqualTo(1750));
       final convOff = buildConverterPrompt(sourceCode: '<html></html>');
       expect(convOff, isNot(contains('FEASIBILITY FIRST')));
     });
@@ -764,6 +772,10 @@ void main() {
       expect(page, contains('id="helpbtn"'));
       expect(page, contains('id="copyout"'));
       expect(page, contains('MANIFEST_USAGE'));
+      expect(page, contains('Loading help...'));
+      expect(page, contains('Run --help'));
+      expect(page, contains('Copy output'));
+      expect(page, contains('No built-in help for this tool yet.'));
       // Served JS must carry two-char \\n escapes, never literal
       // newlines inside its string literals (device SyntaxError).
       expect(page, contains(r'CLI rules:\n'));
@@ -777,6 +789,9 @@ void main() {
       expect(kBuilderGuide.length, 8);
       final ids = <String>{};
       for (final e in kBuilderGuide) {
+        expect(e.pickBecause, isNot(contains('\u2014')));
+        expect(e.avoidWhen, isNot(contains('\u2014')));
+        expect(e.example, isNot(contains('\u2014')));
         expect(e.name, isNotEmpty);
         expect(e.pickBecause, isNotEmpty);
         expect(e.avoidWhen, isNotEmpty);

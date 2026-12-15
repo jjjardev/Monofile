@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'theme/app_tokens.dart';
 
 /// One numbered step row, merged into a single TalkBack stop.
-/// Shared by the library empty state and the Builder screen - the
+/// Shared by the library empty state and the Builder screen: the
 /// former two copy-pasted implementations had already drifted
-/// (V3-10/ARCH-12).
+///.
 class StepRow extends StatelessWidget {
   final int n;
   final String text;

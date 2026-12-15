@@ -2,11 +2,9 @@
 // One copy-paste block per variant: shared core + short runtime tail.
 // User-facing name is "Monofile Builder" everywhere (D50/D51).
 //
-// Stage-8 prompt swarm (2026-12-14): every factual rule about the
-// runtime is single-sourced below (netRule, hostLimitsPy,
-// selfCheckList, header/manifest templates) and interpolated into the
-// variants, after an 8-lens audit found the same rule stated three
-// different ways - or not at all - across variants. Contract tests in
+// Every factual runtime rule is single-sourced below (netRule,
+// hostLimitsPy, selfCheckList, header and manifest templates) and
+// interpolated into the variants. Contract tests in
 // test/monofile_test.dart pin the cross-variant invariants.
 
 import 'models.dart';
@@ -17,11 +15,11 @@ const String promptVersionStamp = 'Monofile Builder prompt v1';
 
 /// The one CHECK output format, referenced by every variant.
 const String checkFormat =
-    'CHECK format: exactly one line per item, `CHECK <item>: PASS` or '
+    'CHECK format: `CHECK <item>: PASS` or '
     '`CHECK <item>: FAIL` (convert trade-offs: `CHECK note: ...` lines '
     'after the list).';
 
-/// Host-mediated Python network rule - the ONE signature/contract,
+/// Host-mediated Python network rule: the ONE signature/contract,
 /// interpolated into Python, Hybrid and Convert prompts (D82).
 const String netRule = r'''
 NETWORK (Python): monofile.net.post(url, body='', headers=None,
@@ -29,30 +27,29 @@ timeout=30, method='POST') -> dict {status, headers, text} (plus
 truncated:true when the 2 MB response cap cuts in). Rules: url MUST be
 https://<approved-host> on port 443 (no http, no custom port); body
 MUST be a string - build JSON yourself with json.dumps(data), never
-pass a dict (it will NOT be JSON-encoded for you); only POST/PUT carry
+pass a dict (it will NOT be JSON-encoded); only POST/PUT carry
 a body (GET bodies are dropped); timeout is clamped to 1-120s with a
 15s connect timeout; redirects are followed max 3 hops staying on
 approved https hosts; request and response bodies cap at 2 MB. Errors
 (unapproved/non-public host, timeout, redirect refusal) RAISE
 RuntimeError in Python - they do not return as a dict; wrap calls you
 depend on in try/except RuntimeError. monofile.net.sleep(seconds)
-waits, clamped to 0-120s per call - call it repeatedly to wait longer.
+waits, clamped to 0-120s per call - call it repeatedly.
 Python itself has no sockets.
 ''';
 
-/// Python host limits - the ONE wording, reused by Python, Hybrid and
+/// Python host limits: the one wording, reused by Python, Hybrid and
 /// Convert prompts (256 MB is not an enforced cap; spec §3.21 records
-/// the watchdog-enforced deviation honestly).
+/// the watchdog-enforced deviation).
 const String hostLimitsPy = r'''
 HOST LIMITS (Python): a run/call with NO BRIDGE ACTIVITY (db/kv/net/
 ui bridge calls - printing alone does NOT count as progress) for
 10 seconds is stopped; in hybrid the worker is terminated and loses
 its state (blocks re-execute on next call). Calls waiting on
-monofile.net.* are exempt up to their 120s cap. There is NO enforced
-memory cap - keep datasets modest; the platform may kill an
-overgrown worker. Yield via a bridge call at least every few seconds
+monofile.net.* are exempt up to their 120s cap. No enforced memory cap, so keep datasets small or the platform may
+kill the worker. Yield via a bridge call at least every few seconds
 during long pure-Python work. First load of the bundled Python
-system takes ~10s in a fresh process (30s startup limit), then fast.
+system takes ~10s in a fresh process (30s startup limit).
 ''';
 
 /// The enumerated self-gate (D44), shared verbatim by Improve,
@@ -60,7 +57,7 @@ system takes ~10s in a fresh process (30s startup limit), then fast.
 /// inside the core §7 list plus New-only extras.
 const String selfCheckList = r'''
 SELF-CHECK - after the file, print exactly one line per item.
-CHECK format: exactly one line per item, `CHECK <item>: PASS` or
+CHECK format: `CHECK <item>: PASS` or
 `CHECK <item>: FAIL`:
 - Parses as one complete file
 - No undeclared network or permissions
@@ -94,8 +91,8 @@ const String _manifestHtml = r'''
 
 const String _outputRulesHead = r'''
 
-You build ONE self-contained file for Monofile (Android, offline). The
-file IS the app: no project, no build step, no external assets.
+Build one self-contained Monofile file (Android, offline): no project,
+build step, or external assets.
 
 OUTPUT RULES (strict)
 - Output ONLY the complete file (no prose/fences before it). After
@@ -105,7 +102,7 @@ OUTPUT RULES (strict)
 
 const String _ambiguousBulletHtml =
     r'''- If the request is ambiguous, ask at most 3 questions first (one line
-  each, lettered options a/b/c), then build. Otherwise just build.
+  each, lettered options a/b/c), then build. Otherwise build.
 ''';
 
 const String _outputRules = '$_outputRulesHead$_ambiguousBulletHtml';
@@ -124,9 +121,9 @@ Permissions: <notifications | none>
 Network: deny | allowlist: host1, host2
 Changelog: <one line per version, newest last>
 -->
-The MANIFEST is the host-read contract; the header is the human/AI
-handoff record. The host never cross-checks the two - keep them
-truthful anyway. Header key names are case-sensitive.
+MANIFEST is the host-read contract. Header is handoff only; the host
+never cross-checks them, so keep both truthful. Header key names are
+case-sensitive.
 ''';
 
 const String _manifestHtmlSection = r'''
@@ -143,7 +140,7 @@ Exact JSON types: schema.version and each migration "to" are bare
 ints (1, not "1.0" - "1.0" parses 0 and installs NO tables);
 version/minHost dotted-numeric strings; lists for permissions/
 allowlist/migrations. Host checks numbering only (version = highest
-"to", 1..N): keep sql correct.
+"to", 1..N).
 ''';
 
 const String _dataRules = r'''
@@ -168,8 +165,6 @@ const String _dataRules = r'''
 
 const String _bridgeJsSafetyInterface = r'''
 4) BRIDGE (JavaScript): global `monofile`, all async (always await).
-(In Python the same bridge is SYNCHRONOUS - see PYTHON TAIL; never
-await there.)
 - monofile.db.query(sql, params) -> rows[] for SELECT,
   {affected:n} for INSERT/UPDATE/DELETE. Bind every value with ?
   placeholders. One statement per call. Only first-keyword SELECT,
@@ -222,10 +217,10 @@ await there.)
 
 6) INTERFACE: the first screen IS the app (no landing/hero/welcome page)
 - One column, max-width 560px, notch padding (safe-area-inset-top),
-  prefers-color-scheme if themed. Real labelled controls, ≥48px,
+  prefers-color-scheme if themed. Labelled controls, ≥48px,
   visible focus, TalkBack-friendly. JS submit (preventDefault, await,
   re-query, re-render from DB - never trust page memory).
-- Loading/empty (helpful next step)/error states everywhere.
+- Loading/empty (helpful next step)/error states.
   Destructive actions: two-tap confirm. Long lists: textContent
   rebuilds + LIMIT-capped SELECTs.
 
@@ -289,9 +284,8 @@ render();
 ''';
 
 const String _pythonTailA = r'''
-PYTHON TAIL: one .py file. The core HTML forms (§1 header, §2 script
-manifest, §5 textContent, §6 interface) do NOT apply - use the
-#-forms below. Standard library ONLY (no pip; no subprocess/sockets/
+PYTHON TAIL: one .py file. The HTML header, script manifest,
+textContent and interface rules do not apply. Use the #-forms below. Standard library ONLY (no pip; no subprocess/sockets/
 threads - they fail at runtime; no curses/TTY; urllib sockets fail -
 use monofile.net only; no `js` module in pure-Python apps). Header:
 leading "# Key: value" lines, same keys. Manifest: ONE comment line,
@@ -301,9 +295,8 @@ API (import monofile; SYNCHRONOUS - never await):
 - db.query(sql, params): SELECT -> LIST OF DICTS; writes ->
   {"affected": int} (check it - the dict is truthy even at 0).
   params: list/tuple of ? values, never a string/dict. No
-  last-insert-id: re-query ORDER BY id DESC LIMIT 1. Same SQL
-  rules/caps as §4: one statement, 10,000-row read cap, 1 MB
-  SQL/params. BLOB cells: {"__blob_b64": "..."} dicts.
+  last-insert-id: re-query ORDER BY id DESC LIMIT 1. One statement per call. Read cap is 10,000 rows. SQL and params
+each cap at 1 MB. BLOB cells: {"__blob_b64": "..."} dicts.
 - db.executemany(sql, list_of_param_lists): one atomic transaction
   (1000 sets, ≤1 MB params) -> {"affected": n}. Use for imports,
   not query loops.
@@ -325,8 +318,7 @@ API (import monofile; SYNCHRONOUS - never await):
   when tapped; ui.slider(label, min, max, value) -> number (pass
   value explicitly; default 50 may be out of range); ui.confirm(
   label) -> True/False. ui.table(rows, columns=None) and
-  ui.chart(points) display and return IMMEDIATELY (a following
-  dialog replaces them - one at a time); chart points are
+  ui.chart(points) display and return IMMEDIATELY (a following dialog replaces them); chart points are
   [[label, value], ...] (bare numbers render blank).
 - Errors: EVERY monofile.* call can raise RuntimeError (bad SQL,
   missing table, unapproved host, denied permission). Wrap calls
@@ -355,8 +347,7 @@ API (import monofile; SYNCHRONOUS - never await):
 ''';
 
 const String _pythonExample = r'''
-Complete mini example (adapt freely). Note the CHECK lines are
-Python COMMENTS so the pasted file still parses:
+Example (adapt it):
 # Monofile-Builder: 1
 # Intent: Counter with a saved count
 # App-Id: com.yourname.counter
@@ -402,7 +393,7 @@ OUTPUT RULES (strict)
 
 const String _ambiguousBulletPy =
     r'''- If the request is ambiguous, ask at most 3 questions first
-  (lettered a/b/c), then build. Otherwise just build.
+  (lettered a/b/c), then build. Otherwise build.
 ''';
 
 const String _outputRulesPy = '$_outputRulesPyHead$_ambiguousBulletPy';
@@ -435,8 +426,7 @@ output) for CLI tools - the host page shows it as the help panel:
 ''';
 
 const String _bridgePyRules = r'''
-4) BRIDGE (Python, synchronous): import monofile. Same SQL rules/
-caps/limits as the PYTHON TAIL below (normative). Persist only via
+4) BRIDGE (Python, synchronous): import monofile. Persist only via
 db/kv; scratch is per-run. Only permission string: `notifications`.
 Hosts: bare lowercase DNS names in network.allowlist (LIST decides;
 "mode" ignored; empty = deny).
@@ -451,8 +441,7 @@ const String _hybridTailA = r'''
 HYBRID TAIL: one .html file; Python in <script type="text/python">
 blocks (exact quoted form mandatory - text/py/unquoted/spaced
 attributes are NOT recognized); interface in HTML/JS. Declare
-"runtime":["html","python"] truthfully (host detects format from
-content; the field is descriptive, not a gate). Python blocks:
+"runtime":["html","python"] truthfully (host detects format from content). Python blocks:
 column-0, top-level defs ONLY (no side effects), shared namespace
 across blocks in document order, executed lazily on your FIRST
 py.call as __main__ (a block error then rejects that first call);
@@ -495,7 +484,7 @@ const String _limitsShort = r'''
 LIMITS: no bridge activity for 10s stops the call and restarts the
 worker (state lost, blocks re-execute; net.* waits exempt ≤120s).
 No enforced memory cap - keep datasets modest. First py.call may
-take ~10s loading, then fast.
+take ~10s loading.
 ''';
 
 final String hybridTail = '$_hybridTailA$_netShort$_limitsShort';
@@ -525,17 +514,14 @@ https hosts; errors raise. DDL only in migrations.
 
 const String improveTail = r'''
 IMPROVE MODE
-You are given the current file (code + header + manifest) and its real
+You are given the current file (code + header + manifest) and its
 database schema below. Change ONLY what the request needs.
 1. State a plain-language diff summary first (2-4 lines): what changes
    for the user, and what happens to existing data.
 2. Schema change? APPEND a new migration (next "to" number), bump
    schema.version in manifest AND header. Never drop/rename columns,
-   never edit old migrations. Existing rows survive untouched. The
-   SCHEMA block below is the host's dump of the live database (table
-   definitions with types/constraints/indexes) - treat it as the
-   current definition even when the manifest's migrations list is
-   summarized or empty.
+   never edit old migrations. Existing rows survive untouched. Treat the SCHEMA block below as the current definition, even if the
+   manifest migrations list is summarized or empty.
 3. Bump App-Version; append one Changelog line; keep the header and
    manifest permissions/network truthful; keep the file single-file.
 4. After the summary, output the COMPLETE updated file only (no
@@ -561,8 +547,8 @@ String _slotEnding(String heading, String placeholder, String filled) {
 }
 
 /// New-app prompts end with the user's own description slot. When the
-/// user describes the app in Monofile first (Stage-2 idea dialog), the
-/// idea replaces the placeholder so nothing is copied verbatim into
+/// user describes the app in Monofile first (idea dialog), the idea
+/// replaces the placeholder so nothing is copied verbatim into
 /// the external AI; the prompt still ends with the user's text.
 String _ideaEnding(String idea) => _slotEnding(
   'YOUR APP IDEA: instructions end above. What to build '
@@ -571,8 +557,8 @@ String _ideaEnding(String idea) => _slotEnding(
   idea,
 );
 
-/// One selectable design theme for Builder prompts (lens 3 catalog).
-/// The fragment is prompt text only - it never touches host theming.
+/// One selectable design theme for Builder prompts.
+/// The fragment is prompt text only: it never touches host theming.
 class DesignTheme {
   final String id;
   final String label;
@@ -609,28 +595,28 @@ const List<DesignTheme> designThemes = [
     label: 'Retro 90s Web',
     description: 'Silver desktop panels, bevelled buttons, navy headings',
     fragment:
-        'Flat silver-grey #C0C0C0 panels, navy #000080 headings, black Arial/Times text, bevelled outset borders (inset fields), 2px radius, chunky padded buttons. Nostalgic desktop-web feel, no tiled background image. $_a11yTail',
+        'Flat silver-grey #C0C0C0 panels, navy #000080 headings, black Arial/Times text, bevelled outset borders (inset fields), 2px radius, chunky padded buttons. No tiled background image. $_a11yTail',
   ),
   DesignTheme(
     id: 'y2k-chrome',
     label: 'Y2K Chrome',
     description: 'Shiny silver, blue and pink bubbles',
     fragment:
-        'Chrome gradients of silver, sky-blue and pink, bubbly rounded 18px corners, glossy metallic borders, bold rounded system headings. Playful futuristic Y2K sparkle, flat areas behind body text. $_a11yTail',
+        'Chrome gradients of silver, sky-blue and pink, bubbly rounded 18px corners, glossy metallic borders, bold rounded system headings. Keep flat areas behind body text. $_a11yTail',
   ),
   DesignTheme(
     id: 'retro-terminal',
     label: 'Retro Terminal',
     description: 'Pale green mono text on near-black console, always dark',
     fragment:
-        'Near-black green #0A0F0A background (dark in both colour schemes), pale green #B7F7C5 monospace text, brighter green headings only, square 2px corners, prompt-style labels. Quiet hacker-console mood, no flicker animation. $_a11yTail',
+        'Near-black green #0A0F0A background (dark in both colour schemes), pale green #B7F7C5 monospace text, brighter green headings only, square 2px corners, prompt-style labels. No flicker animation. $_a11yTail',
   ),
   DesignTheme(
     id: 'brutalist',
     label: 'Brutalist Bold',
     description: 'Black borders, hard shadows, loud poster look',
     fragment:
-        'White or vivid yellow #FFDC00 background, pure black text, thick 3px black borders, hard offset shadows, zero radius, Arial Black headings over Arial body. Loud poster-like honesty, no gradients. $_a11yTail',
+        'White or vivid yellow #FFDC00 background, pure black text, thick 3px black borders, hard offset shadows, zero radius, Arial Black headings over Arial body. No gradients. $_a11yTail',
   ),
   DesignTheme(
     id: 'swiss-mono',
@@ -644,7 +630,7 @@ const List<DesignTheme> designThemes = [
     label: 'Editorial',
     description: 'Magazine serif headlines, thin rules, calm reading',
     fragment:
-        'Warm off-white #FDFBF7, ink #1A1A1A text, Georgia serif headlines, clean sans body, thin rules, generous line-height and margins, 6px radius. Refined magazine reading feel, single column. $_a11yTail',
+        'Warm off-white #FDFBF7, ink #1A1A1A text, Georgia serif headlines, clean sans body, thin rules, generous line-height and margins, 6px radius. Single column. $_a11yTail',
   ),
   DesignTheme(
     id: 'dark-neon',
@@ -673,14 +659,14 @@ const List<DesignTheme> designThemes = [
     label: 'Warm Paper',
     description: 'Cream paper, terracotta accent, cosy notebook warmth',
     fragment:
-        'Cream paper #FAF6EE background, warm ink #2A251C text, terracotta #B3552F accent, Georgia headings with sans body, 10px radius, notebook-like ruled spacing. Cozy handwritten-letter warmth without handwriting fonts. $_a11yTail',
+        'Cream paper #FAF6EE background, warm ink #2A251C text, terracotta #B3552F accent, Georgia headings with sans body, 10px radius, notebook-like ruled spacing. No handwriting fonts. $_a11yTail',
   ),
   DesignTheme(
     id: 'earth-nature',
     label: 'Earth & Nature',
     description: 'Sand, moss green and clay, calm outdoors',
     fragment:
-        'Sand #F3EEE3 background, deep forest ink #26331F text, moss #4C6B43 and clay #B07A4A accents, 14px radius, airy natural spacing, serif headings. Calm outdoors feel, no leaf imagery needed. $_a11yTail',
+        'Sand #F3EEE3 background, deep forest ink #26331F text, moss #4C6B43 and clay #B07A4A accents, 14px radius, airy natural spacing, serif headings. No leaf imagery. $_a11yTail',
   ),
   DesignTheme(
     id: 'corporate',
@@ -694,14 +680,14 @@ const List<DesignTheme> designThemes = [
     label: 'Color-Block Pop',
     description: 'Navy, coral, mustard and pale-teal poster blocks',
     fragment:
-        'Bold section blocks in navy, coral, mustard and pale teal, dark ink text on light blocks and white only on navy, 16px radius, big headings, chunky spacing. Confident poster energy, flat colour only. $_a11yTail',
+        'Bold section blocks in navy, coral, mustard and pale teal, dark ink text on light blocks and white only on navy, 16px radius, big headings, chunky spacing. Flat colour only. $_a11yTail',
   ),
   DesignTheme(
     id: 'playful-rounded',
     label: 'Playful Rounded',
     description: 'Chunky coral/yellow/sky toybox shapes',
     fragment:
-        'Cream #FFF9EE background, dark cocoa #33261A text, chunky coral, sunny yellow and sky blocks (dark text on each), 20px radius, oversized padding, bold rounded headings. Toybox-cheerful, never babyish imagery. $_a11yTail',
+        'Cream #FFF9EE background, dark cocoa #33261A text, chunky coral, sunny yellow and sky blocks (dark text on each), 20px radius, oversized padding, bold rounded headings. No babyish imagery. $_a11yTail',
   ),
 ];
 
@@ -713,7 +699,7 @@ DesignTheme? designThemeById(String id) =>
 String designFragmentForId(String id, {String custom = ''}) =>
     id == 'custom' ? custom.trim() : designThemeById(id)?.fragment ?? '';
 
-/// Fallback restyle option guaranteed present (lens 4 ABK-06).
+/// Fallback restyle option guaranteed present.
 const DesignTheme kPolishTheme = DesignTheme(
   id: 'polish',
   label: 'Polish current look',
@@ -725,7 +711,7 @@ const DesignTheme kPolishTheme = DesignTheme(
 
 /// Canned change request for the Builder "Optimize this app" tile.
 /// Rides the Improve machinery; behavior/data/hosts must not change.
-/// One guidebook entry for the Builder screen (rev17): helps the
+/// One guidebook entry for the Builder screen: helps the
 /// user pick the right builder for their situation. [actionId]
 /// matches the tile ids in prompt_kit_screen; null = cross-reference
 /// only (the action lives elsewhere, e.g. console-fix in the runner).
@@ -747,9 +733,7 @@ class BuilderGuideEntry {
 const List<BuilderGuideEntry> kBuilderGuide = [
   BuilderGuideEntry(
     name: 'New HTML app',
-    pickBecause:
-        'You need screens, buttons, forms or lists with saved data — '
-        'most everyday apps live here.',
+    pickBecause: 'You need screens, buttons, forms or lists with saved data.',
     avoidWhen:
         'The main job is heavy calculation or processing files in '
         'bulk; that belongs in Python.',
@@ -785,7 +769,7 @@ const List<BuilderGuideEntry> kBuilderGuide = [
         'from somewhere else.',
     avoidWhen:
         'You only have an idea (use New instead), or you expect old '
-        'saved data or servers to carry over — converted apps '
+        'saved data or servers to carry over. Converted apps '
         'start with an empty database.',
     example: 'Turn this single-file to-do page into a Monofile app.',
     actionId: 'convert',
@@ -794,7 +778,7 @@ const List<BuilderGuideEntry> kBuilderGuide = [
     name: 'Improve this app',
     pickBecause:
         'An installed app needs a new feature, a fix, or a '
-        'behaviour change — its saved data is preserved.',
+        'behaviour change. Its saved data is preserved.',
     avoidWhen:
         'Nothing is installed yet, or the request is only speed '
         'or appearance (use Optimize / Restyle).',
@@ -825,23 +809,23 @@ const List<BuilderGuideEntry> kBuilderGuide = [
     name: 'Fix from the console log',
     pickBecause:
         'The app errors or crashes and you can open its Console '
-        'inside the app — the log explains what happened.',
+        'inside the app. The log explains what happened.',
     avoidWhen:
-        'There is no error and you simply want a new feature — '
-        'use Improve this app.',
+        'There is no error and you want a new feature. '
+        'Use Improve this app.',
     example:
-        'Open the app, tap Console, then “Copy for AI” — new chat '
-        'if the AI has never seen this app, same chat if it built it.',
+        'Open the app, tap Console, then "Copy for AI" (new chat '
+        'if the AI has never seen this app, same chat if it built it).',
   ),
 ];
 
 const String kOptimizeChangeRequest = r'''
-Optimize this app without changing any feature, behaviour, saved data, hosts or permissions - speed and reliability only. Chunk long work into steps with awaits/bridge calls between batches so no Python/hybrid run is idle 10 seconds (yield via monofile.db/kv/net every few seconds). Use monofile.db.executemany and monofile.transaction() for bulk Python writes. Replace unbounded SELECTs with LIMIT/OFFSET paging, fetch only needed columns, and add indexes only via an appended migration. Eliminate N+1 bridge calls: no per-row db.query, kv get/set, net.post or py.call inside loops - join or batch into one query, or fetch once and map in memory. Keep parameterized SQL, re-query after writes, and loading/empty/error states. Preserve all rows; bump App-Version and changelog. In CHECK notes, list each optimization and trade-off.
+Optimize this app without changing any feature, behaviour, saved data, hosts or permissions. Chunk long work into steps with awaits/bridge calls between batches so no Python/hybrid run is idle 10 seconds. Use monofile.db.executemany and monofile.transaction() for bulk Python writes. Replace unbounded SELECTs with LIMIT/OFFSET paging, fetch only needed columns, and add indexes only via an appended migration. Eliminate N+1 bridge calls: no per-row db.query, kv get/set, net.post or py.call inside loops - join or batch into one query, or fetch once and map in memory. Keep parameterized SQL, re-query after writes, and loading/empty/error states. Preserve all rows; bump App-Version and changelog. In CHECK notes, list each optimization and trade-off.
 ''';
 
 /// Canned restyle change request naming a chosen theme's fragment.
 String buildRestyleChangeRequest(String themeFragment) =>
-    'Restyle and polish the design only. Keep every feature, screen '
+    'Restyle the design only. Keep every feature, screen '
     'flow, control meaning, saved-data schema and row exactly as-is; '
     'add no features, hosts, permissions or dependencies, and do not '
     'move logic between HTML/JS and Python. Apply this design: '
@@ -874,12 +858,12 @@ String _designBlock(String designTheme) {
       : '\n\nDESIGN THEME - apply within the INTERFACE rules above:\n$t';
 }
 
-/// QnA mode (rev17): the external AI first judges feasibility in
+/// QnA mode: the external AI first judges feasibility in
 /// Monofile and asks a few multiple-choice questions with marked
 /// defaults, then STOPS. Placement is after core+tail+design, before
 /// the stamp + user slot, so the slot stays last; the "ask at most 3
 /// questions" bullet is suppressed while qna is on (it contradicts
-/// STOP). ~180 words; counted in the variant word budget.
+/// STOP).
 const String qnaBlockNew = r'''
 QNA MODE - OVERRIDES "output only the file" for this FIRST reply only.
 1) FEASIBILITY FIRST (at most 60 words): begin exactly "Verdict:
@@ -890,7 +874,7 @@ localStorage/files as app data; no server, background work or sync;
 network only to declared bare https hosts, no remote scripts/styles;
 Python: stdlib only, no pip/sockets/threads/subprocess; the only
 permission is notifications) and, if needed, the workable reshaped
-version. No platform tour, no host internals.
+version. Stay brief.
 2) QUESTIONS (only unsettled ones, at most 4): format each as
 "Q1 - <question>? a) <option> b) <option> c) <option> Recommended:
 <letter> - <under 8 words why>". One recommendation per question; if
@@ -900,8 +884,8 @@ first screen/main flow, or the look (HTML/hybrid only; pure-Python
 windows are host-rendered). Recommend the feasible, least-permission,
 offline, simplest-schema option.
 3) YOUR NOTES: invite replies like "Q1=b Q2=defaults" plus free-text
-comments. STOP after step 3: no code, no file, no CHECK lines. Wait
-for the answers. Next turn build normally, using the stated defaults
+comments. STOP after step 3: no code, no file, no CHECK lines. Next turn
+build normally, using the stated defaults
 for unanswered questions, and say which defaults you used.
 THE IDEA BELOW IS WHAT STEPS 1-2 ARE ABOUT, NOT ANSWERS TO THEM:
 ''';
@@ -917,8 +901,7 @@ then state only what this change touches in Monofile terms (single
 offline file; existing data must survive - schema changes only by
 appending a migration; bridge database only, no localStorage/files;
 no server/sync; network only to declared bare https hosts; Python:
-stdlib only) and, if needed, the workable reshaped change. No
-platform tour, no host internals.
+stdlib only) and, if needed, the workable reshaped change. Stay brief.
 2) QUESTIONS (only unsettled ones, at most 4): format each as
 "Q1 - <question>? a) <option> b) <option> c) <option> Recommended:
 <letter> - <under 8 words why>". One recommendation per question; if
@@ -927,8 +910,8 @@ the answer changes what the change does for the user, what happens
 to existing saved data, or the first screen/flow. Recommend the
 option that preserves existing data with the smallest change.
 3) YOUR NOTES: invite replies like "Q1=b Q2=defaults" plus free-text
-comments. STOP after step 3: no code, no file, no CHECK lines. Wait
-for the answers. Next turn apply the change normally, using the
+comments. STOP after step 3: no code, no file, no CHECK lines. Next turn apply
+the change normally, using the
 stated defaults for unanswered questions, and say which defaults
 you used.
 THE CHANGE REQUEST BELOW IS WHAT STEPS 1-2 ARE ABOUT, NOT ANSWERS
@@ -943,7 +926,7 @@ String variantNewHtml({
     '${_builderCore(qna: qna)}\n$htmlTail${_designBlock(designTheme)}${qna ? '\n\n$qnaBlockNew' : ''}\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
 /// designTheme is accepted for a uniform callback type and IGNORED:
-/// pure-Python UI is host-rendered with no page styling (lens 3 DT-03).
+/// pure-Python UI is host-rendered with no page styling.
 String variantNewPython({
   String idea = '',
   String designTheme = '',
@@ -997,7 +980,7 @@ String buildImprovePrompt({
     ..writeln('CURRENT SCHEMA:')
     ..writeln(
       schemaText.trim().isEmpty
-          ? '(schema unavailable here; derive it from the manifest migrations in the file below)'
+          ? '(schema unavailable; derive it from the manifest migrations below)'
           : schemaText.trim(),
     );
   if (includeSampleRows && sampleRowsText.isNotEmpty) {
@@ -1043,13 +1026,12 @@ Output ONLY the complete converted file, then your CHECK lines
    "# monofile-manifest:" comment line for Python) with App-Id
    (keep a sensible reverse-domain id), App-Version, minHost "1.0",
    truthful permissions/network, and a changelog line like
-   "1.0 converted to Monofile from an existing file". The templates
-   and runtime tail appended after this text show the exact shapes.
+   "1.0 converted to Monofile from an existing file". Templates follow.
 2. SCHEMA: chain from source model: to:1 creates every table
    (id INTEGER PRIMARY KEY, simple types, created_at, indexes).
-   Start EMPTY - source data does NOT carry over (empty database);
+   Start EMPTY: source data does NOT carry over.
    CHECK-note it if the source stored data you cannot migrate.
-3. STORAGE TRANSLATION (the core of the conversion):
+3. STORAGE TRANSLATION:
    - localStorage, sessionStorage (disabled in the host WebView),
      IndexedDB, cookies, Python sqlite3/json/shelve files, caches
      -> tables in the per-app bridge database (single settings via
@@ -1070,15 +1052,14 @@ Output ONLY the complete converted file, then your CHECK lines
    yourself; if you cannot, CHECK-note it and use a minimal
    equivalent - never leave remote script/webfont). IMAGES may
    stay declared-https or data-inline. FONTS/MEDIA data:-only
-   (inline small or graceful placeholder). Python network only via
+   (inline small or placeholder). Python network only via
    monofile.net.post/sleep to approved hosts (full rule in tail).
 5. SAFETY (for HTML/hybrid parts): render user text with
    textContent/createElement, never innerHTML with values. Keep
    loading, empty (helpful next step) and error states; destructive
    actions two-tap confirm; touch targets at least 48px with labels.
 6. PRESERVE: keep source name/layout/colours/features as closely
-   as the contract allows. Nothing dropped/reshaped silently -
-   one CHECK note line each.
+   as the contract allows. Nothing dropped/reshaped: one CHECK note line each.
 ''';
 
 /// Manifest template by detected format (full key set, exact types).
@@ -1125,8 +1106,7 @@ String buildConverterPrompt({
 /// Full-context console copy (D79): Improve prompt + file + schema,
 /// then the console log. No sample rows. The Improve prompt must be
 /// built with the user's message as its change request, so the copy
-/// carries exactly ONE user slot (Stage-2 fix for the former
-/// double-slot ending); the log is the final block.
+/// carries exactly one user slot; the log is the final block.
 String buildConsolePromptFull({
   required String improvePrompt,
   required String consoleLog,

@@ -8,10 +8,10 @@ import '../models.dart';
 import '../storage.dart';
 import '../theme/app_tokens.dart';
 
-/// Visual Git timeline (lens 2): newest-first restore points.
-/// Restoring APPENDS a new node copied from the target - newer
+/// Visual Git timeline: newest-first restore points.
+/// Restoring APPENDS a new node copied from the target: newer
 /// versions stay listed below and remain restorable. No git jargon
-/// in user copy (DC-2/DC-5): "version", "restore point", "copied from".
+/// in user copy: "version", "restore point", "copied from".
 class HistoryScreen extends StatefulWidget {
   final MonofileStore store;
   final AppMeta app;
@@ -53,8 +53,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   String _fmtDate(DateTime d) {
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     final l = d.toLocal();
     return '${l.day} ${months[l.month - 1]} ${l.year}, '
@@ -92,7 +102,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Restore unavailable'),
           content: Text(
-            'This version cannot be restored: its saved copy failed its integrity check. Your app is unchanged.',
+            'This version cannot be restored because its saved copy is damaged. Your app is unchanged.',
           ),
           actions: [
             FilledButton(
@@ -119,8 +129,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         : app.approvedHosts
               .where((h) => !nodeManifest.declaredHosts.contains(h))
               .toList();
-    final disclosure =
-        (turnedOffPerms.isEmpty && turnedOffHosts.isEmpty)
+    final disclosure = (turnedOffPerms.isEmpty && turnedOffHosts.isEmpty)
         ? ''
         : '\n\nPermissions this version did not ask for will be turned off: '
               '${[...turnedOffPerms.map(permissionLabel), ...turnedOffHosts].join(', ')}.';
@@ -135,7 +144,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       body =
           'This version is newer than the one running now '
           '(${schemaLabel(node.schemaVersion)} vs ${schemaLabel(app.schemaVersion)}) '
-          'because it comes from a restored branch. Restoring it adds it as a '
+          'because it was copied from an older version. Restoring it adds it as a '
           'new version on top; the current version stays below.$disclosure';
       confirmLabel = 'Restore code + saved data';
     } else if (schemaMismatch) {
@@ -193,7 +202,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
     );
     if (confirmed == null && schemaMismatch) {
-      // "instead" path: restore with data.
       return _restore(node, includeData: true);
     }
     if (confirmed != true || !mounted) return;
@@ -210,7 +218,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const CircularProgressIndicator(),
+                CircularProgressIndicator(
+                  semanticsLabel: 'Restoring ${app.name}',
+                ),
                 const SizedBox(height: AppSpacing.lg),
                 ValueListenableBuilder<String>(
                   valueListenable: stage,
@@ -331,7 +341,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Version history')),
       body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(
+              child: CircularProgressIndicator(
+                semanticsLabel: 'Loading version history',
+              ),
+            )
           : ListView(
               controller: _scroll,
               padding: const EdgeInsets.all(AppSpacing.lg),
@@ -386,7 +400,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           future: widget.store.appSizes(app),
                           builder: (context, snap) {
                             if (!snap.hasData) {
-                              return _metaRow(Icons.sd_storage_outlined, 'Measuring...');
+                              return _metaRow(
+                                Icons.sd_storage_outlined,
+                                'Measuring...',
+                              );
                             }
                             final s = snap.data!;
                             return _metaRow(
@@ -461,7 +478,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             spacing: AppSpacing.sm,
                             runSpacing: AppSpacing.xs,
                             children: [
-                              if (node.parentId == null) _badge('First version'),
+                              if (node.parentId == null)
+                                _badge('First version'),
                               if (node.restoredFromId != null)
                                 _badge('Restored copy'),
                             ],
@@ -514,17 +532,40 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             spacing: AppSpacing.sm,
                             runSpacing: AppSpacing.sm,
                             children: [
-                              FilledButton(
-                                onPressed: _busy || !node.hasDb
-                                    ? null
-                                    : () => _restore(node, includeData: true),
-                                child: const Text('Restore code + saved data'),
+                              Semantics(
+                                container: true,
+                                button: true,
+                                enabled: !(_busy || !node.hasDb),
+                                label:
+                                    'Restore code + saved data for ${node.label}',
+                                child: ExcludeSemantics(
+                                  child: FilledButton(
+                                    onPressed: _busy || !node.hasDb
+                                        ? null
+                                        : () =>
+                                              _restore(node, includeData: true),
+                                    child: const Text(
+                                      'Restore code + saved data',
+                                    ),
+                                  ),
+                                ),
                               ),
-                              OutlinedButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _restore(node, includeData: false),
-                                child: const Text('Restore code only'),
+                              Semantics(
+                                container: true,
+                                button: true,
+                                enabled: !_busy,
+                                label: 'Restore code only for ${node.label}',
+                                child: ExcludeSemantics(
+                                  child: OutlinedButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _restore(
+                                            node,
+                                            includeData: false,
+                                          ),
+                                    child: const Text('Restore code only'),
+                                  ),
+                                ),
                               ),
                             ],
                           ),
@@ -540,23 +581,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 ),
                               ),
                             ),
-                          ExpansionTile(
-                            tilePadding: EdgeInsets.zero,
-                            childrenPadding: EdgeInsets.zero,
-                            title: const Text('Details'),
-                            children: [
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: SelectableText(
-                                  'Code file ID: ${node.codeHash}\n'
-                                  '${node.dbHash != null ? 'Saved-data file ID: ${node.dbHash}\n' : ''}'
-                                  'Node: ${node.id}\n'
-                                  'Source: ${node.source}\n'
-                                  'Code: ${node.codeBytes} bytes - Saved data: ${node.dbBytes} bytes',
-                                  style: theme.textTheme.bodySmall,
+                          Semantics(
+                            container: true,
+                            label: 'Details for ${node.label}',
+                            child: ExpansionTile(
+                              tilePadding: EdgeInsets.zero,
+                              childrenPadding: EdgeInsets.zero,
+                              title: const Text('Details'),
+                              children: [
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: SelectableText(
+                                    'Code file ID: ${node.codeHash}\n'
+                                    '${node.dbHash != null ? 'Saved-data file ID: ${node.dbHash}\n' : ''}'
+                                    'Saved version ID: ${node.id}\n'
+                                    'Source: ${node.source}\n'
+                                    'Code: ${node.codeBytes} bytes - Saved data: ${node.dbBytes} bytes',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ],
                       ),

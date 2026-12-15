@@ -4,7 +4,7 @@ import 'models.dart';
 /// functions from the runner State so the policy is unit-testable and
 /// has exactly one implementation for both host-page variants.
 ///
-/// Only syntactically valid hosts ever reach the policy (F10).
+/// Only syntactically valid hosts ever reach the policy.
 
 String buildHtmlCsp(List<String> approvedHosts) {
   final hosts = approvedHosts

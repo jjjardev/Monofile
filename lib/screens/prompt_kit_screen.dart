@@ -21,9 +21,9 @@ Future<void> showPromptPreview(
   String text, {
   String? warning,
 }) async {
-  // Placeholder warning (P8-05): ANY of the three default user slots
+  // Placeholder warning: ANY of the three default user slots
   // shipping verbatim must be flagged here, in the copy snackbar,
-  // and in the share subject - not discovered abroad.
+  // and in the share subject: not discovered abroad.
   final placeholder = [
     '<describe your app here>',
     '<describe the change you want here>',
@@ -69,7 +69,7 @@ Future<void> showPromptPreview(
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
-              // Length expectation (P8-12): Improve/Convert prompts
+              // Length expectation: Improve/Convert prompts
               // embed whole files and have no in-app size signal.
               Text(
                 'About $words words · ${text.length} characters',
@@ -110,7 +110,7 @@ Future<void> showPromptPreview(
             if (result.status == ShareResultStatus.success) {
               Navigator.pop(ctx);
             } else if (hostContext.mounted) {
-              // P8-06: a cancelled share keeps the preview (and the
+              // a cancelled share keeps the preview (and the
               // entered idea/change) alive with feedback.
               ScaffoldMessenger.of(hostContext).showSnackBar(
                 const SnackBar(
@@ -180,7 +180,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         title: Text(title),
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 420),
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -217,7 +219,9 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         title: const Text('Restyle with which design?'),
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 420),
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -312,7 +316,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     );
   }
 
-  /// Convert source overwrite confirmation (P6-12): Paste/Choose must
+  /// Convert source overwrite confirmation: Paste/Choose must
   /// never silently discard a source the user already entered.
   Future<bool> _confirmReplaceSource(
     BuildContext ctx,
@@ -361,10 +365,12 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features can’t carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
+                    'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features cannot carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
                   ),
                   const SizedBox(height: AppSpacing.md),
-                  Row(
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
                     children: [
                       OutlinedButton.icon(
                         icon: const Icon(Icons.folder_open),
@@ -378,7 +384,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                           final messenger = ScaffoldMessenger.of(ctx);
                           final f = picked.single;
                           // Streamed 32 MiB cap, counted during the read
-                          // (P6-12) - same bound as every intake path.
+                          // Same bound as every intake path.
                           final Uint8List bytes;
                           if (f.path != null) {
                             final out = BytesBuilder(copy: false);
@@ -391,7 +397,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                                 messenger.showSnackBar(
                                   const SnackBar(
                                     content: Text(
-                                      'That file is larger than the 32 MB intake cap.',
+                                      'That file is larger than the 32 MB limit.',
                                     ),
                                   ),
                                 );
@@ -406,7 +412,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                               messenger.showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'That file is larger than the 32 MB intake cap.',
+                                    'That file is larger than the 32 MB limit.',
                                   ),
                                 ),
                               );
@@ -420,7 +426,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                             messenger.showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  'That file is not valid UTF-8 text, so it cannot be used as source.',
+                                  'That file is not readable text, so it cannot be used as the source file.',
                                 ),
                               ),
                             );
@@ -443,7 +449,6 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                           );
                         },
                       ),
-                      const SizedBox(width: AppSpacing.sm),
                       OutlinedButton.icon(
                         icon: const Icon(Icons.paste),
                         label: const Text('Paste'),
@@ -565,7 +570,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     );
   }
 
-  /// Starts the builder a guidebook card points at (rev17 guide).
+  /// Starts the builder a guidebook card points at.
   void _guideAction(String? id) {
     switch (id) {
       case 'newHtml':
@@ -592,10 +597,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     }
   }
 
-  /// New-app flow (Stage-2 F-1 + design themes): describe the app
+  /// New-app flow: describe the app
   /// HERE, in Monofile, so the copied prompt already ends with the
   /// user's idea instead of a placeholder to edit inside the AI chat.
-  /// HTML/Hybrid also offer an optional design theme (lens 3); the
+  /// HTML/Hybrid also offer an optional design theme; the
   /// choice persists as lastDesignThemeId.
   Future<void> _newApp(
     String title,
@@ -729,17 +734,20 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       body: ListView(
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
-          Text(
-            'How to use',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+          Semantics(
+            header: true,
+            child: Text(
+              'How to use',
+              style: Theme.of(
+                context,
+              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           _step(1, 'Tap a prompt below and copy it.'),
           _step(
             2,
-            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) - it goes at the end of the prompt. Or pick “Write it in the AI instead” and replace the placeholder line there.',
+            'In the setup, add your idea (New), your requested change (Improve) or notes (Convert) - it goes at the end of the prompt. Or pick "Write it in the AI instead" and replace the placeholder line there.',
           ),
           _step(
             3,
@@ -751,15 +759,18 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           ),
           const SizedBox(height: AppSpacing.lg),
           const SizedBox(height: AppSpacing.xxl),
-          Text(
-            'Which builder should I pick?',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+          Semantics(
+            header: true,
+            child: Text(
+              'Which builder should I pick?',
+              style: Theme.of(
+                context,
+              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           const Text(
-            'Starting from scratch, bringing a file, or changing an installed app? Find the card that sounds like you — expanding it shows when to avoid it and an example, and its button starts that builder.',
+            'Starting from scratch, bringing a file, or changing an installed app? Find the card for your situation. Expanding it shows when to avoid it and gives an example. Its button starts that builder.',
           ),
           const SizedBox(height: AppSpacing.md),
           for (final entry in kBuilderGuide)
@@ -780,7 +791,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       children: [
                         Text('Avoid when: ${entry.avoidWhen}'),
                         const SizedBox(height: AppSpacing.sm),
-                        Text('Example: \u201c${entry.example}\u201d'),
+                        Text('Example: "${entry.example}"'),
                         if (entry.actionId != null) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Align(
@@ -797,20 +808,20 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                 ],
               ),
             ),
-          // Start-here first (Stage-2 F-2): the first-run path is New;
+          // Start-here first: the first-run path is New;
           // Improve/Convert need an existing file and come last.
           _tile(
             icon: Icons.web,
             title: 'New HTML app',
             subtitle:
-                'Create a web app in one HTML file: page, styles and logic inline, with private saved data in its own database built in',
+                'Create a web app in one HTML file. The page, styles, and logic are in the file. Saved data is kept in its own private database.',
             onTap: () => _newApp('New HTML app', variantNewHtml),
           ),
           _tile(
             icon: Icons.terminal,
             title: 'New Python app',
             subtitle:
-                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. Python loads in the background when the app opens; the first run may wait a few seconds, later runs are fast. A run with no progress for 10 s is stopped - keep work chunked',
+                'Choose Python for command-line tools, calculations, or simple built-in input dialogs: one Python file with database access and a run console. Python loads in the background when the app opens; the first run may wait a few seconds, later runs are fast. A run with no progress for 10 s is stopped - split long work into smaller steps',
             onTap: () =>
                 _newApp('New Python app', variantNewPython, offerDesign: false),
           ),
@@ -818,21 +829,21 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             icon: Icons.merge_type,
             title: 'New Hybrid app',
             subtitle:
-                'Choose this when the interface is a web page but the working-out is Python: one file whose page and Python code call each other. Python loads in the background; the first Python call may wait a few seconds; a call with no progress for 10 s is stopped - keep Python functions chunked',
+                'Choose this when the screen is a web page but the calculations are Python: one file whose page and Python code call each other. Python loads in the background; the first Python call may wait a few seconds; a call with no progress for 10 s is stopped - split long Python functions into smaller steps',
             onTap: () => _newApp('New Hybrid app', variantHybrid),
           ),
           _tile(
             icon: Icons.transform,
             title: 'Convert a file to Monofile',
             subtitle:
-                'Ask an AI to turn an existing .html, .py or hybrid file into a Monofile app: it adds the header, translates browser-storage code to the private database, and declares exactly which network hosts it uses. Existing saved values don’t transfer - the converted app starts with an empty database. Paste the source file and we build the prompt.',
+                'Ask an AI to turn an existing .html, .py or hybrid file into a Monofile app: it adds the header, translates browser-storage code to the private database, and declares exactly which network hosts it uses. Existing saved values do not transfer - the converted app starts with an empty database. Paste the source file and we build the prompt.',
             onTap: _convert,
           ),
           _tile(
             icon: Icons.upgrade,
             title: 'Improve this app',
             subtitle: widget.store.apps.isEmpty
-                ? 'Fix, extend or redesign an installed app. Install one first: build a prompt above, get the file from the AI, bring it back and install it - then this tile works.'
+                ? 'Fix, extend or redesign an installed app. Install one first: build a prompt above, get the file from the AI, bring it back and install it - then you can use this option.'
                 : 'Fix, extend or redesign an installed app. Sends its real code and saved-data layout, with your requested change at the end. Sample rows only if you opt in during setup.',
             onTap: widget.store.apps.isEmpty ? null : _improve,
           ),
@@ -840,17 +851,17 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
             icon: Icons.speed,
             title: 'Optimize this app',
             subtitle: widget.store.apps.isEmpty
-                ? 'Install an app first, then optimize it: build a prompt above, get the file from the AI, bring it back and install it - then this tile works.'
-                : 'Same app, faster and steadier: long jobs split into smaller steps, big lists load in pages, repeated one-by-one lookups become single bulk lookups. Features and saved data stay exactly as they are.',
+                ? 'Install an app first, then optimize it: build a prompt above, get the file from the AI, bring it back and install it - then you can use this option.'
+                : 'Same app, faster and steadier: long jobs split into smaller steps, big lists load in pages, looking up rows one at a time becomes looking up many rows together. Features and saved data stay exactly as they are.',
             onTap: widget.store.apps.isEmpty ? null : _optimize,
           ),
           _tile(
             icon: Icons.palette,
-            title: 'Restyle / polish design',
+            title: 'Restyle design',
             subtitle: widget.store.apps.isEmpty
                 ? 'Install an HTML or hybrid app first, then restyle it.'
                 : widget.store.apps.any((a) => a.format != 'python')
-                ? 'Same app, new look: keeps every feature and your saved data, re-skins the screens with a design you choose. HTML and hybrid apps only - Python tools have no page to restyle.'
+                ? 'Same app, new look: keeps every feature and your saved data, changes how the screens look, using a design you choose. HTML and hybrid apps only - Python tools have no page to restyle.'
                 : 'No HTML/hybrid app to restyle yet: this library only has Python apps, which have no page design.',
             onTap: widget.store.apps.any((a) => a.format != 'python')
                 ? _restyle
@@ -859,9 +870,12 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           const SizedBox(height: AppSpacing.xxl),
           Row(
             children: [
-              Text(
-                'My prompts',
-                style: Theme.of(context).textTheme.titleMedium,
+              Semantics(
+                header: true,
+                child: Text(
+                  'My prompts',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
               const Spacer(),
               IconButton(
@@ -882,7 +896,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           ),
           if (widget.store.customPrompts.isEmpty)
             Text(
-              'No custom prompts yet. Tap + to save one you reuse - for example a favorite Builder variant with your own ending.',
+              'No custom prompts yet. Tap + to save a prompt you use often, with your own words at the end.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -935,8 +949,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         ),
         title: Text(title),
         subtitle: Text(subtitle),
-        // No chevron on the disabled Improve tile (UX4-09): it looked
-        // tappable while onTap was null - a dead tap.
+        // No chevron on the disabled Improve tile: it looked
+        // tappable while onTap was null: a dead tap.
         trailing: onTap == null ? null : const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
@@ -944,7 +958,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
   }
 }
 
-/// Controlled design-theme picker (lens 3 DT-09): dropdown + plain
+/// Controlled design-theme picker: dropdown + plain
 /// description + optional custom text. Parent dialogs own the state
 /// (StatefulBuilder) so this stays a dumb, testable widget.
 class DesignThemePicker extends StatelessWidget {
@@ -1026,10 +1040,17 @@ Future<String?> showDesignThemeDialog(
         title: const Text('Design theme'),
         content: SizedBox(
           width: dialogWidth(ctx),
-          child: DesignThemePicker(
-            value: selected,
-            customController: customController,
-            onIdChanged: (v) => setDialogState(() => selected = v),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: DesignThemePicker(
+                value: selected,
+                customController: customController,
+                onIdChanged: (v) => setDialogState(() => selected = v),
+              ),
+            ),
           ),
         ),
         actions: [
@@ -1065,14 +1086,21 @@ Future<String?> askIdeaText(
       title: Text(title),
       content: SizedBox(
         width: dialogWidth(ctx),
-        child: TextField(
-          controller: controller,
-          maxLines: 3,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            border: const OutlineInputBorder(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+          ),
+          child: SingleChildScrollView(
+            child: TextField(
+              controller: controller,
+              maxLines: 3,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: label,
+                hintText: hint,
+                border: const OutlineInputBorder(),
+              ),
+            ),
           ),
         ),
       ),
@@ -1138,9 +1166,9 @@ class CustomPromptRow extends StatelessWidget {
           ),
         ),
         title: Text(prompt.name),
-        subtitle: Text(firstLine, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(firstLine, maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: PopupMenuButton<String>(
-          tooltip: 'Prompt options',
+          tooltip: 'Prompt options for ${prompt.name}',
           onSelected: (v) {
             if (v == 'edit') onEdit();
             if (v == 'delete') onDelete();
@@ -1191,37 +1219,45 @@ Future<bool> editCustomPromptDialog(
       title: Text(existing == null ? 'New custom prompt' : 'Edit prompt'),
       content: SizedBox(
         width: dialogWidth(ctx),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: nameController,
-                maxLength: CustomPrompt.maxNameChars,
-                decoration: const InputDecoration(
-                  labelText: 'Name',
-                  hintText: 'For example, My morning checklist prompt',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              SizedBox(
-                height: 180,
-                child: TextField(
-                  controller: bodyController,
-                  maxLines: null,
-                  expands: true,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
+                  maxLength: CustomPrompt.maxNameChars,
                   decoration: const InputDecoration(
-                    labelText: 'Prompt text',
-                    hintText: 'Write or paste the full prompt here...',
-                    helperText:
-                        'Tip: write {idea} anywhere and you will be asked to fill it in when you tap this prompt.',
+                    labelText: 'Name',
+                    hintText: 'For example, My morning checklist prompt',
                     border: OutlineInputBorder(),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: AppSpacing.md),
+                SizedBox(
+                  height: 180,
+                  child: TextField(
+                    controller: bodyController,
+                    textInputAction: TextInputAction.done,
+                    maxLines: null,
+                    expands: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Prompt text',
+                      hintText: 'Write or paste the full prompt here...',
+                      helperText:
+                          'Tip: write {idea} anywhere and you will be asked to fill it in when you tap this prompt.',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1384,7 +1420,7 @@ class _CustomPromptsScreenState extends State<CustomPromptsScreen> {
 }
 
 /// Improve flow shared by the Builder tiles and the runner's
-/// "Improve this app" action (rev17, lens 6): dialog over the caller
+/// "Improve this app" action: dialog over the caller
 /// (runner state/WebView survive beneath), sample-rows consent reset
 /// per call, prompt preview at the end. Top-level so the runner can
 /// call it without pushing the whole Builder screen.
@@ -1396,7 +1432,7 @@ Future<void> showImproveFlow(
   String presetChangeRequest = '',
   bool offerDesign = false,
 }) async {
-  // Sample-rows opt-in never carries across apps (Stage-2 F-12).
+  // Sample-rows opt-in never carries across apps.
   var includeRows = false;
   final changeController = TextEditingController(text: presetChangeRequest);
   changeController.selection = TextSelection.collapsed(
@@ -1555,11 +1591,11 @@ Future<void> showImproveFlow(
   }
   includeRows = includeRowsNotifier.value;
   final code = await store.codeFile(app).readAsString();
-  // One dump call (P6-04): schema always; rows only when opted in.
+  // One dump call: schema always; rows only when opted in.
   final dump = await store.schemaAndRows(app, includeRows: includeRows);
   final schemaText = dump.schema;
   final rowsText = dump.rows;
-  // The REAL manifest (Stage-2 F-4): parse the stored file and use
+  // The parsed manifest: parse the stored file and use
   // the one canonical serialization, so Improve embeds id/minHost/
   // permissions/network/migrations exactly as the runner path does.
   final parsed = parseManifest(code);

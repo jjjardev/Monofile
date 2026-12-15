@@ -12,9 +12,6 @@ class ExportData {
   const ExportData(this.bytes, this.schemaVersion);
 }
 
-// The synchronous encodeExport was removed in Stage-8 debloat (zero
-// production callers; tests now roundtrip via encodeExportIsolated).
-
 final _htmlBlock = RegExp(
   r'<!--\s*monofile:data v1 sha256:([0-9a-f]+) bytes:(\d+) schema:(\d+)\s*-->(.*?)<!--\s*/monofile:data\s*-->',
   dotAll: true,
@@ -31,7 +28,7 @@ final _textOpen = RegExp(r'#\s*monofile:data');
 /// [FormatException] on checksum/length mismatch; null when absent.
 /// A present-but-incomplete block (truncated file, damaged closing
 /// delimiter/header) also throws: silently installing code-only would
-/// discard the sender's data without telling the user (Stage-1 F2).
+/// discard the sender's data without telling the user.
 ExportData? decodeExport(String content) {
   final m = _htmlBlock.firstMatch(content) ?? _textBlock.firstMatch(content);
   if (m == null) {
@@ -63,8 +60,8 @@ ExportData? decodeExport(String content) {
 
 /// Isolate entry for the expensive half of encode (hash + base64 +
 /// 76-char wrapping of a multi-MB snapshot must not freeze the UI
-/// isolate - Stage-1 perf; wrapping itself moved here in Stage-8
-/// PERF6-08 so no full-string work returns to the UI isolate).
+/// isolate for performance; wrapping happens here so no full-string
+/// work returns to the UI isolate.
 ({String hash, String payload}) _encodeEntry(Uint8List bytes) {
   final b64 = base64Encode(bytes);
   final wrapped = StringBuffer();

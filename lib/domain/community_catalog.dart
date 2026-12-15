@@ -4,9 +4,9 @@ import 'package:crypto/crypto.dart';
 
 import 'app_meta.dart';
 
-/// Community example-apps catalog parsing (lens 6): pure functions
+/// Community example-apps catalog parsing: pure functions
 /// over GitHub Contents API shapes. The store is a fixed-repo,
-/// payment-free listing of jjjardev/monofile-apps only - downloads
+/// payment-free listing of jjjardev/monofile-apps only: downloads
 /// always hand off to the standard intake (nutrition label, confirm,
 /// identity dialog); nothing here installs or approves anything.
 
@@ -120,7 +120,7 @@ List<CommunityFile>? parseCommunityFiles(String jsonText) {
 }
 
 /// Git blob SHA-1 verification (blob header plus bytes hashing to
-/// the listing sha) - closes list-to-download TOCTOU on the mutable branch.
+/// the listing sha): closes list-to-download TOCTOU on the mutable branch.
 bool verifyGitBlobSha(String listingSha, List<int> bytes) {
   if (listingSha.isEmpty) return true; // listing omitted it: advisory
   final header = utf8.encode('blob ${bytes.length}\x00');

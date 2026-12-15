@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-/// Design tokens (Stage-2 UX system): one spacing/radius scale for the
+/// Design tokens: one spacing/radius scale for the
 /// whole app instead of per-screen magic numbers.
 abstract final class AppSpacing {
   static const double xs = 4;
@@ -23,13 +23,9 @@ abstract final class AppRadius {
   static BorderRadius get extraLarge => BorderRadius.circular(xl);
 }
 
-/// Dialog width cap shared by every sheet (Stage-2: replaces the
-/// 452/492/552/592 one-offs scattered across screens).
-/// Inset-aware dialog content cap (rev17, lens 10): the usable
-/// height above the on-screen keyboard, minus a reserve for the
-/// title and action rows, scaled by [fraction]. Replaces raw
-/// `size.height * 0.6` caps that ignored viewInsets and let dialog
-/// actions hide behind the keyboard on small screens.
+/// Inset-aware dialog content cap: the usable height above the
+/// on-screen keyboard, minus a reserve for the title and action
+/// rows, scaled by [fraction].
 double dialogMaxHeight(BuildContext context, {double fraction = 0.62}) {
   final mq = MediaQuery.of(context);
   final visible = mq.size.height - mq.viewInsets.bottom - 140;
@@ -37,6 +33,7 @@ double dialogMaxHeight(BuildContext context, {double fraction = 0.62}) {
   return capped < 160 ? 160 : capped;
 }
 
+/// Dialog width cap shared by every sheet.
 double dialogWidth(BuildContext context) {
   final w = MediaQuery.sizeOf(context).width;
   return w > 560 ? 520 : w - 48;

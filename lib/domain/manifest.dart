@@ -7,8 +7,7 @@ import 'hosts.dart';
 /// persisted as approved (single source for the former literals).
 const String kSupportedPermission = 'notifications';
 
-// Manifest + header parsing (D22/D43/D47/D59; moved verbatim from
-// models.dart in the Stage-8 coherence split).
+// Manifest and header parsing (D22/D43/D47/D59).
 
 class Migration {
   final int to;
@@ -32,7 +31,7 @@ class Manifest {
   final List<String> networkAllowlist;
 
   /// Declared network mode as written in the file ('' when absent).
-  /// The host enforces the ALLOWLIST either way (P5-01); preserved
+  /// The host enforces the ALLOWLIST either way; preserved
   /// only so canonical re-serialization round-trips instead of
   /// flipping every deny-mode manifest to "allowlist".
   final String networkMode;
@@ -42,7 +41,7 @@ class Manifest {
   /// Optional plain-text usage summary ("usage" key, <=2000 chars):
   /// what the tool does, its arguments/input, and output shape. The
   /// Python CLI host page shows it as the embedded help panel before
-  /// the first run (rev17). Empty when the file declares none.
+  /// the first run. Empty when the file declares none.
   final String usageText;
   const Manifest({
     this.id,
@@ -58,7 +57,7 @@ class Manifest {
     this.usageText = '',
   });
 
-  /// Declared permissions ∩ v1 vocabulary, deduplicated, order kept.
+  /// Declared permissions kept to the v1 vocabulary, deduplicated, order kept.
   /// The single capability filter for install/upgrade/runner paths.
   List<String> get declaredPermissions {
     final out = <String>[];
@@ -79,8 +78,8 @@ class Manifest {
     return out;
   }
 
-  /// Canonical manifest JSON - the ONE serialization used by every
-  /// prompt builder (Stage-2: replaces two divergent hand-built maps,
+  /// Canonical manifest JSON: the ONE serialization used by every
+  /// prompt builder (replaces two divergent hand-built maps,
   /// one of which fabricated a stub manifest for Improve prompts).
   Map<String, dynamic> toJson() => {
     if (id != null) 'id': id,
@@ -113,7 +112,7 @@ String _cappedUsage(Object? v) {
 }
 
 Manifest manifestFromMap(Map<String, dynamic> j) {
-  // Coercive parsing (Stage-1 F11): Builder files in the wild carry
+  // Coercive parsing: Builder files in the wild carry
   // stringly-typed fields ("version":"3"); a typed cast throwing here
   // used to discard the whole manifest silently.
   final network = j['network'];
@@ -125,7 +124,7 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
   final schemaVersion = schema?['version'];
   final rawId = j['id']?.toString().trim();
   return Manifest(
-    // Trimmed (P5-14): identity matching is exact; a stray space in
+    // Trimmed: identity matching is exact; a stray space in
     // the AI's id previously forked the app into a fresh empty DB.
     id: (rawId == null || rawId.isEmpty) ? null : rawId,
     name: (j['name'] ?? 'Untitled app').toString(),
@@ -210,7 +209,7 @@ Map<String, String> parseHeader(String content) {
     final m = RegExp(
       r'^\s*(?:<!--|#)?\s*([A-Za-z][A-Za-z0-9-]*):\s*(.+?)\s*(?:-->)?\s*$',
     ).firstMatch(line);
-    // First wins (P5-06): a later body/example line mentioning
+    // First wins: a later body/example line mentioning
     // "Intent:" within the 8KB window must not overwrite the header.
     if (m != null) out.putIfAbsent(m.group(1)!, () => m.group(2)!);
   }
@@ -229,7 +228,7 @@ String? titleOf(String content) {
 /// Numeric dotted-version comparison with zero-padding.
 /// Returns true when [required] <= [host]. A non-empty requirement
 /// with any non-numeric segment ("v2.0", "latest") is REFUSED
-/// (P5-15): it previously parsed as 0 and bypassed the gate.
+///: it previously parsed as 0 and bypassed the gate.
 bool minHostAllowed(String required, String host) {
   if (required.trim().isNotEmpty &&
       required.split('.').any((s) => int.tryParse(s.trim()) == null)) {

@@ -5,10 +5,10 @@ import 'app_tokens.dart';
 /// Brand seed (fallback when the OS offers no dynamic scheme).
 const Color kBrandSeed = Color(0xFF0F766E);
 
-/// The one app theme (Stage-2 design system, extracted from main.dart):
+/// The one app theme:
 /// Material 3 with Material You dynamic colour when available, the
 /// branded seed otherwise. Every button type meets the 48dp minimum
-/// touch target (DC-7) here, once, instead of per-widget.
+/// touch target here, once, instead of per-widget.
 ThemeData buildAppTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
   final scheme =
       dynamicScheme ??

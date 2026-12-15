@@ -1,9 +1,9 @@
-# Play dynamic-code policy review (D61) — Monofile
+# Play dynamic-code policy review (D61): Monofile
 
 Internal review prepared before any Play submission, per spec §3.39/D61.
 This document records the analysis; the final determination rests with
 the Google Play review team. No part of Google's policy text is quoted
-verbatim here — section references are to the Device and Network Abuse
+verbatim here. Section references are to the Device and Network Abuse
 policy area covering downloadable executable code and the interpreter /
 virtual-machine exception.
 
@@ -11,7 +11,7 @@ virtual-machine exception.
 
 Monofile is a runner for single-file apps (.html, .py, hybrid) that the
 device owner obtains from an external AI or another person and shares or
-pastes into the app by their own action. Each file runs in a hardened,
+pastes into the app by their own action. Each file runs in a
 per-app sandbox with a private SQLite database. The host app itself
 ships no app content.
 
@@ -23,10 +23,13 @@ ships no app content.
      (CPython-to-WASM), bundled inside the signed AAB, hash-pinned in
      `assets/pyodide/SHA256SUMS.txt`, and SHA-256-verified in-app before
      first use; a mismatch fails closed (D85). Identical bytes on every
-     install; nothing is fetched at runtime from any CDN or private
-     server (D18).
-2. **User files run inside interpreters, with indirect API access only**
-   — the shape the interpreter/VM exception describes:
+     install; the runtime is never fetched (D18). Example-app files from
+     the linked collection are downloaded only when the user taps one in
+     the in-app browse list, are verified against the listing hash, and
+     are handed to the standard intake confirm flow. The host fetch path
+     never executes downloaded bytes.
+2. **User files run inside interpreters, with indirect API access only**:
+   the shape the interpreter/VM exception describes:
    - HTML/JS executes in the Android WebView JavaScript engine.
    - Python executes inside the Pyodide CPython-to-WASM interpreter in
      a Web Worker. Python cannot open sockets, threads, subprocesses,
@@ -34,14 +37,17 @@ ships no app content.
    - Neither side can call Android APIs directly. The sole host
      surface is a fixed bridge (`db.query`, `kv`, `notify`, file
      picker/export, allowlisted fetch for Python, host-rendered
-     `ui.*` dialogs for Python), delivered over a
+     `ui.*` dialogs for Python, host clipboard copy capped at
+     1M chars (`py.copyText`), and CLI source read for the help panel
+     (`py.getSource`), delivered over a
      token-validated message channel from a unique per-app origin,
      with a strict CSP (no remote scripts, network deny-by-default).
 3. **User files are device-owner-supplied content**, imported only via
-   explicit user action (share sheet, file picker, or paste) through a
-   confirm sheet that shows source, hash, format, declared permissions
-   and network hosts before first run (D36/D8). Nothing executes from
-   a network fetch by the host app.
+   explicit user action (share sheet, file picker, paste, VIEW intent,
+   or the in-app example browse list) through a confirm sheet that shows
+   source, hash, format, declared permissions and network hosts before
+   first run (D36/D8). Nothing executes before that confirm, including
+   files downloaded through the browse list.
 4. **No self-modifying host behaviour.** The host never downloads,
    installs, or prompts to update executable code. Updates ship only
    through the store/signed APK channel.
@@ -63,13 +69,16 @@ ships no app content.
 
 - [ ] Attach/quote this review in the Play Console dynamic-code
       declaration, describing the WebView + Pyodide interpreter design.
-- [ ] Data safety: no data collected, no account, no ads/tracking;
-      logs stay on-device unless the user exports them.
+- [ ] Data safety form completed from the PRIVACY.md inventory:
+      no account, no ads or tracking SDKs; transmissions to user-approved
+      hosts and normal HTTPS connection details disclosed; logs stay
+      on-device unless the user exports them. Privacy policy URL live.
 - [ ] Confirm interpreter-exception framing in the store listing text
       (runner for user-generated single-file apps; no code downloads).
 - [ ] Re-run this review before adding any bridge method, permission,
-      or runtime delivery change (incl. any future Play Asset Delivery
-      move, D85).
+      or runtime delivery change. Play Asset Delivery for the Pyodide
+      payload is governed by PT-4/D89 (base module unless
+      install-conversion evidence says otherwise).
 
 ## Open items
 
@@ -78,3 +87,7 @@ ships no app content.
 - PT-4 (D89, superseding D85's deferral): Pyodide ships hash-pinned
   in the AAB base for production; Play Asset Delivery only on
   install-conversion evidence, with a D61 re-review.
+- Name collision (D106 research, TRADEMARK_RESEARCH.md): a live
+  commercial product uses the name Monofile for an AI-agent cloud
+  filesystem (monofile.ai). Production launch under this name stays
+  gated on a legal clearance opinion (OQ-3/spec 3.41).

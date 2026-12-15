@@ -1,9 +1,8 @@
-// Bridge/migration SQL screening + read capping (D54/D87; moved
-// verbatim from models.dart in the Stage-8 coherence split).
+// Bridge and migration SQL screening and read capping (D54/D87).
 
 /// Maximum rows materialized from one bridge read; larger results are
-/// truncated (Stage-0 DoS cap: an unbounded recursive CTE must not OOM
-/// the host process).
+/// truncated, so an unbounded recursive CTE cannot OOM the host
+/// process.
 const int kMaxBridgeRows = 10000;
 
 /// Maximum encoded size of one kv value (1 MB of JSON text).
@@ -19,7 +18,7 @@ final _deniedSqlWords = RegExp(
 /// one space. SQLite treats comments as whitespace, so any scanner that
 /// ignores them diverges from the engine: `"readfile"/*x*/(` is a
 /// function call to SQLite and must scan as one, and `DROP/**/TABLE`
-/// is two keywords. (Stage-0 security fix, verified by probe.)
+/// is two keywords.
 String stripSqlComments(String sql) {
   final out = StringBuffer();
   var i = 0;
@@ -82,7 +81,7 @@ String stripSqlComments(String sql) {
 
 /// Strips comments, then every quoted span ('...', "...", `...`, [...])
 /// so delimiters/keywords inside literals or quoted identifiers cannot
-/// hide statement boundaries (F4).
+/// hide statement boundaries.
 String stripSqlLiterals(String sql) {
   var s = stripSqlComments(sql);
   s = s.replaceAll(RegExp(r"'([^']|'')*'"), "''");
@@ -121,7 +120,7 @@ String _denyScanText(String sql) {
   return out;
 }
 
-/// Host-run migration SQL safety (F2): no filesystem-capable functions.
+/// Host-run migration SQL safety: no filesystem-capable functions.
 bool migrationSqlAllowed(String sql) {
   final stripped = _denyScanText(sql);
   return !RegExp(
@@ -179,10 +178,10 @@ int _skipQuoted(String s, int i) {
 
 /// Splits migration SQL into single statements on top-level `;` -
 /// ignoring semicolons inside quoted spans and inside
-/// `CREATE TRIGGER … BEGIN … END;` bodies (which legitimately contain
+/// `CREATE TRIGGER ... BEGIN ... END;` bodies (which legitimately contain
 /// them). sqflite's Android path executes ONE statement per call, so
 /// handing it a multi-statement string silently ran only the first
-/// statement while the dry-run still passed (DS7-02); host migrations
+/// statement while the dry-run still passed; host migrations
 /// must be split here and executed statement by statement.
 List<String> splitSqlStatements(String sql) {
   final s = stripSqlComments(sql);
@@ -240,11 +239,9 @@ List<String> splitSqlStatements(String sql) {
 ///   the whole result before truncation);
 /// - `LIMIT offset, count` form: the count is clamped;
 /// - `LIMIT ?` (bound parameter): substituted with the clamped
-///   literal and the argument dropped, via
-///   [capReadStatementForParams] - real apps (Isekai Indexer) page
-///   with parameterized limits; rejecting them outright (the first
-///   Stage-8 attempt) broke working apps on device. Without params
-///   it still throws rather than materializing unbounded.
+///   literal and the argument dropped via
+///   [capReadStatementForParams]. Without params it still throws
+///   rather than materializing unbounded.
 String capReadStatement(String sql) =>
     capReadStatementForParams(sql, const []).sql;
 
@@ -416,12 +413,12 @@ final _firstWord = RegExp(r'^\s*([A-Za-z]+)');
 /// After stripping quoted spans, finds the keyword following the CTE
 /// definitions in `WITH name AS (...) [, ...] <stmt>`. Single-pass
 /// tokenizer (the former substring-rescan version was quadratic on
-/// pathological many-CTE statements - DS7-11). Returns true only when
+/// pathological many-CTE statements: DS7-11). Returns true only when
 /// that keyword is SELECT.
 bool _withTargetsSelect(String stripped) {
   // Tokens: '(' / ')' / ',' / WORD (uppercased). Quoted spans are
   // already placeholder pairs ("", ``, []) in this text; they tokenize
-  // as punctuation and are skipped - CTE names in the wild are bare
+  // as punctuation and are skipped: CTE names in the wild are bare
   // identifiers, and a quoted name still leaves AS/( tokens intact.
   final toks = <String>[];
   var i = 0;
@@ -493,11 +490,11 @@ bool _withTargetsSelect(String stripped) {
 /// SELECT/INSERT/UPDATE/DELETE/WITH, no DDL/ATTACH/PRAGMA/VACUUM tokens.
 bool statementAllowed(String sql) {
   // Comments are whitespace to SQLite; strip them before every shape
-  // check so the scan cannot diverge from the engine (Stage-0 fix).
+  // check so the scan cannot diverge from the engine.
   var s = stripSqlComments(sql).trim();
   if (s.isEmpty || s.length > 1 << 20) return false;
   if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
-  // Ignore content inside quoted spans for shape checks (F4).
+  // Ignore content inside quoted spans for shape checks.
   final stripped = stripSqlLiterals(s);
   if (stripped.contains(';')) return false;
   final m = _firstWord.firstMatch(s);
@@ -510,7 +507,7 @@ bool statementAllowed(String sql) {
   } else if (!{'SELECT', 'INSERT', 'UPDATE', 'DELETE'}.contains(kw)) {
     return false;
   }
-  // Denied-word scan sees quoted function identifiers too (S-02), but
+  // Denied-word scan sees quoted function identifiers too, but
   // not double-quoted string literals (see _denyScanText).
   if (_deniedSqlWords.hasMatch(_denyScanText(s))) return false;
   return true;

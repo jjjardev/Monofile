@@ -9,7 +9,7 @@ import '../storage.dart';
 import '../theme/app_tokens.dart';
 import 'prompt_kit_screen.dart';
 
-/// Settings surface (lens 9): appearance, design theme, custom
+/// Settings surface: appearance, design theme, custom
 /// prompts, and the About section. Replaces the old About dialog;
 /// the AppBar gear icon replaced the info icon.
 class SettingsScreen extends StatefulWidget {
@@ -49,6 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ValueListenableBuilder<ThemeMode>(
             valueListenable: store.themeModeNotifier,
             builder: (context, mode, _) => SegmentedButton<ThemeMode>(
+              style: SegmentedButton.styleFrom(minimumSize: const Size(64, 48)),
               segments: const [
                 ButtonSegment(value: ThemeMode.system, label: Text('System')),
                 ButtonSegment(value: ThemeMode.light, label: Text('Light')),
@@ -69,6 +70,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text('Library display', style: theme.textTheme.titleMedium),
           const SizedBox(height: AppSpacing.sm),
           SegmentedButton<bool>(
+            style: SegmentedButton.styleFrom(minimumSize: const Size(64, 48)),
             segments: const [
               ButtonSegment(value: false, label: Text('List')),
               ButtonSegment(value: true, label: Text('Grid')),
@@ -87,7 +89,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: AppSpacing.xxl),
-          Text('Builder', style: theme.textTheme.titleMedium),
+          Text('Monofile Builder', style: theme.textTheme.titleMedium),
           const SizedBox(height: AppSpacing.sm),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -163,8 +165,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   String _designThemeSubtitle(String? id) {
-    if (id == null || id == 'none') return 'Default - let the AI decide';
+    if (id == null || id == 'none') return 'No theme - let the AI decide';
     if (id == 'custom') return 'Custom (last used)';
-    return designThemeById(id)?.label ?? 'Default - let the AI decide';
+    return designThemeById(id)?.label ?? 'No theme - let the AI decide';
   }
 }

@@ -2,7 +2,7 @@
 ///
 /// One node = one recorded state of an app: a code snapshot, a DB
 /// snapshot, and this record as the commit point. Restore appends a
-/// new node copied from the target (parentId = the target) - there is
+/// new node copied from the target (parentId = the target): there is
 /// no pointer-move checkout, so newer versions are never deleted by
 /// restoring. Retention: newest 30 nodes / 96 MiB per app (see
 /// pruneHistory in storage.dart); legacy snapshots/ keep D64 rules.
@@ -70,28 +70,28 @@ class HistoryNode {
   });
 
   Map<String, dynamic> toJson() => {
-        'formatVersion': formatVersion,
-        'id': id,
-        'parentId': parentId,
-        'prevHeadId': prevHeadId,
-        'restoredFromId': restoredFromId,
-        'createdAt': createdAt.toIso8601String(),
-        'reason': reason.name,
-        'label': label,
-        'detail': detail,
-        'source': source,
-        'version': version,
-        'manifestId': manifestId,
-        'format': format,
-        'schemaVersion': schemaVersion,
-        'codeSchemaVersion': codeSchemaVersion,
-        'codeHash': codeHash,
-        'dbHash': dbHash,
-        'codeBytes': codeBytes,
-        'dbBytes': dbBytes,
-        'hasDb': hasDb,
-        'dbEncoding': dbEncoding,
-      };
+    'formatVersion': formatVersion,
+    'id': id,
+    'parentId': parentId,
+    'prevHeadId': prevHeadId,
+    'restoredFromId': restoredFromId,
+    'createdAt': createdAt.toIso8601String(),
+    'reason': reason.name,
+    'label': label,
+    'detail': detail,
+    'source': source,
+    'version': version,
+    'manifestId': manifestId,
+    'format': format,
+    'schemaVersion': schemaVersion,
+    'codeSchemaVersion': codeSchemaVersion,
+    'codeHash': codeHash,
+    'dbHash': dbHash,
+    'codeBytes': codeBytes,
+    'dbBytes': dbBytes,
+    'hasDb': hasDb,
+    'dbEncoding': dbEncoding,
+  };
 
   /// Tolerant like AppMeta.fromJson; throws only on missing id/hash
   /// so loadHistory can skip the entry and keep its siblings.
@@ -101,7 +101,8 @@ class HistoryNode {
     if (id.isEmpty || codeHash.isEmpty) {
       throw const FormatException('history node: missing id/codeHash');
     }
-    int asInt(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+    int asInt(Object? v) =>
+        v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
     HistoryReason reasonOf(Object? v) {
       for (final r in HistoryReason.values) {
         if (r.name == v) return r;
@@ -110,7 +111,9 @@ class HistoryNode {
     }
 
     return HistoryNode(
-      formatVersion: asInt(j['formatVersion']) == 0 ? 1 : asInt(j['formatVersion']),
+      formatVersion: asInt(j['formatVersion']) == 0
+          ? 1
+          : asInt(j['formatVersion']),
       id: id,
       parentId: j['parentId']?.toString(),
       prevHeadId: j['prevHeadId']?.toString(),

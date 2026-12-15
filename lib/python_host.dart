@@ -1,4 +1,4 @@
-// Host-generated Python CLI page + Pyodide worker (D17/D55/D70-D77).
+// Host-generated Python CLI page + Pyodide worker.
 // The page is trusted host code served on the per-app origin; user Python
 // runs only inside the worker and reaches storage via the relay shim.
 
@@ -40,7 +40,7 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
     try{ monofile._rawCall('log',{level:'info',message:'hybrid creating worker'}); }catch(e){}
     activeSession='h'+Date.now()+'-'+Math.random().toString(36).slice(2);
     worker=new Worker('py-worker.mjs',{type:'module'});
-    // Hung-call watchdog (S8-05): the Dart-side watchdog keys on
+    // Hung-call watchdog: the Dart-side watchdog keys on
     // main-thread shim pings, which keep firing while the worker
     // spins. Progress = bridge activity / call results; in-flight
     // host-mediated net.* calls are exempt (they wait on the host).
@@ -87,7 +87,7 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
       },50);
       setTimeout(function(){
         clearInterval(iv);
-        // Un-poison (P4-07): terminate + reset so the NEXT call retries
+        // Un-poison: terminate + reset so the NEXT call retries
         // a fresh worker instead of returning this rejected promise
         // forever (previously only a page reload recovered).
         try{ if(worker) worker.terminate(); }catch(e){}
@@ -104,7 +104,7 @@ String hybridRuntimeScript(List<String> pythonBlocks) {
   window.monofile.py = {
     call: async function(name, args){
       await ensureWorker();
-      // Block-exec error surfaces on the FIRST call (P4-05): defs
+      // Block-exec error surfaces on the FIRST call: defs
       // before the error line remain callable afterwards.
       if(worker && worker.__blockError && !worker.__blockErrorSurfaced){
         worker.__blockErrorSurfaced=true;
@@ -145,9 +145,8 @@ String _jsonList(List<String> items) {
 const String pyWorkerSource = r'''
 import { loadPyodide } from "./pyodide/pyodide.mjs";
 // instantiateStreaming rejects intercepted responses on this WebView
-// (MIME essence check fails even though the response is served with
-// the application/wasm mime type - verified on-device in the Stage-1
-// A/B, shot 93); route it through ArrayBuffer instantiation.
+// (the MIME essence check fails even though the response is served
+// as application/wasm); route it through ArrayBuffer instantiation.
 try {
   const _inst = WebAssembly.instantiate.bind(WebAssembly);
   WebAssembly.instantiateStreaming = async function (source, imports) {
@@ -160,7 +159,7 @@ try {
 } catch (e) {}
 let py = null;
 let loadPromise = null;
-let sessionToken = null; // per-init relay identity (D55/S8-08)
+let sessionToken = null; // per-init relay identity
 const pending = new Map();
 let seq = 0;
 let callChain = Promise.resolve();
@@ -326,7 +325,7 @@ self.onmessage = async function (e) {
       py = await loadPromise;
     }
     clearInterval(hb);
-    // JS-global lockdown (D55/S8-13): Python must reach the network
+    // JS-global lockdown: Python must reach the network
     // only via the host-mediated relay (monofile.net.*). Pyodide's js
     // module would otherwise expose WorkerGlobalScope fetch/XHR/
     // WebSocket directly, bypassing host allowlist/deadline/size
@@ -343,8 +342,8 @@ self.onmessage = async function (e) {
       return;
     }
     // Per-run scratch isolation on the reused worker (D74): wipe
-    // /scratch recursively (Stage-1 F13; the old two-level wipe leaked
-    // nested dirs between one-shot runs).
+    // /scratch recursively (the old two-level wipe leaked nested dirs
+    // between one-shot runs).
     function wipeDir(path) {
       let names = [];
       try { names = py.FS.readdir(path); } catch (e) { return; }
@@ -368,7 +367,7 @@ self.onmessage = async function (e) {
       if (leftovers.length > 0) throw new Error("scratch wipe incomplete");
       py.FS.chdir("/scratch");
     } catch (e) {
-      // Fail closed (D74/S8-08): running against a dirty scratch would
+      // Fail closed: running against a dirty scratch would
       // leak the previous run's files into this one. The outer catch
       // surfaces this as a failed run (exit 1).
       throw new Error("could not clear the scratch workspace");
@@ -407,7 +406,7 @@ self.onmessage = async function (e) {
         return chunk;
       }
     });
-    // Seed /scratch with picker files (Stage-1 F13, D74): tools that
+    // Seed /scratch with picker files (D74): tools that
     // take file arguments can now open them by name.
     if (d.seedFiles) {
       for (const sf of d.seedFiles) {
@@ -437,7 +436,7 @@ self.onmessage = async function (e) {
     self.postMessage({ t: "ready", ms: Date.now() - t0 });
     const r = await py.runPythonAsync(BOOTSTRAP);
     // Harvest: list scratch outputs so the page can offer explicit
-    // per-file saves (Stage-1 F13, D74 - nothing leaves implicitly).
+    // per-file saves (D74: nothing leaves implicitly).
     try {
       const names = [];
       (function walk(dir, rel) {
@@ -462,7 +461,7 @@ self.onmessage = async function (e) {
 
 String pythonHostPage(String appName, {String usage = ''}) {
   final title = _esc(appName);
-  // Manifest usage (rev17 help panel), JSON-escaped for JS; '<' is
+  // Manifest usage, JSON-escaped for JS; '<' is
   // escaped so a manifest cannot break out of the script element.
   final usageJson = jsonEncode(usage).replaceAll('<', r'\u003c');
   return '''
@@ -537,10 +536,10 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
    if(timer) clearTimeout(timer);
    timer=setTimeout(function(){
      // Exempt only while a BLOCKING ui dialog awaits the user
-     // (P3-13): a displayed table/chart must not shield a runaway.
+     //: a displayed table/chart must not shield a runaway.
      if(uiPending>0){ armWatchdog(); return; }
      // In-flight host-mediated net.* calls wait on the host (up to
-     // its 120s timeout), not on worker progress (S8-07).
+     // its 120s timeout), not on worker progress.
      if(netPending.size>0){ armWatchdog(); return; }
      if(worker){ worker.terminate(); worker=null; }
      status.textContent='Stopped: no progress for 10 seconds.';
@@ -677,7 +676,7 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
      }
       // Progress = ready/loading/bridge activity only. A tool printing
       // in a runaway loop emits out/err forever and must still trip
-      // the 10s no-progress watchdog (R-15).
+      // the 10s no-progress watchdog.
       if(d.t==='ready'||d.t==='loading'||d.t==='bridge.req') armWatchdog();
      if(d.t==='warmed'){ warmed=true; warming=false; if(timer) clearTimeout(timer); log('info','python warmed in '+d.ms+' ms (preload)'); if(pendingRun){ var m=pendingRun; pendingRun=null; worker.postMessage(m); } else if(runBtn.disabled===false){ status.textContent='Ready.'; } }
      else if(d.t==='ready'){ readySeen=true; armWatchdog(); log('info','python runtime ready in '+d.ms+' ms'); }

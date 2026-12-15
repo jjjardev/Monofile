@@ -7,7 +7,7 @@ import 'domain/app_meta.dart';
 import 'domain/community_catalog.dart';
 import 'domain/hosts.dart';
 
-/// Bounded, fixed-host fetcher for the community catalog (lens 6).
+/// Bounded, fixed-host fetcher for the community catalog.
 /// Dart-only (no http package): pinned client, manual same-host
 /// redirects, streamed counted reads, typed plain-language errors.
 
@@ -126,7 +126,7 @@ class CommunityFetcher {
             throw const CommunityFetchException(CommunityFetchKind.badRedirect);
           }
           final next = current.resolve(loc);
-          // Same-host only, fixed allowset, https:443 (CS-09).
+          // Same-host only, fixed allowset, https:443.
           if (!isStoreUri(next) || next.host != current.host) {
             throw const CommunityFetchException(CommunityFetchKind.badRedirect);
           }

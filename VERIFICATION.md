@@ -1,12 +1,13 @@
-# Monofile — Verification Record
+# Monofile: Verification Record
 
 Device: TECNO KL6 · Android 14 · System WebView 159.0.8154.58 · 2026-12-12
 Build: debug APK (sideloaded), Flutter 3.41.7. Evidence screenshots were
 captured with uitap.py during the session (kept outside the repo).
 *(Historical header: counts below were superseded by dated addenda.
-Latest receipts: Stage-8 swarm round 2026-12-14 — `flutter analyze`
-No issues found, `flutter test` 68/68 (see Stage-8 addendum at the end
-of this file); spec rev 15 via D94/D95/D97/D98/D99, D96 pending.)*
+Latest receipts: batch-2 round 2026-12-15 (see the batch-2 addendum at
+the end of this file); `flutter analyze` No issues found, `flutter test`
+107/107 at v1.5.0; spec rev 17 via D100 to D105, revision 18 polish via
+D106, D96 pending. Polish-round receipts are appended, not rewritten.)*
 
 ## Gate receipts
 
@@ -469,3 +470,51 @@ evidence shots 86-160 + batch2.log):
   waited out, absence re-verified after cold relaunch), device
   test files removed; Focus Board (Doing 1, 60 min) and all other
   original apps verified intact at the end.
+
+## Addendum 2026-12-15 (D106 polish round, no device run)
+
+Ten-lens read-only swarm (POLISH.md rules from GOV.UK plain English,
+PlainLanguage.gov, and em-dash usage research via FlareSolverr), then
+build-first implementation, no APK this round per Oracle instruction.
+
+- lib/ carries zero U+2014 em dashes and zero curly double quotes
+  (pinned by test/polish_guard_test.dart, incl. backup-rules guard).
+- Builder prompt cuts per lens 2: guidebook em dashes removed, filler
+  and duplicate instructions cut, theme vibe clauses reduced to their
+  concrete prohibitions; word budgets re-verified by tests (New
+  variants, QnA 1750 incl. Improve and Converter pins added).
+- UI copy: negative contractions expanded on safety text, minimizers
+  and jargon removed ("intake cap" to "32 MB limit", "Node:" to
+  "Saved version ID:"), inconsistent action names aligned, README
+  overclaims corrected (first-try, always rollback, never lose data,
+  completely offline).
+- Accessibility (lens 9): dialog inset caps completed (paste, design
+  theme, idea ask, custom prompt, rename, permissions, duplicate,
+  tags, console copy dialog, app/theme pickers), autofocus and input
+  actions, heading semantics, per-item button labels in history and
+  community lists, 48dp segmented buttons, text-scale-safe grid,
+  chip strip, and Wrap rows.
+- Play technical (lens 7): backup rules corrected. App data lives in
+  the root domain (app_flutter/monofile/), so data_extraction_rules
+  now excludes domain root path "." for cloud backup and device
+  transfer, and the manifest sets allowBackup=false. Previous file
+  domain exclusion (files/monofile/) was a no-op for the real path.
+  SDK pins (36/36/26), 3 permissions, fail-closed signing: unchanged,
+  clean. 16 KB page-size alignment of shipped .so files still needs
+  an AAB check before submission (no build this round).
+- New artifacts: PRIVACY.md (draft, placeholders for date and contact
+  email; Data safety answers inventoried from code), STORE_LISTING.md
+  (title/short/full drafts at 29/79/2243 chars, category, rating
+  answers, screenshot shot list), TRADEMARK_RESEARCH.md (no US federal
+  MONOFILE registration found in the Justia index; live commercial
+  collision at monofile.ai; production name gate stands per OQ-3).
+- Spec: live em dashes removed from spec.md (now zero), section 6
+  index completed D100 to D106, D106 appended (new entries carry no
+  em dash in entry text; structural source suffix kept for the
+  verifier). Decisions D1 to D105 byte-identical. Verifier: 2.2/2.3
+  PASS, sole FAIL is the pre-existing documented 2.1 baseline (D98).
+- Gates at commit: flutter analyze No issues found; flutter test
+  110/110 passed (107 baseline, 2 pins synced, QnA/CLI/guide pins
+  added, 3 new guard tests). Device verification NOT run this round
+  (no APK per Oracle instruction); dialog and semantics changes need
+  a uitap pass before release.

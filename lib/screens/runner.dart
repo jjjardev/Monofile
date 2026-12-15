@@ -24,7 +24,7 @@ import 'prompt_kit_screen.dart' show showImproveFlow;
 import '../python_host.dart';
 import '../storage.dart';
 
-/// Top-level isolate entry for Pyodide payload hashing (PERF6-01:
+/// Top-level isolate entry for Pyodide payload hashing:
 /// SHA-256 of the 9.6MB wasm was ~0.5s on the UI isolate).
 String _sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();
 
@@ -46,9 +46,9 @@ class _RunnerScreenState extends State<RunnerScreen>
   final String _token =
       List<int>.generate(16, (_) => math.Random.secure().nextInt(256))
           .map((b) => b.toRadixString(16).padLeft(2, '0'))
-          .join(); // CSPRNG bearer token, regenerated per run (F8)
+          .join(); // CSPRNG bearer token, regenerated per run
   final List<String> _console = [];
-  // Notifier, not setState (PERF6-09): the badge repaints alone instead
+  // Notifier, not setState: the badge repaints alone instead
   // of rebuilding the whole scaffold (incl. the WebView widget) per
   // log flush.
   final ValueNotifier<int> _unreadErrors = ValueNotifier<int>(0);
@@ -56,10 +56,10 @@ class _RunnerScreenState extends State<RunnerScreen>
   static final RegExp _newlineRe = RegExp(r'[\r\n]+');
   bool _consoleOpen = false;
   // Bumped on every log line so an open console sheet rebuilds live
-  // (UX-01: the sheet route does not share the runner's setState).
+  // (The sheet route does not share the runner's setState.)
   final ValueNotifier<int> _consoleRev = ValueNotifier<int>(0);
-  // Progress drives only the AppBar indicator (Stage-1 perf: no
-  // whole-scaffold setState per progress tick).
+  // Progress drives only the AppBar indicator, so ticks do not rebuild
+  // the whole scaffold.
   final ValueNotifier<double> _progress = ValueNotifier(0);
   final Stopwatch _cold = Stopwatch()..start();
   bool _coldLogged = false;
@@ -93,7 +93,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   Future<void>? _pyTxnFuture;
   Object? _pyTxnError;
   DateTime? _pyTxnSince;
-  // Process-level Pyodide cache (Stage-1 perf): verified bytes survive
+  // Process-level Pyodide cache: verified bytes survive
   // runner pops, so hashing/decompression happens once per process,
   // not once per app open.
   static final Map<String, Uint8List> _pyAssets = {};
@@ -139,8 +139,8 @@ class _RunnerScreenState extends State<RunnerScreen>
     app.lastOpenedAt = DateTime.now();
     // Gate WebView creation on preparation: creating it earlier serves an
     // empty document (blank page race on reopen). The metadata save is
-    // off the critical path (Stage-1 perf) and must never hang the
-    // runner on a full disk (Stage-1 F7).
+    // off the critical path and must never hang the
+    // runner on a full disk.
     if (mounted) {
       setState(() => _prepared = true);
     }
@@ -170,7 +170,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     _checkPermissions();
   }
 
-  // Policy strings live in lib/csp.dart as pure functions (T9-03).
+  // Policy strings live in lib/csp.dart as pure functions.
   String _csp() => buildHtmlCsp(app.approvedHosts);
   String _pyCsp() => buildPythonCsp(app.approvedHosts);
 
@@ -206,7 +206,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   /// Downscales a full-frame screenshot to a 512px-wide PNG for the
-  /// 52dp library tile (Stage-1 perf). Returns null on any failure so
+  /// 52dp library tile. Returns null on any failure so
   /// the caller can fall back to the original bytes.
   Future<Uint8List?> _downscaleThumb(Uint8List png) async {
     try {
@@ -256,7 +256,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   Future<void> _checkPermissions() async {
     if (_permissionsChecked) return;
     _permissionsChecked = true;
-    // v1 permission vocabulary is notifications only (D37/F12); anything
+    // v1 permission vocabulary is notifications only; anything
     // else a manifest claims is ignored, never persisted as approved.
     final perms = _manifest?.declaredPermissions ?? const <String>[];
     final hosts = _manifest?.declaredHosts ?? const <String>[];
@@ -282,7 +282,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (!mounted) return;
     final ok = await showDialog<dynamic>(
       context: context,
-      // Not barrier-dismissible (UX4-11): tap-outside used to return
+      // Not barrier-dismissible: tap-outside used to return
       // null, fall through every branch, and silently re-ask next open.
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
@@ -357,7 +357,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'We’ll ask again in 7 days. Change anytime via ⋮ beside the app in your library → Permissions.',
+              'We will ask again in 7 days. You can change this anytime in Permissions, in the menu beside the app in your library.',
             ),
           ),
         );
@@ -383,7 +383,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       // (approved image hosts stay blocked until a reload).
       final code = await widget.store.codeFile(app).readAsString();
       // Mirror _prepare's cleaning so rebuilds cannot resurrect
-      // preamble/trailing prose (R-20).
+      // preamble/trailing prose.
       final clean = (app.format == 'html' || app.format == 'hybrid')
           ? sanitizeHtmlDocument(stripExportBlock(code))
           : stripExportBlock(code);
@@ -422,7 +422,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   bool _logFlushScheduled = false;
 
   /// Log lines are appended immediately but UI rebuilds coalesce to at
-  /// most 10/second (Stage-1 perf): a chatty app must not rebuild the
+  /// most 10/second: a chatty app must not rebuild the
   /// whole scaffold per line.
   void _log(String line) {
     // App-supplied lines must not forge host entries: flatten newlines.
@@ -434,7 +434,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     _console.add('[$hh:$mm:$ss] $line');
     if (_console.length > 500) {
       _console.removeAt(0);
-      _consoleTruncated = true; // disclosed in copy-for-AI (P6-07)
+      _consoleTruncated = true; // disclosed in copy-for-AI
     }
     if (!_consoleOpen && _isErrorLine(line)) _pendingLogErrors++;
     if (!mounted) return;
@@ -477,7 +477,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     // Counted synchronously at enqueue: quiesceApp drains this count,
     // and the job re-checks quiesce/disposed at EXECUTION time (not
     // just at handler entry) so work accepted before quiesce but run
-    // after it cannot write past the upgrade snapshot (DS7-01).
+    // after it cannot write past the upgrade snapshot.
     widget.store.bridgeEnter(app.uuid);
     final completer = Completer<T>();
     _lock = _lock.then((_) async {
@@ -498,7 +498,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     return completer.future;
   }
 
-  /// Shared executor for db.query / py.db.query (T9-07 dedup): the two
+  /// Shared executor for db.query / py.db.query: the two
   /// former copies differed only in executor, log tag and prefix.
   Future<dynamic> _execBridgeQuery(
     dynamic exec,
@@ -532,7 +532,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
   }
 
-  /// Total-size guard for bridge params (DS7-13): the 1 MB SQL-text
+  /// Total-size guard for bridge params: the 1 MB SQL-text
   /// cap never bounded bound values, so a single 200 MB blob param
   /// (or 1000 large executemany sets) could OOM the host.
   bool _argsTooLarge(List<dynamic> params) {
@@ -569,7 +569,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   Future<dynamic> _handleBridge(Map<String, dynamic> payload) async {
-    if (_disposed) return {'error': 'app closed'}; // S8-14
+    if (_disposed) return {'error': 'app closed'};
     if (payload['token'] != _token) return {'error': 'invalid bridge token'};
     // Upgrade/rollback in flight from the library screen: refuse bridge
     // work so the snapshot/dry-run sees a quiesced database (D60).
@@ -619,7 +619,7 @@ class _RunnerScreenState extends State<RunnerScreen>
               _manifest?.usageText ?? parseManifest(codeText)?.usageText ?? '',
         };
       case 'py.copyText':
-        // Host clipboard for CLI output (rev17): gesture-initiated
+        // Host clipboard for CLI output: gesture-initiated
         // from the page's Copy output button; 1M chars cap like kv.
         final copyText = args['text']?.toString() ?? '';
         if (copyText.length > 1000000) {
@@ -629,7 +629,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         return {'ok': true};
       case 'py.db.query':
         // Non-transaction relay calls serialize with JS db.query
-        // (DS7-12); in-transaction calls run inside the open txn.
+        //; in-transaction calls run inside the open txn.
         return _pyTxn != null
             ? _pyQuery(args)
             : _serialized(() => _dbQuery(args));
@@ -651,7 +651,7 @@ class _RunnerScreenState extends State<RunnerScreen>
         if (txn != null) {
           // Inside a Python transaction kv must ride the same
           // transaction; the non-transactional path deadlocks behind
-          // the open sqflite transaction (Stage-1 F6).
+          // the open sqflite transaction.
           final stale = await _pyTxnStaleRollback();
           if (stale != null) return stale;
           widget.store.bridgeEnter(app.uuid);
@@ -685,7 +685,7 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   /// KV operations on any executor (Database or an active Python
   /// transaction) so py.kv inside monofile.transaction() commits and
-  /// rolls back with the surrounding transaction (Stage-1 F6).
+  /// rolls back with the surrounding transaction.
   Future<dynamic> _kvExec(
     dynamic exec,
     String method,
@@ -706,8 +706,8 @@ class _RunnerScreenState extends State<RunnerScreen>
       case 'kv.set':
         final key = args['key']?.toString();
         // A null/oversized key previously inserted a NULL-primary-key
-        // row that kv.get could never match (WHERE k = NULL) - the
-        // Python helper happily passed None through (DS7-13).
+        // row that kv.get could never match (WHERE k = NULL): the
+        // Python helper passed None through.
         if (key == null || key.isEmpty || key.length > 1024) {
           return {'error': 'invalid kv key'};
         }
@@ -734,7 +734,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   /// A Python-held transaction older than 120s is rolled back so a
-  /// wedged worker cannot block the database forever (Stage-1 F6).
+  /// wedged worker cannot block the database forever.
   Future<dynamic> _pyTxnStaleRollback() async {
     final since = _pyTxnSince;
     if (_pyTxn == null || since == null) return null;
@@ -800,13 +800,12 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     // The stale-transaction rollback was missing on this path: a
     // Python loop could executemany-write inside a >120s transaction
-    // forever (DS7-12).
+    // forever.
     if (_pyTxn != null) {
       final stale = await _pyTxnStaleRollback();
       if (stale != null) return stale;
     }
     // One native batch instead of up to 1000 sequential round-trips
-    // (Stage-1 perf).
     Future<int> run(dynamic exec) async {
       final batch = exec.batch();
       for (final p in sets) {
@@ -844,7 +843,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   Future<dynamic> _pyBegin() async {
     if (_pyTxnCompleter != null) return {'error': 'transaction already active'};
     // Assign the completer synchronously BEFORE any await, so a second
-    // concurrent begin cannot slip past the check above (R-04).
+    // concurrent begin cannot slip past the check above.
     final completer = Completer<void>();
     _pyTxnCompleter = completer;
     _pyTxnError = null;
@@ -863,7 +862,7 @@ class _RunnerScreenState extends State<RunnerScreen>
           throw StateError('rollback');
         }
       });
-      // Retain the failure for commit/rollback honesty (Stage-1 F6):
+      // Retain the failure for commit and rollback:
       // a failed commit must surface to Python, never a false ok.
       _pyTxnFuture = _pyTxnFuture!.then(
         (_) {},
@@ -921,11 +920,10 @@ class _RunnerScreenState extends State<RunnerScreen>
 
   /// Host-side HTTP for Python (`monofile.net.post`): only hosts the user
   /// approved in the manifest nutrition label may be contacted (D29/D57).
-  /// Hardened (S-01): HTTPS only, redirects are followed manually (max 3)
+  /// Hardened: HTTPS only, redirects are followed manually (max 3)
   /// with scheme + approved-host + resolved-IP re-validation on every
   /// hop, and the whole body read runs against one deadline.
-  // Full range table (incl. ::ffff:v4-mapped, 0/8, multicast) lives in
-  // models.isPrivateAddress - the single implementation (S8-04).
+  // Full range table lives in isPrivateAddress in domain/hosts.dart.
   bool _isPrivateAddress(InternetAddress a) => isPrivateAddress(a);
 
   Future<bool> _hostAllowedForNet(Uri uri) async {
@@ -971,7 +969,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       1,
       120,
     );
-    // DNS-pinned client (S8-04): see pinnedHttpClient in hosts.dart.
+    // DNS-pinned client: see pinnedHttpClient in hosts.dart.
     final client = pinnedHttpClient();
     var currentUri = uri;
     final deadline = DateTime.now().add(Duration(seconds: timeoutSecs));
@@ -1059,7 +1057,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     } catch (_) {}
     final title = (args['title'] ?? 'Monofile').toString();
     final body = (args['body'] ?? '').toString();
-    // Bridge resource caps (S8-10): an installed app must not be able
+    // Bridge resource caps: an installed app must not be able
     // to spam notifications or post unbounded text.
     if (title.length > 500 || body.length > 5000) {
       return {'error': 'notification title/body too long'};
@@ -1071,8 +1069,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     }
     _lastNotifyAt = now;
     if (!granted) {
-      // OS permission denied/not yet granted: do not post (Stage-0 fix;
-      // previously the denial was ignored and the post silently dropped).
+      // OS permission denied/not yet granted: do not post.
       _log('notify blocked: OS notification permission not granted');
       return {
         'ok': false,
@@ -1103,7 +1100,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     final files = await FilePicker.pickFiles(type: FileType.any);
     final f = files.isEmpty ? null : files.single;
     if (f == null) return null;
-    // Cap counted DURING the read (DS7-07): metadata pre-check when a
+    // Cap counted DURING the read: metadata pre-check when a
     // path is known, then a streamed read that aborts past the cap
     // instead of materializing an oversized file first.
     if (f.path != null) {
@@ -1130,7 +1127,7 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   Future<dynamic> _exportText(Map<String, dynamic> args) async {
-    // App-supplied filename is untrusted: reduce to a flat basename (F1).
+    // App-supplied filename is untrusted: reduce to a flat basename.
     final filename = safeFileName(
       (args['filename'] ?? 'export.txt').toString(),
     );
@@ -1153,7 +1150,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     _watchdog?.cancel();
     _watchdog = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (_disposed || _killDialogOpen || !mounted) return;
-      // Armed from WebView creation (S8-06): a script blocking
+      // Armed from WebView creation: a script blocking
       // parse/load never reaches onLoadStop, so gating on _loaded
       // meant the 10s kill prompt never fired for exactly the apps
       // that need it. While merely loading, suppress the prompt
@@ -1198,12 +1195,12 @@ class _RunnerScreenState extends State<RunnerScreen>
   Timer? _fsHideTimer;
 
   /// Fullscreen chrome auto-hides after 3s idle and reappears on tap
-  /// (Stage-2: permanent pills occluded app content forever).
+  /// Permanent pills hide app content, so this runs only in fullscreen.
   void _fsPoke() {
     if (!_fullscreen) return;
     setState(() => _fsChromeVisible = true);
     _fsHideTimer?.cancel();
-    // A5-1: never auto-hide controls from accessibility users - a
+    // never auto-hide controls from accessibility users: a
     // touch-only reveal is unreachable via TalkBack/switch/keyboard.
     if (MediaQuery.maybeOf(context)?.accessibleNavigation ?? false) return;
     _fsHideTimer = Timer(const Duration(seconds: 3), () {
@@ -1249,13 +1246,13 @@ class _RunnerScreenState extends State<RunnerScreen>
               ? 'New AI chat: file + prompt + log'
               : 'Same AI chat: prompt + log',
         ),
-        // Scrollable at large text scales (A5-3): the former fixed
+        // Scrollable at large text scales: the former fixed
         // 170dp box overflowed at 2x font scale.
         content: SizedBox(
           width: dialogWidth(ctx),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
             ),
             child: SingleChildScrollView(
               child: Column(
@@ -1303,7 +1300,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     );
     if (userMessage == null || !mounted) return;
     // "Full log" is the retained buffer (max 500 lines): disclose
-    // truncation instead of silently dropping the earliest lines (P6-07).
+    // truncation instead of silently dropping the earliest lines.
     final log =
         (logOverride ?? _console.join('\n')) +
         (_consoleTruncated
@@ -1313,15 +1310,15 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (full) {
       final code = await widget.store.codeFile(app).readAsString();
       final m = _manifest;
-      // ONE canonical serialization (Stage-2): the runner path used to
+      // ONE canonical serialization: the runner path used to
       // hand-build this map while the Builder path fabricated a stub.
       final manifestJson = jsonEncode(
         (m ?? syntheticManifestFor(app)).toJson(),
       );
       final schemaText = await widget.store.sampleSchemaAndRows(app);
       // The user's message fills the Improve slot (single slot, ending
-      // the prompt body); the console log follows it (Stage-2 F-3:
-      // previously two competing slots shipped in one copy).
+      // the prompt body); the console log follows it, so it comes after
+      // the change request.
       text = buildConsolePromptFull(
         improvePrompt: buildImprovePrompt(
           code: code,
@@ -1335,7 +1332,7 @@ class _RunnerScreenState extends State<RunnerScreen>
       );
     } else {
       // Source version/schema from the parsed manifest when
-      // available (P6-09): metadata can drift from the file.
+      // available: metadata can drift from the file.
       text = buildConsolePromptLight(
         appName: app.name,
         version: _manifest?.version ?? app.version,
@@ -1432,14 +1429,16 @@ class _RunnerScreenState extends State<RunnerScreen>
                     AppSpacing.lg,
                     0,
                   ),
-                  child: Row(
+                  child: Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       FilterChip(
                         label: const Text('Errors only'),
                         selected: errorsOnly,
                         onSelected: (v) => setSheet(() => errorsOnly = v),
                       ),
-                      const Spacer(),
                       TextButton.icon(
                         icon: const Icon(Icons.arrow_downward),
                         label: const Text('Latest'),
@@ -1504,7 +1503,7 @@ class _RunnerScreenState extends State<RunnerScreen>
                           itemCount: lines.length,
                           itemBuilder: (itemCtx, i) {
                             final isErr = _isErrorLine(lines[i]);
-                            // A5-8: errors are identified in TEXT, not
+                            // errors are identified in TEXT, not
                             // colour alone (TalkBack users get no tint).
                             final shown =
                                 isErr &&
@@ -1562,7 +1561,7 @@ class _RunnerScreenState extends State<RunnerScreen>
                       Expanded(
                         child: FilledButton.icon(
                           icon: const Icon(Icons.copy_all),
-                          label: const Text('New AI chat: file + log'),
+                          label: const Text('New AI chat: file + prompt + log'),
                           onPressed: () async {
                             Navigator.of(ctx).pop();
                             await Future<void>.delayed(
@@ -1578,7 +1577,7 @@ class _RunnerScreenState extends State<RunnerScreen>
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.copy),
-                          label: const Text('Same AI chat: log'),
+                          label: const Text('Same AI chat: prompt + log'),
                           onPressed: () async {
                             Navigator.of(ctx).pop();
                             await Future<void>.delayed(
@@ -1602,7 +1601,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     _consoleOpen = false;
   }
 
-  // Per-app unique origin: host IS the app uuid, not a shared constant (F8).
+  // Per-app unique origin: host IS the app uuid, not a shared constant.
   String get _origin => 'monofile://${app.uuid}';
 
   bool _isOwnOrigin(Uri uri) =>
@@ -1646,7 +1645,7 @@ window.monofile = (() => {
 
   @override
   void dispose() {
-    _disposed = true; // bridge gate: no post-close callbacks may write (S8-14)
+    _disposed = true; // bridge gate: no post-close callbacks may write
     WidgetsBinding.instance.removeObserver(this);
     if (_fullscreen) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1686,7 +1685,7 @@ window.monofile = (() => {
                 ValueListenableBuilder<int>(
                   valueListenable: _unreadErrors,
                   builder: (_, unread, _) => Semantics(
-                    // Always-live container (A5-4): flipping liveRegion
+                    // Always-live container: flipping liveRegion
                     // in the same frame as the label could swallow the
                     // first error announcement.
                     container: true,
@@ -1761,22 +1760,22 @@ window.monofile = (() => {
                 ],
               ),
             )
-          // No Semantics wrapper (Stage-2): the WebView exposes its own
+          // No Semantics wrapper: the WebView exposes its own
           // node tree; wrapping collapsed the app into one TalkBack node.
           : InAppWebView(
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 allowFileAccess: false,
                 allowContentAccess: false,
-                // Pinned OFF (S8-01): plugin defaults are true, so
+                // Pinned OFF: plugin defaults are true, so
                 // DOM/WebSQL storage persisted per-origin in the
                 // shared profile, outside bridge DB/export/delete.
                 domStorageEnabled: false,
                 databaseEnabled: false,
                 allowFileAccessFromFileURLs: false,
                 allowUniversalAccessFromFileURLs: false,
-                // Pinned ON (S8-02): default-on in pinned 6.1.5, but an
-                // upgrade could flip it; D86's "not exposed" was wrong.
+                // Pinned ON: default-on in the current plugin version,
+                // but an upgrade could flip it.
                 safeBrowsingEnabled: true,
                 javaScriptCanOpenWindowsAutomatically: false,
                 supportMultipleWindows: false,
@@ -1798,7 +1797,7 @@ window.monofile = (() => {
               onWebViewCreated: (controller) {
                 _controller = controller;
                 _lastPing = DateTime.now();
-                _startWatchdog(); // arm before load: head-blocking scripts (S8-06)
+                _startWatchdog(); // arm before load: head-blocking scripts
                 debugPrint(
                   'monofile webview-created ms=${_cold.elapsedMilliseconds} app=${app.format}',
                 );
@@ -1846,7 +1845,6 @@ window.monofile = (() => {
                 _startWatchdog();
                 // Thumbnail capture for the library tile: only when
                 // missing, deferred past first paint and downscaled
-                // (Stage-1 perf; was full-res on every open).
                 if (!_thumbDone && _controller != null && !app.thumbReady) {
                   _thumbDone = true;
                   unawaited(
@@ -1858,7 +1856,7 @@ window.monofile = (() => {
                         final thumbSw = Stopwatch()..start();
                         final shot = await _controller!.takeScreenshot();
                         if (shot == null) return;
-                        // PERF6-10: never fall back to the full-res
+                        // never fall back to the full-res
                         // PNG (multi-MB) as the tile thumbnail; a
                         // missing thumb beats a bloated one. Timed
                         // so capture cost is visible in logcat.
@@ -1909,7 +1907,7 @@ window.monofile = (() => {
                 return NavigationActionPolicy.CANCEL;
               },
               shouldInterceptRequest: (controller, request) async {
-                // Fail-closed (S8-15): any exception in this callback
+                // Fail-closed: any exception in this callback
                 // must become a 403, never fall through to a real load.
                 try {
                   final url = request.url.toString();
@@ -1926,7 +1924,7 @@ window.monofile = (() => {
                     'python_stdlib.zip',
                     'pyodide-lock.json',
                   };
-                  // Origin gate (S8-03): the payload is trusted code.
+                  // Origin gate: the payload is trusted code.
                   // loadPyodide is configured with the appassets host
                   // (python_host indexURL), so that exact prefix is
                   // legitimate; everything else must be our own origin,
@@ -1939,8 +1937,8 @@ window.monofile = (() => {
                   // the trust check for those; a present-but-foreign
                   // Origin is still refused.
                   // Chromium serializes a custom-scheme origin as
-                  // bare 'monofile://' (host stripped, verified
-                  // on-device 2026-12-14): safe to accept here
+                  // bare 'monofile://' (host stripped; observed on
+                  // device): safe to accept here
                   // because the URL gate below binds the request to
                   // THIS app's uuid origin / the asset prefix.
                   final originOk =
@@ -2017,7 +2015,7 @@ window.monofile = (() => {
                         headers: {
                           'Content-Type': 'text/html; charset=utf-8',
                           // Header CSP applies even if meta insertion missed
-                          // a commented-out <head> (F10).
+                          // a commented-out <head>.
                           'Content-Security-Policy': app.format == 'html'
                               ? _csp()
                               : _pyCsp(),
@@ -2062,7 +2060,6 @@ window.monofile = (() => {
     );
     // Back: exit fullscreen first, then walk the WebView's own history,
     // and only leave the app when there is nowhere to go back to
-    // (Stage-2: previously Back always quit the runner).
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -2098,7 +2095,7 @@ window.monofile = (() => {
                   child: SafeArea(
                     child: AnimatedOpacity(
                       opacity: _fsChromeVisible ? 1 : 0,
-                      // A5-11: honour the system "remove animations" setting.
+                      // honour the system "remove animations" setting.
                       duration: MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
                           : const Duration(milliseconds: 250),
@@ -2153,7 +2150,7 @@ window.monofile = (() => {
   }
 
   Widget _floatBtn(IconData icon, String tip, VoidCallback onPressed) {
-    // Labeled pill (G3/U8): discoverable, >=48dp, themed inverse colors.
+    // Labeled pill: discoverable, >=48dp, themed inverse colors.
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: scheme.inverseSurface,

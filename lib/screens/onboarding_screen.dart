@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_tokens.dart';
 
-/// First-launch welcome guide (5 pages, step state - not PageView,
+/// First-launch welcome guide (5 pages, step state: not PageView,
 /// so TalkBack focus order is deterministic). Pushed over the library
 /// (which stays mounted and keeps the intake queue alive); see
 /// LibraryScreen._maybeShowOnboarding for the intake interplay.
@@ -45,7 +45,7 @@ const _pages = [
   ),
   _Page(
     Icons.shield_outlined,
-    'Private by design',
+    'Your data stays on this phone',
     'No account. No Monofile server runs your apps or stores their data. Monofile does not send your apps or their saved data to anyone. An app may contact a site only if its file lists that site and you approve it. If you run it without permissions, it stays offline. The same choice applies to notifications.',
   ),
   _Page(

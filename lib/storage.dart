@@ -24,17 +24,17 @@ class MonofileStore {
 
   /// True while an upgrade/rollback for [uuid] is in flight: bridge
   /// calls are refused so snapshots/dry-runs see a quiesced database
-  /// (Stage-1, D60 single-writer across screens).
+  /// (D60 single-writer across screens).
   bool isQuiesced(String uuid) => _quiesced.contains(uuid);
 
   /// In-flight bridge DB operations per app, incremented synchronously
   /// in the bridge handler BEFORE work is enqueued (runner
-  /// `_serialized` / py non-transaction paths). Quiesce is a barrier,
-  /// not just a flag: jobs already queued when quiesce starts are
+  /// `_serialized` / py non-transaction paths). Quiesce is a barrier:
+  /// jobs already queued when quiesce starts are
   /// counted here and re-check [isQuiesced] at execution time, and
   /// [quiesceApp] waits for the count to drain to zero so an
   /// acknowledged write can never land after the snapshot and be
-  /// overwritten by the swap (DS7-01).
+  /// overwritten by the swap.
   final Map<String, int> _bridgeInflight = {};
   void bridgeEnter(String uuid) =>
       _bridgeInflight[uuid] = (_bridgeInflight[uuid] ?? 0) + 1;
@@ -51,7 +51,7 @@ class MonofileStore {
 
   /// Refuse new bridge work, then wait for already-accepted work to
   /// finish (bounded so a wedged job cannot hang an upgrade forever;
-  /// on timeout the upgrade proceeds but logs - the queued jobs
+  /// on timeout the upgrade proceeds but logs: the queued jobs
   /// themselves re-check quiesce at execution and abort).
   Future<void> quiesceApp(String uuid) async {
     _quiesced.add(uuid);
@@ -71,7 +71,7 @@ class MonofileStore {
   void unquiesceApp(String uuid) => _quiesced.remove(uuid);
 
   /// Per-app mutex serializing open/close of the cached connection so
-  /// a rapid close→reopen cannot hand back a closing handle (DS7-14).
+  /// a rapid close→reopen cannot hand back a closing handle.
   final Map<String, Future<void>> _dbLocks = {};
   Future<T> _withDbLock<T>(String uuid, Future<T> Function() fn) {
     final prev = _dbLocks[uuid] ?? Future<void>.value();
@@ -306,7 +306,7 @@ class MonofileStore {
         try {
           final j = jsonDecode(await f.readAsString());
           if (j is List) {
-            // Per-entry parse (Stage-1 F10): one corrupt entry must not
+            // Per-entry parse: one corrupt entry must not
             // discard every other app's metadata.
             final out = <AppMeta>[];
             var skipped = 0;
@@ -331,7 +331,7 @@ class MonofileStore {
 
       var loaded = await tryLoad(_libraryFile);
       if (loaded == null) {
-        // Never silently orphan app data (F7): preserve the corrupt file
+        // Never silently orphan app data: preserve the corrupt file
         // and fall back to the last good backup.
         final bak = File('${_libraryFile.path}.bak');
         loaded = await tryLoad(bak);
@@ -351,7 +351,7 @@ class MonofileStore {
       }
       if (loaded != null) apps.addAll(loaded);
     }
-    // Crash-safe upgrade reconciliation (Stage-1 F4): finish rolling
+    // Crash-safe upgrade reconciliation: finish rolling
     // back any upgrade that died mid-swap before touching anything else.
     await reconcileUpgradeIntents();
     // Visual Git genesis per app (idempotent; legacy snapshots are
@@ -372,14 +372,14 @@ class MonofileStore {
       }),
     );
     // Deferred: exports pruning must not block the first frame
-    // (PERF6-05); it self-catches internally.
+    //; it self-catches internally.
     unawaited(pruneExports());
   }
 
   /// Removes on-disk state no live metadata points at: staged-delete
   /// app dirs whose purge timer died with the process (undo window),
   /// failed-install leftovers, and stray temp files from interrupted
-  /// snapshots/upgrades (DS7-10). Runs at init after reconcile, so a
+  /// snapshots/upgrades. Runs at init after reconcile, so a
   /// "deleted" app never retains its database forever.
   Future<void> _sweepOrphans() async {
     try {
@@ -416,7 +416,7 @@ class MonofileStore {
 
   Future<void> _saveLock = Future.value();
 
-  /// Serialized save (R-16): concurrent callers queue instead of racing
+  /// Serialized save: concurrent callers queue instead of racing
   /// on the shared temp file.
   Future<void> save() {
     final completer = Completer<void>();
@@ -432,8 +432,8 @@ class MonofileStore {
   }
 
   Future<void> _saveLocked() async {
-    // Atomic replace via temp file + rename; keep last good as .bak (F7).
-    // Never copy a corrupt main over the good .bak (Stage-1 F10).
+    // Atomic replace via temp file + rename; keep last good as .bak.
+    // Never copy a corrupt main over the good .bak.
     final tmp = File('${_libraryFile.path}.tmp');
     await tmp.writeAsString(jsonEncode(apps.map((a) => a.toJson()).toList()));
     if (await _libraryFile.exists()) {
@@ -457,15 +457,15 @@ class MonofileStore {
   Directory snapshotsDir(AppMeta a) =>
       Directory('${appDir(a.uuid).path}/snapshots');
 
-  /// Per-app Visual Git history dir (Step 4): inside the uuid dir so
-  /// _sweepOrphans' kept-app recursion covers *.tmp cleanup and
-  /// staged delete purges it with the app.
+  /// Per-app Visual Git history dir: inside the uuid dir so
+  /// _sweepOrphans covers temp cleanup and staged delete purges it
+  /// with the app.
   Directory historyDir(AppMeta a) =>
       Directory('${appDir(a.uuid).path}/history');
 
   Directory exportsDir() => Directory('${root.path}/exports');
 
-  /// Point-in-time sizes for the details sheet (lens 8): async length
+  /// Point-in-time sizes for the details sheet: async length
   /// reads only, missing files count 0, never throws. Exports are
   /// estimated by sanitized-name prefix in the shared exports dir
   /// and EXCLUDED from the total (shared folder, may duplicate
@@ -642,9 +642,9 @@ class MonofileStore {
     return result;
   }
 
-  /// Display-name only rename (lens 8): no file moves (everything is
+  /// Display-name only rename: no file moves (everything is
   /// uuid-keyed), no quiesce. On save failure the in-memory name is
-  /// restored so meta never diverges from disk (DS7-03 pattern).
+  /// restored so meta never diverges from disk.
   Future<void> renameApp(AppMeta a, String newName) async {
     final old = a.name;
     a.name = newName;
@@ -662,7 +662,7 @@ class MonofileStore {
       if (existing != null && existing.isOpen) return existing;
       final db = await openDatabase(
         dbFile(a).path,
-      ); // singleInstance: one writer (F6)
+      ); // singleInstance: one writer
       _openDbs[a.uuid] = db;
       return db;
     });
@@ -676,7 +676,7 @@ class MonofileStore {
     });
   }
 
-  /// DDL once per open database (Stage-1 perf): the bridge used to pay
+  /// DDL once per open database: the bridge used to pay
   /// one CREATE round-trip per query.
   Future<void> ensureKvTable(Database db) async {
     if (_kvReady.contains(db.path)) return;
@@ -695,13 +695,13 @@ class MonofileStore {
       }
     }
     // FK enforcement must be set BEFORE the transaction (the pragma is
-    // a no-op inside one), matching applyMigrationsToCopy's setup (R-17).
+    // a no-op inside one), matching applyMigrationsToCopy's setup.
     await db.execute('PRAGMA foreign_keys = ON');
     await db.transaction((txn) async {
       for (final m in migrations) {
         // One statement per execute: sqflite's Android path compiles a
         // single statement, so a multi-statement migration string
-        // would silently run only its first statement (DS7-02).
+        // would silently run only its first statement.
         // splitSqlStatements is trigger/string-aware.
         for (final stmt in splitSqlStatements(m.sql)) {
           await txn.execute(stmt);
@@ -759,10 +759,10 @@ class MonofileStore {
     }
     if (!copied) {
       // Checkpoint-and-close fallback (D60): a busy checkpoint returns
-      // busy=1 as a ROW, not an error - discarding it (the old code)
+      // busy=1 as a ROW, not an error: discarding it (the old code)
       // copied a main file missing WAL-committed rows, and integrity
       // checks still passed because the stale file is internally
-      // consistent (DS7-08). Retry briefly, then fail the snapshot.
+      // consistent. Retry briefly, then fail the snapshot.
       var checkpointOk = false;
       for (var attempt = 0; attempt < 20 && !checkpointOk; attempt++) {
         try {
@@ -800,7 +800,7 @@ class MonofileStore {
 
   /// Integrity/FK problems of a database FILE (opens it standalone).
   /// Used to verify snapshots and embedded export data before trusting
-  /// them (Stage-1 F3/F8).
+  /// them.
   Future<List<String>> fileIntegrityProblems(File f) async {
     final db = await openDatabase(f.path);
     try {
@@ -814,7 +814,7 @@ class MonofileStore {
   /// in its own excluded subdir; returns problems ([] = ok, destCopy
   /// holds the migrated database ready to swap in). The copy is kept
   /// on success so the upgrade applies the already-verified result
-  /// instead of re-running migrations against the live file (F4).
+  /// instead of re-running migrations against the live file.
   Future<List<String>> applyMigrationsToCopy(
     File snapshot,
     List<Migration> migrations,
@@ -844,12 +844,12 @@ class MonofileStore {
   }
 
   /// Labeled snapshot: `<label>-<ts>-v<schema>.db` plus a code companion
-  /// `<label>-<ts>-v<schema>.html` so rollback restores code AND data (F5/F11).
+  /// `<label>-<ts>-v<schema>.html` so rollback restores code AND data.
   Future<File> takeSnapshot(AppMeta a, String label) async {
     await closeDb(a.uuid);
     final dir = snapshotsDir(a);
     await dir.create(recursive: true);
-    // Free space first (Stage-1 F7/F9): pruning after the snapshot needs
+    // Free space first: pruning after the snapshot needs
     // the very space that may be missing.
     await pruneSnapshots(a);
     final ts = DateTime.now().millisecondsSinceEpoch;
@@ -860,7 +860,7 @@ class MonofileStore {
     final sw = Stopwatch()..start();
     try {
       await snapshotDb(dbFile(a), tmpDb);
-      // Verify before the snapshot counts (Stage-1 F3): a truncated copy
+      // Verify before the snapshot counts: a truncated copy
       // must never shadow rollback as "newest".
       final problems = await fileIntegrityProblems(tmpDb);
       if (problems.isNotEmpty) {
@@ -885,7 +885,7 @@ class MonofileStore {
         rethrow;
       }
     } catch (_) {
-      // Failure-path temp cleanup (DS7-15): a partial snapshot temp is
+      // Failure-path temp cleanup: a partial snapshot temp is
       // DB-sized; leaking one per retry on a full disk makes the
       // disk-full condition self-perpetuating.
       for (final f in [tmpDb, tmpCode]) {
@@ -901,7 +901,7 @@ class MonofileStore {
   }
 
   /// Atomically replace an app DB with [snapshot]: copy to a temp file,
-  /// remove stale WAL sidecars, then rename over the target (R-18), so a
+  /// remove stale WAL sidecars, then rename over the target, so a
   /// crash mid-copy cannot corrupt the live database in place.
   Future<void> replaceDbFile(File snapshot, AppMeta a) async {
     final target = dbFile(a);
@@ -930,7 +930,7 @@ class MonofileStore {
   }
 
   /// Pre-upgrade snapshots: keep newest (index <5 AND age <=90d), always
-  /// keep the newest (D64). Export snapshots are pruned separately (F11).
+  /// keep the newest (D64). Export snapshots are pruned separately.
   Future<void> pruneSnapshots(AppMeta a) async {
     final dir = snapshotsDir(a);
     if (!await dir.exists()) return;
@@ -949,9 +949,9 @@ class MonofileStore {
         ..sort((x, y) => y.path.compareTo(x.path)); // ts-prefixed desc
       final keep = entry.key == 'preupgrade' ? 5 : 3;
       for (var i = 0; i < list.length; i++) {
-        if (i == 0) continue; // always keep newest of each kind
+        if (i == 0) continue;
         final age = now.difference(await list[i].lastModified());
-        // 90-day age-out applies to every label (Stage-1 F9).
+        // 90-day age-out applies to every label.
         final prune = i >= keep || age.inDays > 90;
         if (prune) {
           try {
@@ -968,7 +968,7 @@ class MonofileStore {
     }
   }
 
-  /// Exports directory retention (Stage-1 perf): keep the newest 5
+  /// Exports directory retention: keep the newest 5
   /// exported files; older ones are user saves already harvested.
   Future<void> pruneExports() async {
     try {
@@ -1035,7 +1035,7 @@ class MonofileStore {
           'Embedded data (schema $embeddedSchema) has no app manifest to migrate against',
         );
       }
-      // Validate before trusting (Stage-1 F8): the block checksum is
+      // Validate before trusting: the block checksum is
       // sender-computable, so prove the bytes are a sound database.
       const magic = 'SQLite format 3\x00';
       final headOk =
@@ -1060,7 +1060,7 @@ class MonofileStore {
           embeddedSchema,
           manifest.schemaVersion,
         )) {
-          // Never stamp a target schema the chain does not reach (F9).
+          // Never stamp a target schema the chain does not reach.
           try {
             await f.delete();
           } catch (_) {}
@@ -1095,7 +1095,7 @@ class MonofileStore {
     final db = await dbFor(a);
     // A schemaVersion of 0 WITH migrations present almost always means
     // the value failed to parse as an int ("1.0" -> 0): fail loudly
-    // instead of silently installing with no tables (P5-08).
+    // instead of silently installing with no tables.
     if (manifest != null &&
         manifest.schemaVersion == 0 &&
         manifest.migrations.isNotEmpty) {
@@ -1117,19 +1117,18 @@ class MonofileStore {
     }
   }
 
-  /// Sample rows for the Improve prompt (opt-in only, D32). Shape-only,
-  /// capped at 3 rows per table, values truncated.
-  /// Schema-only dump (typed: types/PK/NOT NULL/DEFAULT/FK/indexes,
-  /// plus view/trigger definitions) for Improve/console prompts.
-  /// The host-internal `_monofile_kv` table is excluded - it is not
-  /// part of the app's schema and its rows are host settings.
+  /// Schema-only dump (types, PK, NOT NULL, DEFAULT, FK, indexes,
+  /// plus view and trigger definitions) for Improve and console
+  /// prompts. The host-internal `_monofile_kv` table is excluded: it
+  /// is not part of the app schema and its rows are host settings.
+  /// See [schemaAndRows] for optional sample rows.
   Future<String> sampleSchemaAndRows(
     AppMeta a, {
     bool includeRows = false,
   }) async => (await schemaAndRows(a, includeRows: includeRows)).schema;
 
   /// One-call schema (+ optional sample rows) so the Improve flow
-  /// never dumps twice (P6-04). Rows are capped at 3/table, values
+  /// never dumps twice. Rows are capped at 3/table, values
   /// truncated at 40 chars, as before.
   Future<({String schema, String rows})> schemaAndRows(
     AppMeta a, {
@@ -1200,7 +1199,7 @@ class MonofileStore {
     return (schema: buf.toString(), rows: rowsBuf.toString());
   }
 
-  // --- Crash-safe upgrade journal (Stage-1 F4, D34 under kills) ---
+  // --- Crash-safe upgrade journal ---
   // Written BEFORE the swap of db/code files, cleared after metadata
   // save. A leftover journal at startup means the swap died midway;
   // reconcileUpgradeIntents rolls back from the recorded snapshot.
@@ -1209,14 +1208,14 @@ class MonofileStore {
       File('${appDir(a.uuid).path}/upgrade-intent.json');
 
   /// Atomically (and durably) replace an app's code file: the single
-  /// code-swap primitive for upgrade, rollback and reconcile (T9-10).
+  /// code-swap primitive for upgrade, rollback and reconcile.
   Future<void> writeCodeAtomically(AppMeta a, String code) =>
       _writeFileAtomic(codeFile(a), code);
 
   /// Atomic, durable file write: temp file + flush (fsync-class sync
   /// to media) + rename. Plain writeAsString can leave a truncated or
-  /// reordered intent file after power loss - exactly the window the
-  /// journal exists to cover (DS7-05).
+  /// reordered intent file after power loss: exactly the window the
+  /// journal exists to cover.
   Future<void> _writeFileAtomic(File dest, String contents) async {
     final tmp = File('${dest.path}.tmp');
     final raf = await tmp.open(mode: FileMode.write);
@@ -1453,7 +1452,10 @@ class MonofileStore {
       final head = await loadHeadNode(a);
       final byId = {for (final n in nodes) n.id: n};
       final protectedIds = <String>{};
-      if (nodes.isNotEmpty) protectedIds.add(nodes.first.id); // genesis
+      if (nodes.isNotEmpty) {
+        // Genesis (oldest node; loadHistory sorts ascending).
+        protectedIds.add(nodes.first.id);
+      }
       var cur = head;
       while (cur != null) {
         protectedIds.add(cur.id);
@@ -1699,7 +1701,7 @@ class MonofileStore {
     // Record the pre-swap metadata: reconcile restores these exact
     // fields, so a half-swapped app can be put back field-for-field
     // even when the snapshot companion's manifest derivation differs
-    // (no-manifest old code) - see reconcileUpgradeIntents.
+    // (no-manifest old code): see reconcileUpgradeIntents.
     await _writeFileAtomic(
       intentFile(a),
       jsonEncode({
@@ -1733,8 +1735,8 @@ class MonofileStore {
       final f = intentFile(a);
       if (!await f.exists()) continue;
       // The journal is deleted ONLY after a verified, complete
-      // rollback (DS7-05). The former code deleted it unconditionally
-      // - including on parse failure or a missing snapshot - stranding
+      // rollback. The former code deleted it unconditionally
+      // including on parse failure or a missing snapshot, stranding
       // a half-swapped app with no recovery record.
       var done = false;
       try {
@@ -1863,7 +1865,7 @@ class MonofileStore {
     if (reconciled) await save();
   }
 
-  /// Staged delete (Stage-2 undo): metadata removed now, files kept
+  /// Staged delete: metadata removed now, files kept
   /// until [purgeAppDir] runs, so Undo is a plain re-add.
   Future<void> stageDelete(AppMeta a) async {
     apps.remove(a);

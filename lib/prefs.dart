@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 ///    "themeMode":"system", "lastDesignThemeId":"ocean" (omitted when null)}
 /// A file with NO "version" key is legacy v1 ({sortMode} only): the
 /// onboarding flag then defaults to TRUE when absent, so existing
-/// users are never re-onboarded after upgrade (lens 9 P3).
+/// users are never re-onboarded after upgrade.
 
 class Prefs {
   final int sortMode; // 0 recent / 1 A-Z / 2 recently added
@@ -19,7 +19,7 @@ class Prefs {
   /// Library presentation: false = list (default), true = grid.
   final bool libraryGrid;
 
-  /// Builder QnA mode default for setup dialogs (decisions rev17).
+  /// Builder QnA mode default for setup dialogs.
   final bool qnaMode;
 
   /// Unrecognized top-level keys preserved verbatim across saves, so

@@ -1,5 +1,4 @@
-// App content format detection + sanitizing (moved verbatim from
-// models.dart in the Stage-8 coherence split; behavior unchanged).
+// App content format detection and sanitizing.
 
 enum AppFormat { html, python, hybrid }
 
@@ -88,11 +87,10 @@ String sanitizePythonDocument(String content) {
   // Strip trailing CHECK self-gate lines (bare or # comments): the
   // Builder requires them after the file, but pasted whole they are a
   // SyntaxError in Python (HTML gets the </html> strip for free).
-  // P7-07/P8-13: match the library's "self-check notes removed" promise.
   final checkLine = RegExp(r'^\s*(#\s*)?CHECK\b');
   // Scan from the last non-blank line backwards over CHECK lines;
   // only when at least one is stripped do trailing blanks go too
-  // (otherwise preserve the file's exact ending - R-05).
+  // (otherwise preserve the file's exact ending: R-05).
   var end = body.length;
   while (end > 0 && body[end - 1].trim().isEmpty) {
     end--;

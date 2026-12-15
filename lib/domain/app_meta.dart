@@ -1,16 +1,15 @@
 import 'manifest.dart';
 import 'sql_guard.dart';
 
-// Host version/labels/caps, migration planning + summary, and the
-// persisted AppMeta record (moved verbatim from models.dart in the
-// Stage-8 coherence split).
+// Host version and labels, migration planning and summary, and the
+// persisted AppMeta record.
 
 /// Host version for the minHost gate (D62) and user-facing banner.
 /// Bump together with pubspec.yaml on every release.
 const String kHostVersion = '1.5.0';
 
-/// Plain-language label for a stored format string (DC-2 glossary).
-/// Unknown values say so instead of silently claiming HTML (UX4-05).
+/// Plain-language label for a stored format string.
+/// Unknown values say so instead of silently claiming HTML.
 String formatLabel(String format) => switch (format) {
   'html' => 'HTML app',
   'python' => 'Python app',
@@ -18,7 +17,7 @@ String formatLabel(String format) => switch (format) {
   _ => 'Unknown app type',
 };
 
-/// The one user-facing name for a schema version (UX4-05): every
+/// The one user-facing name for a schema version: every
 /// surface says "saved-data version N"; `schemaVersion` stays in code
 /// and in copied AI prompts only.
 String schemaLabel(int version) => 'saved-data version $version';
@@ -38,11 +37,11 @@ String formatBytes(int bytes) {
 }
 
 /// Trims and collapses whitespace runs (incl. newlines/tabs) to single
-/// spaces - the one normalization rename/import names share.
+/// spaces: the one normalization rename/import names share.
 String normalizeAppName(String raw) =>
     raw.trim().replaceAll(RegExp(r'\s+'), ' ');
 
-/// Rename validation (lens 8): null when valid. [self] is the app
+/// Rename validation: null when valid. [self] is the app
 /// being renamed (identity short-circuit lets existing legacy names
 /// pass); collisions with a DIFFERENT app hard-block because the
 /// display name is the fallback identity key for manifest-less apps.
@@ -142,7 +141,7 @@ String safeFileName(String raw) {
   return name;
 }
 
-/// Plain-language label for a permission string (DC-2 glossary).
+/// Plain-language label for a permission string.
 String permissionLabel(String permission) => switch (permission) {
   'notifications' => 'Notifications',
   _ => permission,
@@ -208,7 +207,7 @@ List<String> migrationSummary(List<Migration> migrations) {
   );
   for (final mig in migrations) {
     // Summaries scan comment-stripped SQL so `DROP/**/TABLE` cannot
-    // hide a destructive statement from the consent text (Stage-0).
+    // hide a destructive statement from the consent text.
     final sql = stripSqlComments(mig.sql);
     var matched = false;
     for (final m in createTable.allMatches(sql)) {
@@ -239,7 +238,7 @@ List<String> migrationSummary(List<Migration> migrations) {
       out.add('Updates saved data in ${m.group(1)}');
       matched = true;
     }
-    // Indexes/triggers/views are implementation detail (DC-4): one
+    // Indexes/triggers/views are implementation detail: one
     // grouped plain line instead of three jargon lines.
     if (createIndex.hasMatch(sql) ||
         createTrigger.hasMatch(sql) ||
@@ -260,7 +259,7 @@ List<String> migrationSummary(List<Migration> migrations) {
 
 /// Best-available manifest for a stored app whose file carries no
 /// parseable manifest block: the ONE synthetic fallback shared by the
-/// Improve prompt and console copy-for-AI paths (ARCH-10). Serializes
+/// Improve prompt and console copy-for-AI paths. Serializes
 /// through the canonical [Manifest.toJson] like every real manifest -
 /// the former hand-built maps used non-manifest keys
 /// (`schemaVersion`/`manifestId`) that no parser would accept.
@@ -268,7 +267,7 @@ Manifest syntheticManifestFor(AppMeta a) => Manifest(
   id: a.manifestId,
   name: a.name,
   version: a.version,
-  // Derived from the stored format (P6-02): an empty runtime list
+  // Derived from the stored format: an empty runtime list
   // in a reconstructed manifest misled Improve prompts.
   runtime: switch (a.format) {
     'python' => const ['python'],
@@ -292,22 +291,22 @@ class AppMeta {
   DateTime lastOpenedAt;
   bool exportedWithData;
 
-  /// Pinned apps always sort first in the library (rev17, lens 4/7).
+  /// Pinned apps always sort first in the library.
   bool pinned;
 
   /// Transient (not persisted): thumbnail file known to exist, set at
-  /// load/capture so build() never stats the disk per tile (Stage-1 perf).
+  /// load/capture so build() never stats the disk per tile.
   bool thumbReady = false;
 
-  /// Transient (not persisted): a preupgrade snapshot exists (PERF6-11:
+  /// Transient (not persisted): a preupgrade snapshot exists:
   /// the app menu must not do sync directory IO during build).
   bool hasSnapshot = false;
-  List<String> approvedPermissions; // persistently approved capability names
-  List<String> approvedHosts; // persistently approved network hosts
-  List<String> deniedPermissions; // explicitly denied at install/first run (U1)
+  List<String> approvedPermissions;
+  List<String> approvedHosts;
+  List<String> deniedPermissions; // explicitly denied at install/first run
   List<String> deniedHosts;
 
-  /// Epoch ms of the last "Ask later" permission snooze (Stage-2):
+  /// Epoch ms of the last "Ask later" permission snooze:
   /// zero = never snoozed. The runner re-asks after 7 days.
   int permissionsAskedAtMs;
 

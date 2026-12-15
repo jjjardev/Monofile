@@ -8,7 +8,7 @@ published with `gh`. Never move a published tag, and never reuse a
 
 ## 1. Version bump
 
-- `pubspec.yaml`: `version: X.Y.Z+<build>` — bump build number on every
+- `pubspec.yaml`: `version: X.Y.Z+<build>`: bump build number on every
   uploadable artifact (e.g. `1.0.1+2003` after `1.0.0+2002`).
 - `lib/domain/app_meta.dart`: `kHostVersion` must equal the pubspec
   X.Y.Z in the same commit (it drives the minHost gate and the library
@@ -26,7 +26,7 @@ published with `gh`. Never move a published tag, and never reuse a
 flutter analyze
 flutter test
 # spec trio (from the Monofile repo root):
-bash <skill>/scripts/verify-spec-outputs.sh spec
+bash /home/jjjarder/.agents/skills/the-artifact-method/scripts/verify-spec-outputs.sh spec
 # secret audit: confirm signing material is untracked/ignored
 git ls-files | grep -iE 'key\.properties|\.jks$|\.keystore$|passwords'   # expect nothing
 git check-ignore android/key.properties                                  # expect it listed
