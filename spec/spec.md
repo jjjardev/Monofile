@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | REVIEW (revision 21: D96 pending Oracle decision; D105 to D109 decided under automode, for ratification) |
-| Decisions | 109 (D1 to D109), 2 OPEN (D52 waived D68; D96 pending Oracle) |
+| Status | REVIEW (revision 23: D96 pending Oracle decision; D105 to D111 decided under automode, for ratification) |
+| Decisions | 111 (D1 to D111), 2 OPEN (D52 waived D68; D96 pending Oracle) |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -301,6 +301,8 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D107 [DECIDED] Production name decided: EntireFile (Oracle, 2026-12-15). Rename execution deferred to the launch gate (code, package, markers unchanged until then; checklist in NAME_RESEARCH.md). Trademark clearance for EntireFile remains required before production launch.
 - D108 [DECIDED] BYOK in-app agent pilot authorized (amends NG-2/D6 for the host only): user key at user direction, prompt kit assembly reused verbatim, host verification with up to 2 repair rounds, no server or proxy, nothing auto-installs. Production gates: Keystore persistence review, Play re-review, Data safety update, EntireFile clearance, measured baseline. Prototype keys stay in memory only.
 - D109 [DECIDED] Template-first creation and spoken wizard removed as scope creep (Oracle, 2026-12-15): template presets, wizard, Listen buttons, and the TextToSpeech engine are deleted; the agent prototype and all other Wave A and Wave B features stay.
+- D110 [DECIDED] BYOK agent prototype preset, qualified by D111: the prototype create dialog is intended to open on the DeepSeek preset (deepseek-flash) with thinking configurable, defaults on/high; one real-key New HTML generation was device verified (Bacolod Daily Weather v1.0.0, installed deny-all); Keystore persistence is wired in the prototype, not production reviewed; agent flows beyond New HTML are not built; D108 production gates stand.
+- D111 [DECIDED] D110 qualification plus configurable API configuration: thinking toggle and effort, max tokens (256 to 65536, default 8192), reply timeout (60 to 600, default 180), and custom URL persist as one non-secret snapshot; presets carry only base URL and default model; temperature not exposed; custom endpoint keys stay session-only.
 
 ## 7. Acceptance Criteria
 
@@ -341,7 +343,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 
 ## 10. Open Questions
 
-- OQ-3 (D52): Does "Monofile" clear USPTO/EUIPO/WIPO trademark, Google Play, GitHub, and domain checks, and what is the fallback name? It blocks production launch under this name, not closed testing or the Stage 2 build. Waived at the freeze gate for v1 closed testing (D68); the launch gate in section 3.41 remains in force.
+- OQ-3 (D52/D107): EntireFile clearance (USPTO/EUIPO/WIPO, Play/GitHub/domain checks, common-law web use) is pending, and no fallback name is recorded if EntireFile does not clear. It blocks production launch under the EntireFile name, not closed testing or the Stage 2 build. Verified free at check time on 2026-12-15: entirefile.com and entirefile.app unregistered, GitHub handle free (NAME_RESEARCH.md). The launch gate in section 3.41 applies to EntireFile at rename execution.
 - OQ-4 (D96): Restate §§3.4–3.8/§5 sandbox MUSTs as outcome requirements with the D86 equivalence (unique per-app origin + interception + token-validated handler; Safe Browsing pinned on for plugin 6.1.5; 256 MB cap watchdog-enforced; js-module probe S8-13 pending). Explicit Oracle acceptance of the relaxed MUSTs is required before re-freezing those clauses at the next frozen revision.
 
 ---

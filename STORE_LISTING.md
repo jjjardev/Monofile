@@ -1,11 +1,14 @@
 # Play store listing drafts (D106 polish round, lens 10)
 
-Status: drafts only. Production launch is gated on trademark clearance
-(OQ-3, TRADEMARK_RESEARCH.md: a live commercial product already uses
-the name Monofile), the Data safety form plus a live privacy policy URL
-(PRIVACY.md), and the dynamic-code declaration quoting
-PLAY_POLICY_REVIEW.md. Closed testing may use these drafts. All listing
-text below carries zero em dashes and no superlative without evidence.
+Status: drafts only. Production launch is gated on EntireFile
+trademark clearance (D107, OQ-3), the Data safety form plus a live
+privacy policy URL (PRIVACY.md), the dynamic-code declaration quoting
+PLAY_POLICY_REVIEW.md, and, if the agent ships in the submitted build,
+the Play policy re-run and Data safety update for provider-bound
+payloads and keys (D108, D111). Closed testing may use these drafts.
+All listing text below carries zero em dashes and no superlative
+without evidence. The Monofile title in these drafts is pre-rename
+placeholder text and changes only with the D107 launch-gate rename.
 
 ## Title (29 of 30 characters)
 
@@ -100,6 +103,7 @@ with the first Play-track build.
 
 1. Library in grid view with a pinned app and search bar.
 2. Monofile Builder home with the New HTML, New Python, and Hybrid tiles.
+   Crop the prototype card out; no provider dialog visible.
 3. Confirm sheet for one example file (source, hash, format,
    permissions, network hosts).
 4. Runner with a real example app open in full screen.
@@ -129,3 +133,17 @@ stars, no ratings, no download counts, no device claims.
   exist), blanket "safe" or "hardened" promises, and any best, top,
   number-one, download-count, or rating claim (no Play history yet).
 - No price or Pro claims until Play Billing ships and the price is set.
+
+- Agent wording: never name an AI provider, model, preset, or thinking
+  mode in listing text, screenshots, or the feature graphic. No
+  provider dialog, key field, model picker, or token or price screen
+  may appear in screenshots.
+- If the submitted build has no production agent, the listing describes
+  the Builder prompt workflow only, in the generic wording already
+  used: paste the prompt into any AI tool you already use.
+- If a production agent has passed every D111 gate and ships in the
+  submitted build, the only agent sentence permitted is generic and
+  claim-free, for example: "Optional create-with-AI: use your own
+  provider key, preview what is sent, and review the result before
+  anything installs." No quality, speed, first-try, or superiority
+  wording may be attached to it without a measured baseline.

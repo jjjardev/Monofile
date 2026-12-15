@@ -91,3 +91,52 @@ ships no app content.
   commercial product uses the name Monofile for an AI-agent cloud
   filesystem (monofile.ai). Production launch under this name stays
   gated on a legal clearance opinion (OQ-3/spec 3.41).
+
+## Addendum (D108/D111, 2026-12-15): re-run scope for user-directed model output
+
+Status: OPEN. This addendum scopes the re-run. It is not a passed
+re-run, and no Play submission with the agent enabled may quote it as
+approval.
+
+Trigger: D108 authorizes a BYOK in-app agent pilot and requires this
+review to be re-run before any public agent launch. D111 limits the
+built prototype to New HTML, with Keystore persistence being wired
+and reviewed as its own slice.
+
+Path under review: at explicit user tap, with the user's own API
+key, the host sends the previewed prompt payload over HTTPS to the
+user-chosen provider endpoint and receives text back. Host checks run
+on the phone. Up to 2 repair rounds may resend the prompt plus check
+errors to the same provider. A passing candidate is presented through
+the standard confirm sheet. Nothing auto-installs.
+
+Questions the re-run must answer and record:
+
+1. No downloaded executable code: the reply is text received at user
+   direction, not host-fetched code, and no dex, native code, JAR, or
+   WASM is downloaded or loaded. The generated file, if the user
+   confirms it, runs only in the WebView or Pyodide interpreter after
+   confirm, per sections above.
+2. Bridge surface unchanged: the agent is a host-initiated network
+   client outside the app WebView. D111 adds no bridge method and no
+   Android API exposure to app files. Any future agent bridge or
+   delivery change re-runs this review again.
+3. User direction and preview: production UI shows provider, model,
+   and exact payload before every send, per D108. The re-run must
+   verify the shipping build enforces this, including the schema-only
+   default for any future Improve or Convert agent flow.
+4. No silent execution or update: the host never installs a
+   candidate, an update, or executable code on provider instruction.
+   Repair rounds produce candidates only.
+5. Key and payload handling: key storage matches the PRIVACY.md
+   agent section once the Keystore slice closes. Until then the
+   re-run cannot pass for a remembering build.
+6. Scope limit: flows beyond New HTML are out of scope for this
+   addendum. Each additional agent flow needs its own privacy and
+   policy pass before it ships.
+
+Checklist additions: record the determination for items 1 to 6 with
+device receipts; update the Data safety form from the PRIVACY.md
+agent section; confirm store listing text stays generic about
+providers; if the Play build ships with the agent disabled, state
+disabled and out of scope instead of quoting this addendum.

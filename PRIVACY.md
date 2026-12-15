@@ -76,6 +76,18 @@ You can also tap a link that opens the example apps collection in your
 browser. Your browser then contacts GitHub under the browser's own
 rules.
 
+### Create with AI using your own provider key (optional)
+
+This section applies only in a build where the create-with-AI dialog is enabled. The 2026-12-15 prototype enables New HTML only. Improve, Convert, New Python, and Hybrid agent flows are not built in the prototype, and no agent flow runs unless you start it.
+
+If you tap create, choose a provider and model, and tap send, Monofile sends one HTTPS request to the provider endpoint shown in the dialog. The request contains: your API key in the request header, the exact prompt text shown to you in the payload preview, your idea or description text, and the model settings you chose (including thinking and max token settings for supported providers). Monofile shows the payload preview before every send. If checks fail, Monofile may send the prompt plus the host check errors back to the same provider, up to 2 repair rounds. The provider receives and processes that content under the provider terms and privacy policy you agreed to with the provider. Monofile has no server in this path, keeps no copy of the payload, and cannot delete data at the provider. Revoke or rotate your key at the provider if you want it to stop working.
+
+Your key stays on your phone when you use a preset provider (DeepSeek or OpenAI compatible in the dialog). If you do not choose Remember, the key stays in memory for the dialog only. If you choose Remember, Monofile stores only Android Keystore encrypted ciphertext in private app storage, one slot per provider, excluded from platform backup and transfer alongside the rest of app data. You can tap Forget to delete the saved slot. Custom base URL endpoints keep the key for this session only and never save it. Uninstalling Monofile deletes the remaining private storage, including saved key slots. Your key is never placed in an app file, a log, an export, or a backup file, and Monofile does not sell it or share it for advertising.
+
+The provider reply returns to your phone as text. Monofile runs host checks on it and shows it as a candidate. Nothing installs until you confirm. In the prototype an installed candidate starts with all permissions and hosts denied.
+
+Data safety form additions for a production build with this feature enabled: disclose the provider-bound transmission as user-initiated sharing of user-entered prompt content and an API key to a user-chosen provider; declare the payload types as user input and app-related content sent at user direction; declare the key slot as encrypted at rest with Android Keystore; declare the reply as processed on device after receipt. Complete the named preset and endpoint configuration note in the published policy before submission, using the provider and endpoint exactly as shown in the shipping dialog.
+
 ### A single-file app contacts a host you approved
 
 A single-file app gets network access only to a host you approved for
@@ -88,7 +100,7 @@ address, method, headers, and body that the app code sends. If you
 typed personal data into that app, the app code could put that data in
 a request. Read the app label before you approve a host.
 
-All network requests from Monofile use HTTPS or WSS on port 443.
+App network requests use HTTPS or WSS on port 443. The optional create-with-AI dialog below is the exception: provider requests use HTTPS to the provider you choose (plain HTTP only for a loopback address on this phone).
 Encryption protects the request while it travels. The host you approved
 receives the request in plain form at its server, as with any web
 request.
@@ -180,7 +192,7 @@ submitting a plain no-collection answer.
 | IP address | Transiently visible to contacted HTTPS servers (GitHub, approved hosts, WebView services). Not stored or sold by Monofile. Declare per reviewer treatment. |
 | App activity, browsing history, diagnostics | None collected by the host. Logs stay on device until the user copies, exports, or shares them. |
 | Data processed ephemerally | Python scratch wiped per run (run fails if the wipe is incomplete); WebView cache, DOM storage, and database storage off for app pages; picker/share payloads held in memory until confirm or cancel; community download bytes held in memory for integrity check and intake. Installed app data is persistent on device, not ephemeral. |
-| Encrypted in transit | Yes. HTTPS or WSS on port 443 for all designed network paths; mixed content blocked. The receiving server sees the plain request at its endpoint. |
+| Encrypted in transit | Yes for app requests (HTTPS or WSS on port 443; mixed content blocked). Create-with-AI provider requests use HTTPS to the chosen provider, plain HTTP only for loopback addresses on this phone. The receiving server sees the plain request at its endpoint. |
 | Encrypted at rest | No for normal app data (plain SQLite and files in private storage, excluded from platform backup and transfer). Yes inside the optional password encrypted backup file (AES-256-GCM). |
 | User data deletion | Yes, in app per app (metadata now, folder purge after the undo window); uninstall removes remaining private storage. Copies already exported or shared are outside Monofile control. No server copy exists. |
 | Data sold or shared for advertising | No. |

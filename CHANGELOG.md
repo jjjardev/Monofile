@@ -12,6 +12,14 @@ PRIVACY.md and STORE_LISTING.md drafts and TRADEMARK_RESEARCH.md
 stands, OQ-3). No behavior changes beyond text, dialog sizing, and
 the backup rules.
 
+- Agent prototype (Unreleased, D108/D110/D111): create-with-AI
+  dialog for New HTML with DeepSeek as the intended default preset
+  (deepseek-flash, thinking configurable with defaults on/high),
+  Keystore-encrypted saved keys in the prototype, host verification
+  with repair rounds. One real-key device run on 2026-12-15 created
+  an app. Move bundle, home-screen shortcuts, per-app notifications,
+  and trust scan rows also land in this unreleased set.
+
 ## [1.5.0] - 2026-12-15
 
 Batch-2: guided Python CLI, Builder guidebook + QnA mode, library

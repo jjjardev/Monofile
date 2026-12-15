@@ -62,6 +62,11 @@ never by blind symbol swap:
   Third-party SDK data handling must be declared too (WebView defaults here).
 - Permissions are already minimal: INTERNET, ACCESS_NETWORK_STATE,
   POST_NOTIFICATIONS. Any new permission needs a Play declaration reason.
+- Agent triggers (D108/D111): any build with create-with-AI enabled
+  needs the PLAY_POLICY_REVIEW.md re-run and the PRIVACY.md agent
+  disclosure before submission, and all public wording stays generic
+  about providers with no default, live, or quality claim until the
+  D111 gates close.
 - Personal-data apps that run downloaded code need the dynamic code
   position re-checked (PLAY_POLICY_REVIEW.md) before the first submission.
 

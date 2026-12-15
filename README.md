@@ -156,6 +156,21 @@ on Google Play: name clearance (OQ-3), Play closed testing, and the
 one-time Pro billing (D88) are the remaining launch gates. See
 [`VERIFICATION.md`](VERIFICATION.md) for the acceptance record.
 
+Prototype note (Unreleased, not in tagged releases v1.0.0 to v1.5.0,
+D111): the Builder screen prototype card opens a create-with-AI
+dialog for New HTML only (D108, D110 as qualified by D111). The
+dialog is intended to open on the DeepSeek preset (deepseek-flash,
+thinking configurable with defaults on/high; API docs checked
+2026-12-15). One real-key run on the TECNO KL6 on 2026-12-15 created
+Bacolod Daily Weather v1.0.0, passed host checks, and installed
+deny-all. Keystore persistence is wired in the prototype
+(encrypted ciphertext, Remember opt-out, Forget) and is not yet a
+production storage claim. Agent flows beyond New HTML are not
+built. Production use stays gated on the Play policy re-run, the
+Data safety update, EntireFile trademark clearance, and a measured
+baseline, so no measured advantage over the copy-paste flow is
+claimed yet.
+
 ## Open loops
 
 - AC-2 (20-tester beta, ≥80% first-try): not yet run; no `n` to report.
