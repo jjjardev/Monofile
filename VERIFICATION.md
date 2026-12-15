@@ -297,3 +297,79 @@ Device re-verification (release arm64 over existing install):
 - DNS pinning re-verified after implementation: Lockdown Probe
   NETPOST https://example.com still status 200 (validated-IP dial,
   TLS SNI on hostname) and http still blocked.
+
+## Addendum 2026-12-15 (Stage-8 feature batch device acceptance, uitap, TECNO KL6)
+
+Signed release arm64 build (build-number 4009 to match the installed
+v1.3.1 signature/versionCode) installed with `adb install -r` over the
+existing install; all pre-existing library data intact throughout
+(Focus Board reopened with Doing 1 and its 60-minute session length).
+Evidence screenshots 40-84 in the operator evidence dir; audit log
+batch.log. Flows driven end-to-end on device:
+
+- Launch/library: existing apps present, Settings gear replaces the
+  former About icon, FAB menu gains "Browse example apps".
+- Settings: Appearance System/Light/Dark applies live (Dark selected
+  and screenshot-verified, then restored to System); Builder section
+  rows (Design theme picker with the 16 presets + default, Custom
+  prompts) open correctly; About text covers backups/history.
+- Onboarding: "Show the welcome guide" replay runs all 5 pages
+  (Welcome -> ... -> "Examples, updates, and backups") and exits via
+  Done; first-launch gating does not block the existing library.
+- Pyodide warmup (D104): fresh process (force-stop), Python app opened,
+  Run tapped while preload still in flight -> queued init completed
+  with no race/hang (tap-to-finished ~2.8 s incl. harness latency;
+  page-reported run 0.6 s). Warmed idle run finished in 0.1 s. The
+  five verified assets prefetch during prepare (~600 ms parallel
+  load+hash stamps). Baseline fresh boot was 9,550 ms (D86).
+  Note: the pre-existing "Untitled app" fixture itself contains a
+  broken import (its manifest header lines execute as Python and
+  SyntaxError) - pre-existing content, unrelated to these changes.
+- App management: Duplicate (host-consent switches preselected from
+  the source's approvals) created "Counter + Post (copy)" with
+  snackbar + Open action; Rename persisted "Batch Test Copy"
+  (manifestId note shown); App details showed identity rows (First
+  imported from "Duplicated from Counter + Post", App ID, first-file
+  hash) and async storage sizes (Database 20 KB, Thumbnail 30.2 KB,
+  Version history 25.7 KB, Total 80.9 KB).
+- Visual Git (D102): sandbox copy's history showed the duplicate
+  genesis node; restore code+data appended a "Restored copy" node
+  ("Copied from", parent preserved) without deleting newer nodes.
+  Focus Board history bootstrapped at first launch of this build:
+  legacy preupgrade snapshots became "Saved before an upgrade" nodes
+  plus "Current version when history began" (Current v2.1.0, schema 5).
+- Encrypted backup (D101): create dialog (forgotten-password warning,
+  length hints "Good length.", eye toggles) -> encrypt -> share sheet
+  showing Batch_Test_Copy-<ts>.monofile.bak -> share-to-self ->
+  unlock dialog ("Unlock Batch Test Copy backup", created stamp;
+  success snackbar on the library) -> wrong password rejected inline
+  ("...didn't unlock this backup... Nothing was installed.") with
+  retry -> correct password -> identity dialog (existing vs new file
+  hashes identical) -> Install as copy -> nutrition label ("Includes
+  saved data from the sender") -> restored app runs with its saved
+  counter value (24) intact. Full roundtrip on device.
+- Community store (D100): FAB "Browse example apps" loads the live
+  jjjardev/monofile-apps catalog (ascii-art-paint, hash-tool,
+  isekai-indexer, jwt-tool, mccabe, password-generator, pycodestyle);
+  hash-tool expands to app.py 2.4 KB; Install downloads via the
+  pinned fetcher (blob SHA verified) into the standard intake
+  (identity dialog, nutrition label "No permissions requested / No
+  network access (fully offline)") -> installed and ran exit 0 in
+  0.2 s on the warmed runtime.
+- Builder: home renders (How-to-use steps, New HTML/Python/hybrid
+  tiles); New HTML setup dialog opens with idea field.
+- Cleanup: all sandbox copies created by this round (Batch Test
+  Copy, restored Counter copy, store Hash Tool copy) deleted via the
+  staged-delete flow and verified absent after relaunch; every
+  original app (Counter + Post, Hash Tool, Hash Chain, Focus Board)
+  intact.
+
+Findings (minor, not fixed in this round):
+- Backup-password dialog: with the keyboard open on this device the
+  Confirm field sits partly behind the action-button row (dialog
+  content is not scrollable); still operable, but cramped. The
+  Builder setup dialog has the same keyboard-overlap behavior for
+  its lower rows. Suggest a scrollable dialog content fix.
+- Builder tile copy still says first Python opening takes ~10 s;
+  with D104 preload the load now happens in the background during
+  setup, so the copy slightly understates the improvement.
