@@ -898,6 +898,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!mounted) return;
       final perms = manifest?.declaredPermissions ?? const <String>[];
       final hosts = manifest?.declaredHosts ?? const <String>[];
+      // Declared-versus-found trust rows (rev7). Pure static scan of
+      // the text already in hand; nothing executes before confirm.
+      final trust = scanForTrust(code: code, manifest: manifest);
       final choice = await showDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -993,6 +996,78 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                     ),
                   ),
+                if (trust.hasFindings) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    'What Monofile found in the code',
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                  for (final h in trust.undeclaredHosts)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Tries to contact $h, which is not listed above. Monofile blocks contact with hosts that are not listed, even after install.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  if (trust.foundHosts.isNotEmpty &&
+                      trust.undeclaredHosts.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'The hosts it contacts match the list above.',
+                      ),
+                    ),
+                  if (trust.hasRemoteScript)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Contains a remote script or stylesheet tag. Monofile blocks remote scripts, so that part will not run.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  if (trust.hasBuiltSql)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Builds database queries by joining text together instead of using placeholders. That can delete saved rows.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  if (trust.notifyUndeclared)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Tries to show notifications without asking for the notifications permission. Those calls will be refused.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  for (final w in trust.destructiveWarnings)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        w,
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  if (trust.cannotTell)
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        'Monofile could not fully check this file: it contains encoded or dynamically built code.',
+                      ),
+                    ),
+                ],
                 const SizedBox(height: AppSpacing.md),
                 const Text(
                   'Runs in its own private space with its own database. You can change permissions later: tap ⋮ beside the app in your library, then Permissions.',

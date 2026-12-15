@@ -7,3 +7,4 @@ export 'domain/history.dart';
 export 'domain/hosts.dart';
 export 'domain/manifest.dart';
 export 'domain/sql_guard.dart';
+export 'domain/trust_scan.dart';

@@ -13,17 +13,24 @@ import 'app_meta.dart';
 const String kCommunityRepo = 'jjjardev/monofile-apps';
 const String kCommunityApiBase =
     'https://api.github.com/repos/jjjardev/monofile-apps/contents/apps';
+
+/// Catalog pin (rev7): fetch by this ref instead of the mutable
+/// default branch. At release time, set it to the exact commit SHA
+/// of jjjardev/monofile-apps that was reviewed for that release
+/// (see RELEASE.md). Until then it tracks main for development.
+const String kCommunityCatalogRef = 'main';
 const String kCommunityRawBase =
-    'https://raw.githubusercontent.com/jjjardev/monofile-apps/main/apps';
+    'https://raw.githubusercontent.com/jjjardev/monofile-apps/$kCommunityCatalogRef/apps';
 const String kCommunityRepoUrl = 'https://github.com/jjjardev/monofile-apps';
 
 bool isValidCommunitySlug(String s) =>
     RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(s);
 
-String communityAppsUrl() => '$kCommunityApiBase?ref=main';
+String communityAppsUrl() =>
+    '$kCommunityApiBase?ref=${Uri.encodeComponent(kCommunityCatalogRef)}';
 
 String communityFilesUrl(String slug) =>
-    '$kCommunityApiBase/${Uri.encodeComponent(slug)}?ref=main';
+    '$kCommunityApiBase/${Uri.encodeComponent(slug)}?ref=${Uri.encodeComponent(kCommunityCatalogRef)}';
 
 String communityRawUrl(String slug, String file) =>
     '$kCommunityRawBase/${Uri.encodeComponent(slug)}/${Uri.encodeComponent(file)}';
@@ -37,7 +44,13 @@ bool isStoreUri(Uri u) {
     return u.path == base || u.path.startsWith('$base/');
   }
   if (u.host == 'raw.githubusercontent.com') {
-    return u.path.startsWith('/jjjardev/monofile-apps/main/apps/');
+    // Path shape: /<owner>/<repo>/<ref>/apps/<slug>/<file>. The ref
+    // is one segment (branch name or commit SHA), never a redirect.
+    final parts = u.path.split('/').where((s) => s.isNotEmpty).toList();
+    return parts.length >= 5 &&
+        parts[0] == 'jjjardev' &&
+        parts[1] == 'monofile-apps' &&
+        parts[3] == 'apps';
   }
   return false;
 }
