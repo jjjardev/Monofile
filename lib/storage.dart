@@ -15,6 +15,151 @@ import 'prefs.dart';
 /// Host-side store: library metadata JSON + per-app directories
 /// (code file, private SQLite db, snapshots). One writer connection per
 /// app database is cached here (D4, D60).
+enum UpgradeApplyStatus {
+  applied,
+  blockedDowngrade,
+  blockedIncompleteChain,
+  dryRunRefused,
+  failedRestored,
+  failedInterrupted,
+}
+
+enum UpgradeStage { snapshot, dryRun, applying }
+
+class UpgradeApplyResult {
+  final UpgradeApplyStatus status;
+  final List<String> problems;
+  final String? snapshotPath;
+  final bool swapped;
+  final Object? error;
+  const UpgradeApplyResult({
+    required this.status,
+    this.problems = const [],
+    this.snapshotPath,
+    this.swapped = false,
+    this.error,
+  });
+  bool get applied => status == UpgradeApplyStatus.applied;
+}
+
+typedef UpgradeApprovalSets = ({
+  List<String> approvedPermissions,
+  List<String> deniedPermissions,
+  List<String> approvedHosts,
+  List<String> deniedHosts,
+});
+
+sealed class UpgradeApprovalPolicy {
+  const UpgradeApprovalPolicy();
+}
+
+final class InteractiveUpgradeApprovalPolicy extends UpgradeApprovalPolicy {
+  final Set<String> approvedNewPermissions;
+  final Set<String> approvedNewHosts;
+  const InteractiveUpgradeApprovalPolicy({
+    required this.approvedNewPermissions,
+    required this.approvedNewHosts,
+  });
+}
+
+final class DenyAllUpgradeApprovalPolicy extends UpgradeApprovalPolicy {
+  const DenyAllUpgradeApprovalPolicy();
+}
+
+/// Resolves final approval lists from PRE-OP lists through a policy.
+/// Interactive reproduces the library cascade exactly (order and
+/// quirks included); deny-all makes every declared capability
+/// denied, including previously approved items (agent upgrades).
+UpgradeApprovalSets resolveUpgradeApprovals(
+  UpgradeApprovalPolicy policy, {
+  required List<String> approvedPermissions,
+  required List<String> approvedHosts,
+  required List<String> deniedPermissions,
+  required List<String> deniedHosts,
+  required List<String> declaredPermissions,
+  required List<String> declaredHosts,
+  required List<String> newPermissions,
+  required List<String> newHosts,
+}) {
+  return switch (policy) {
+    InteractiveUpgradeApprovalPolicy p => (
+      approvedPermissions: [
+        ...approvedPermissions.where(declaredPermissions.contains),
+        ...p.approvedNewPermissions.where(
+          (x) => !approvedPermissions.contains(x),
+        ),
+      ],
+      deniedPermissions: [
+        ...deniedPermissions,
+        ...newPermissions.where((x) => !p.approvedNewPermissions.contains(x)),
+      ],
+      approvedHosts: [
+        ...approvedHosts.where(declaredHosts.contains),
+        ...p.approvedNewHosts.where((x) => !approvedHosts.contains(x)),
+      ],
+      deniedHosts: [
+        ...deniedHosts,
+        ...newHosts.where((x) => !p.approvedNewHosts.contains(x)),
+      ],
+    ),
+    DenyAllUpgradeApprovalPolicy() => (
+      approvedPermissions: const [],
+      deniedPermissions: List<String>.of(declaredPermissions),
+      approvedHosts: const [],
+      deniedHosts: List<String>.of(declaredHosts),
+    ),
+  };
+}
+
+/// Pure upgrade plan shared by the library summary, the apply core
+/// guard, and agent verification. No IO.
+({
+  int newSchema,
+  List<Migration> plan,
+  List<String> newPermissions,
+  List<String> newHosts,
+  List<String> removedPermissions,
+  List<String> removedHosts,
+  bool downgradeBlocked,
+  bool chainBlocked,
+})
+planCodeUpgrade(AppMeta meta, Manifest? manifest) {
+  final newSchema = manifest?.schemaVersion ?? meta.schemaVersion;
+  final plan = manifest == null
+      ? <Migration>[]
+      : planMigrations(manifest.migrations, meta.schemaVersion, newSchema);
+  final declaredP = manifest?.declaredPermissions ?? const <String>[];
+  final declaredH = manifest?.declaredHosts ?? const <String>[];
+  return (
+    newSchema: newSchema,
+    plan: plan,
+    newPermissions: declaredP
+        .where(
+          (p) =>
+              !meta.approvedPermissions.contains(p) &&
+              !meta.deniedPermissions.contains(p),
+        )
+        .toList(),
+    newHosts: declaredH
+        .where(
+          (h) =>
+              !meta.approvedHosts.contains(h) && !meta.deniedHosts.contains(h),
+        )
+        .toList(),
+    removedPermissions: meta.approvedPermissions
+        .where((p) => !declaredP.contains(p))
+        .toList(),
+    removedHosts: meta.approvedHosts
+        .where((h) => !declaredH.contains(h))
+        .toList(),
+    downgradeBlocked: newSchema < meta.schemaVersion,
+    chainBlocked:
+        manifest != null &&
+        newSchema > meta.schemaVersion &&
+        !chainComplete(manifest.migrations, meta.schemaVersion, newSchema),
+  );
+}
+
 class MonofileStore {
   Directory? _root;
   final List<AppMeta> apps = [];
@@ -864,6 +1009,198 @@ class MonofileStore {
       }
     }
     return problems;
+  }
+
+  /// Crash-safe upgrade apply (extracted from library _upgrade):
+  /// quiesce, preupgrade snapshot, dry-run on the snapshot copy,
+  /// intent journal, swap db then code then meta, save, journal
+  /// clear, history record in its own try. On failure the snapshot
+  /// and pre-op meta are restored in-session; if that also fails
+  /// the journal stays for next-launch reconcile. Approvals are
+  /// resolved once from pre-op lists through [approvals].
+  Future<UpgradeApplyResult> applyUpgrade(
+    AppMeta meta,
+    String code,
+    Manifest? manifest, {
+    required UpgradeApprovalPolicy approvals,
+    void Function(UpgradeStage stage)? onStage,
+    String? historyLabel,
+  }) async {
+    final info = planCodeUpgrade(meta, manifest);
+    if (info.downgradeBlocked) {
+      return const UpgradeApplyResult(
+        status: UpgradeApplyStatus.blockedDowngrade,
+      );
+    }
+    if (info.chainBlocked) {
+      return const UpgradeApplyResult(
+        status: UpgradeApplyStatus.blockedIncompleteChain,
+      );
+    }
+    final declaredP = manifest?.declaredPermissions ?? const <String>[];
+    final declaredH = manifest?.declaredHosts ?? const <String>[];
+    final resolved = resolveUpgradeApprovals(
+      approvals,
+      approvedPermissions: List<String>.of(meta.approvedPermissions),
+      approvedHosts: List<String>.of(meta.approvedHosts),
+      deniedPermissions: List<String>.of(meta.deniedPermissions),
+      deniedHosts: List<String>.of(meta.deniedHosts),
+      declaredPermissions: declaredP,
+      declaredHosts: declaredH,
+      newPermissions: info.newPermissions,
+      newHosts: info.newHosts,
+    );
+    final preVersion = meta.version;
+    final preSchema = meta.schemaVersion;
+    final preManifestId = meta.manifestId;
+    final preFormat = meta.format;
+    final preLastOpened = meta.lastOpenedAt;
+    final preApprovedPerms = List<String>.of(meta.approvedPermissions);
+    final preApprovedHosts = List<String>.of(meta.approvedHosts);
+    final preDeniedPerms = List<String>.of(meta.deniedPermissions);
+    final preDeniedHosts = List<String>.of(meta.deniedHosts);
+    File? migratedCopy;
+    var swapped = false;
+    String? snapshotPath;
+    try {
+      onStage?.call(UpgradeStage.snapshot);
+      await quiesceApp(meta.uuid);
+      final snapshot = await takeSnapshot(meta, 'preupgrade');
+      snapshotPath = snapshot.path;
+      if (info.plan.isNotEmpty) {
+        onStage?.call(UpgradeStage.dryRun);
+        migratedCopy = File('${appDir(meta.uuid).path}/upgrade-copy.db');
+        final problems = await applyMigrationsToCopy(
+          snapshot,
+          info.plan,
+          migratedCopy,
+        );
+        if (problems.isNotEmpty) {
+          return UpgradeApplyResult(
+            status: UpgradeApplyStatus.dryRunRefused,
+            problems: problems,
+            snapshotPath: snapshotPath,
+          );
+        }
+      }
+      onStage?.call(UpgradeStage.applying);
+      await writeUpgradeIntent(meta, snapshot.path);
+      await closeDb(meta.uuid);
+      if (migratedCopy != null) {
+        await replaceDbFile(migratedCopy, meta);
+      }
+      await writeCodeAtomically(meta, code);
+      swapped = true;
+      meta
+        ..version = manifest?.version ?? meta.version
+        ..schemaVersion = info.newSchema
+        ..manifestId = manifest?.id ?? meta.manifestId
+        ..format = detectFormat(code).name
+        ..lastOpenedAt = DateTime.now()
+        ..approvedPermissions = resolved.approvedPermissions
+        ..deniedPermissions = resolved.deniedPermissions
+        ..approvedHosts = resolved.approvedHosts
+        ..deniedHosts = resolved.deniedHosts;
+      await save();
+      await clearUpgradeIntent(meta);
+      try {
+        await recordCurrentState(
+          meta,
+          reason: HistoryReason.upgrade,
+          label:
+              historyLabel ??
+              'Upgraded to v${manifest?.version ?? meta.version}',
+        );
+      } catch (e) {
+        debugPrint(
+          'monofile: history record (upgrade) failed: ${e.runtimeType}',
+        );
+      }
+      return UpgradeApplyResult(
+        status: UpgradeApplyStatus.applied,
+        snapshotPath: snapshotPath,
+        swapped: true,
+      );
+    } catch (e) {
+      var restored = false;
+      if (snapshotPath != null) {
+        try {
+          final snap = File(snapshotPath);
+          final companion = File(
+            snap.path.replaceAll(RegExp(r'\.db$'), '.html'),
+          );
+          await closeDb(meta.uuid);
+          await replaceDbFile(snap, meta);
+          if (await companion.exists()) {
+            final oldCode = await companion.readAsString();
+            await writeCodeAtomically(meta, oldCode);
+          }
+          meta
+            ..version = preVersion
+            ..schemaVersion = preSchema
+            ..manifestId = preManifestId
+            ..format = preFormat
+            ..lastOpenedAt = preLastOpened
+            ..approvedPermissions = preApprovedPerms
+            ..approvedHosts = preApprovedHosts
+            ..deniedPermissions = preDeniedPerms
+            ..deniedHosts = preDeniedHosts;
+          try {
+            await save();
+          } catch (_) {}
+          await clearUpgradeIntent(meta);
+          restored = true;
+        } catch (_) {}
+      }
+      return UpgradeApplyResult(
+        status: restored
+            ? UpgradeApplyStatus.failedRestored
+            : UpgradeApplyStatus.failedInterrupted,
+        snapshotPath: snapshotPath,
+        swapped: swapped,
+        error: e,
+      );
+    } finally {
+      unquiesceApp(meta.uuid);
+      if (migratedCopy != null) {
+        for (final suffix in ['', '-wal', '-shm']) {
+          try {
+            final f = File('${migratedCopy.path}$suffix');
+            if (await f.exists()) await f.delete();
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  /// Row counts per user table plus the host kv count, read from a
+  /// standalone copy file (never row values). Used by agent upgrade
+  /// verification compares.
+  Future<({Map<String, int> tables, int kvCount})> dbRowCounts(
+    File dbFile,
+  ) async {
+    final db = await openDatabase(dbFile.path, readOnly: true);
+    try {
+      final rows = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+      );
+      final tables = <String, int>{};
+      var kvCount = 0;
+      for (final r in rows) {
+        final name = r['name'] as String;
+        final esc = name.replaceAll('"', '""');
+        final counted = await db.rawQuery('SELECT COUNT(*) AS c FROM "$esc"');
+        final count = (counted.first['c'] as num).toInt();
+        if (name == '_monofile_kv') {
+          kvCount = count;
+        } else {
+          tables[name] = count;
+        }
+      }
+      return (tables: tables, kvCount: kvCount);
+    } finally {
+      await db.close();
+    }
   }
 
   /// Labeled snapshot: `<label>-<ts>-v<schema>.db` plus a code companion

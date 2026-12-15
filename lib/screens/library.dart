@@ -1360,12 +1360,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (picked != true) return;
     }
     if (!mounted) return;
-    // Crash-safe apply: quiesce the bridge, snapshot
-    // (pruned + integrity-verified inside takeSnapshot), migrate the
-    // verified COPY, then swap db -> code -> meta with an intent
-    // journal on disk so a kill mid-swap rolls back on next launch (D34).
-    // Quiesce (with in-flight drain) happens inside the try below,
-    // after the busy dialog is up, so the wait is visible.
+    // Crash-safe apply via the shared storage core (Slice 3):
+    // quiesce, snapshot, dry-run on the copy, journal, swap, save,
+    // history. The library keeps only dialogs and result mapping.
     final stage = ValueNotifier<String>(
       'Making a safety copy of your saved data…',
     );
@@ -1405,157 +1402,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
 
-    // Pre-mutation metadata snapshot: the catch path restores these
-    // fields before clearing the journal, so a failed save() after
-    // the swap can never stamp the new schema over the old DB
-    // (formerly meta was left mutated in memory).
-    final preVersion = meta.version;
-    final preSchema = meta.schemaVersion;
-    final preManifestId = meta.manifestId;
-    final preFormat = meta.format;
-    final preLastOpened = meta.lastOpenedAt;
-    final preApprovedPerms = List<String>.of(meta.approvedPermissions);
-    final preApprovedHosts = List<String>.of(meta.approvedHosts);
-    final preDeniedPerms = List<String>.of(meta.deniedPermissions);
-    final preDeniedHosts = List<String>.of(meta.deniedHosts);
-    File? migratedCopy;
-    var swapped = false;
-    String? snapshotPath;
-    try {
-      await store.quiesceApp(meta.uuid); // drains in-flight bridge work
-      final snapshot = await store.takeSnapshot(meta, 'preupgrade');
-      snapshotPath = snapshot.path;
-      if (plan.isNotEmpty) {
-        stage.value = 'Checking the update on a copy…';
-        migratedCopy = File('${store.appDir(meta.uuid).path}/upgrade-copy.db');
-        final problems = await store.applyMigrationsToCopy(
-          snapshot,
-          plan,
-          migratedCopy,
+    final result = await store.applyUpgrade(
+      meta,
+      code,
+      manifest,
+      approvals: InteractiveUpgradeApprovalPolicy(
+        approvedNewPermissions: approvedNewPerms,
+        approvedNewHosts: approvedNewHosts,
+      ),
+      onStage: (s) => stage.value = switch (s) {
+        UpgradeStage.snapshot => 'Making a safety copy of your saved data…',
+        UpgradeStage.dryRun => 'Checking the update on a copy…',
+        UpgradeStage.applying => 'Applying…',
+      },
+    );
+    closeBusy();
+    if (!mounted) return;
+    switch (result.status) {
+      case UpgradeApplyStatus.applied:
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${meta.name} upgraded. Data preserved.')),
         );
-        if (problems.isNotEmpty) {
-          closeBusy();
-          await _errorDialog(
-            'Upgrade refused: nothing changed',
-            'Checking the update on a copy failed:\n${problems.join('\n')}\nYour app and data are unchanged. The saved copy made before the update was kept.',
-          );
-          return;
-        }
-      }
-      stage.value = 'Applying…';
-      await store.writeUpgradeIntent(meta, snapshot.path);
-      await store.closeDb(meta.uuid);
-      if (migratedCopy != null) {
-        await store.replaceDbFile(migratedCopy, meta);
-      }
-      await store.writeCodeAtomically(meta, code);
-      swapped = true;
-      meta
-        ..version = manifest?.version ?? meta.version
-        ..schemaVersion = newSchema
-        ..manifestId = manifest?.id ?? meta.manifestId
-        ..format = detectFormat(code).name
-        ..lastOpenedAt = DateTime.now()
-        ..approvedPermissions = [
-          ...meta.approvedPermissions.where(declaredPermSet.contains),
-          ...approvedNewPerms.where(
-            (p) => !meta.approvedPermissions.contains(p),
-          ),
-        ]
-        ..deniedPermissions = [
-          ...meta.deniedPermissions,
-          ...newPerms.where((p) => !approvedNewPerms.contains(p)),
-        ]
-        ..approvedHosts = [
-          ...meta.approvedHosts.where(declaredHostSet.contains),
-          ...approvedNewHosts.where((h) => !meta.approvedHosts.contains(h)),
-        ]
-        ..deniedHosts = [
-          ...meta.deniedHosts,
-          ...newHosts.where((h) => !approvedNewHosts.contains(h)),
-        ];
-      await store.save();
-      await store.clearUpgradeIntent(meta);
-      // Visual Git: record the upgraded state (own try: a history
-      // failure must never trigger the rollback catch above).
-      try {
-        await store.recordCurrentState(
-          meta,
-          reason: HistoryReason.upgrade,
-          label: 'Upgraded to v${manifest?.version ?? meta.version}',
-        );
-      } catch (e) {
-        debugPrint('monofile: history record (upgrade) failed: $e');
-      }
-    } catch (e) {
-      // Best-effort in-session restore; if it also fails, the intent
-      // journal left on disk makes the next launch roll back.
-      var restored = false;
-      if (snapshotPath != null) {
-        try {
-          final snap = File(snapshotPath);
-          final companion = File(
-            snap.path.replaceAll(RegExp(r'\.db$'), '.html'),
-          );
-          await store.closeDb(meta.uuid);
-          await store.replaceDbFile(snap, meta);
-          if (await companion.exists()) {
-            final oldCode = await companion.readAsString();
-            await store.writeCodeAtomically(meta, oldCode);
-          }
-          // Restore pre-upgrade metadata BEFORE clearing the journal
-          // and re-save it, so in-memory/persisted meta matches the
-          // rolled-back files.
-          meta
-            ..version = preVersion
-            ..schemaVersion = preSchema
-            ..manifestId = preManifestId
-            ..format = preFormat
-            ..lastOpenedAt = preLastOpened
-            ..approvedPermissions = preApprovedPerms
-            ..approvedHosts = preApprovedHosts
-            ..deniedPermissions = preDeniedPerms
-            ..deniedHosts = preDeniedHosts;
-          try {
-            await store.save();
-          } catch (_) {}
-          await store.clearUpgradeIntent(meta);
-          restored = true;
-        } catch (_) {}
-      }
-      closeBusy();
-      if (mounted) {
+      case UpgradeApplyStatus.dryRunRefused:
         await _errorDialog(
-          isOutOfSpaceError(e)
+          'Upgrade refused: nothing changed',
+          'Checking the update on a copy failed:\n${result.problems.join('\n')}\nYour app and data are unchanged. The saved copy made before the update was kept.',
+        );
+      case UpgradeApplyStatus.blockedDowngrade:
+        await _errorDialog(
+          'Upgrade blocked',
+          'This file uses ${schemaLabel(newSchema)}, which is older than the installed app (${schemaLabel(meta.schemaVersion)}). Downgrades are not applied; your app is unchanged.',
+        );
+      case UpgradeApplyStatus.blockedIncompleteChain:
+        await _errorDialog(
+          'Upgrade blocked',
+          'The new file is missing a step needed to move your saved data from ${schemaLabel(meta.schemaVersion)} to ${schemaLabel(newSchema)}. Ask the AI that built this app to include the missing step, then share the file again. Your current app is unchanged.',
+        );
+      case UpgradeApplyStatus.failedRestored:
+      case UpgradeApplyStatus.failedInterrupted:
+        final e = result.error;
+        final outOfSpace = e != null && isOutOfSpaceError(e);
+        final restored = result.status == UpgradeApplyStatus.failedRestored;
+        await _errorDialog(
+          outOfSpace
               ? 'Not enough free space'
-              : (restored || !swapped
+              : (restored || !result.swapped
                     ? 'Upgrade failed: nothing changed'
                     : 'Upgrade failed'),
-          isOutOfSpaceError(e)
+          outOfSpace
               ? 'There is not enough free space to upgrade safely. Free up some space, then share the file again. Your app is unchanged.'
               : restored
               ? 'The upgrade hit a problem and was rolled back. Your app and data are as they were.'
               : 'The upgrade was interrupted. Reopen Monofile and it will finish rolling back from the snapshot automatically; your app may be temporarily unavailable until then.',
         );
-      }
-      return;
-    } finally {
-      store.unquiesceApp(meta.uuid);
-      if (migratedCopy != null) {
-        for (final suffix in ['', '-wal', '-shm']) {
-          try {
-            final f = File('${migratedCopy.path}$suffix');
-            if (await f.exists()) await f.delete();
-          } catch (_) {}
-        }
-      }
-    }
-    closeBusy();
-    if (mounted) {
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${meta.name} upgraded. Data preserved.')),
-      );
     }
   }
 
