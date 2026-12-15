@@ -2,6 +2,8 @@
 // The page is trusted host code served on the per-app origin; user Python
 // runs only inside the worker and reaches storage via the relay shim.
 
+import 'dart:convert';
+
 /// Parses assets/pyodide/SHA256SUMS.txt (hex hash plus filename lines).
 Map<String, String> parseSha256Sums(String text) {
   final out = <String, String>{};
@@ -458,8 +460,11 @@ self.onmessage = async function (e) {
 };
 ''';
 
-String pythonHostPage(String appName) {
+String pythonHostPage(String appName, {String usage = ''}) {
   final title = _esc(appName);
+  // Manifest usage (rev17 help panel), JSON-escaped for JS; '<' is
+  // escaped so a manifest cannot break out of the script element.
+  final usageJson = jsonEncode(usage).replaceAll('<', r'\u003c');
   return '''
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -476,7 +481,11 @@ button{min-height:48px;border-radius:12px;border:0;padding:10px 18px;font:inheri
 .primary{background:var(--primary);color:#fff;width:100%;margin-top:16px}
 button:disabled{opacity:.5}
 #status{margin:12px 2px;color:var(--muted);font-size:.9rem}
-#out{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px;font-family:monospace;font-size:13px}
+#out{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;white-space:pre-wrap;word-break:break-word;min-height:120px;font-family:monospace;font-size:13px;user-select:text;-webkit-user-select:text}
+.hint{font-size:.8rem;color:var(--muted);margin:4px 0 0}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:center}
+#usage{white-space:pre-wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:.85rem;margin:8px 0 0}
 .err{color:var(--err)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style></head><body>
@@ -498,6 +507,23 @@ button:disabled{opacity:.5}
 (function(){
  var status=document.getElementById('status'), out=document.getElementById('out'),
      runBtn=document.getElementById('run'), saveBtn=document.getElementById('save'),
+     copyBtn=document.getElementById('copyout');
+ var MANIFEST_USAGE = $usageJson;
+ var outBuffer='';
+ (function initUsage(){
+   var usageEl=document.getElementById('usage');
+   if(MANIFEST_USAGE){
+     usageEl.textContent=MANIFEST_USAGE;
+     document.getElementById('howto').open=true;
+   } else {
+     usageEl.textContent='No built-in help for this tool yet. Generic Monofile CLI rules:\n'
+       + '- Arguments split on spaces; quotes group values with spaces. No shell pipes or redirects; a backslash eats the next character.\n'
+       + '- Input text is fed to the tool as stdin until the end.\n'
+       + '- "Choose input file instead" seeds that file into the tool workspace under the name shown in the status line.\n'
+       + '- Output is plain text - use Copy output or Save output as file to keep it.\n'
+       + '- If this tool supports --help, the Run --help button above prints its own usage.';
+   }
+ })();
      code=null, worker=null, timer=null, started=0, readySeen=false;
  function log(level,msg){ try{ monofile._rawCall('log',{level:level,message:msg}); }catch(e){} }
   // First load can block the worker ~10s with no messages (heartbeat
@@ -655,9 +681,10 @@ button:disabled{opacity:.5}
      else if(d.t==='out'||d.t==='err'){
        var span=document.createElement('span');
        if(d.t==='err') span.className='err';
+       outBuffer+=d.s+'\\n';
        span.textContent=d.s+'\\n'; out.appendChild(span);
         while(out.childNodes.length>2000) out.removeChild(out.firstChild);
-       saveBtn.disabled=false;
+       saveBtn.disabled=false; copyBtn.disabled=false;
      } else if(d.t==='files'){
         var fbox=document.getElementById('files'); fbox.innerHTML='';
         (d.names||[]).forEach(function(n){
@@ -703,20 +730,34 @@ button:disabled{opacity:.5}
  }
  runBtn.onclick=function(){
    if(!code) return;
-   out.textContent=''; runBtn.disabled=true; started=performance.now();
+   out.textContent=''; outBuffer=''; runBtn.disabled=true; started=performance.now();
    status.textContent='Running...';
+   var argvList=splitArgs(document.getElementById('argv').value);
+   var header='\$ '+argvList.join(' ')+(seedFile?'  (input file: scratch/'+seedFile.name+')':'');
+   outBuffer=header+'\\n';
+   var hspan=document.createElement('span'); hspan.textContent=header+'\\n'; out.appendChild(hspan);
    ensureWorker();
    armWatchdog();
    var initMsg={t:'init',session:activeSession,code:code,
-     argv:splitArgs(document.getElementById('argv').value),
+     argv:argvList,
      stdin:document.getElementById('stdin').value,
       seedFiles:seedFile?[seedFile]:[]};
    if(warming && !warmed){ pendingRun=initMsg; }
    else worker.postMessage(initMsg);
  };
+ copyBtn.onclick=function(){
+   if(!outBuffer) return;
+   monofile._rawCall('py.copyText',{text:outBuffer}).then(function(r){
+     status.textContent=(r && r.ok)?'Output copied to clipboard.':'Copy failed - use Save output as file.';
+   }).catch(function(e){ status.textContent='Copy failed - use Save output as file.'; });
+ };
+ document.getElementById('helpbtn').onclick=function(){
+   document.getElementById('argv').value='--help';
+   runBtn.click();
+ };
  saveBtn.onclick=function(){
    var fname='output-'+Date.now()+'.txt';
-   monofile.exportText(fname, out.textContent||'').then(function(){
+   monofile.exportText(fname, outBuffer||out.textContent||'').then(function(){
      status.textContent='Saved via share sheet.';
    }).catch(function(e){
      status.textContent='Save failed: '+e.message; });

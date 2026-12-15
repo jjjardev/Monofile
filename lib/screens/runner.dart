@@ -219,7 +219,12 @@ class _RunnerScreenState extends State<RunnerScreen>
   }
 
   String _buildServed(String clean) {
-    if (app.format == 'python') return pythonHostPage(app.name);
+    if (app.format == 'python') {
+      return pythonHostPage(
+        app.name,
+        usage: _manifest?.usageText ?? parseManifest(clean)?.usageText ?? '',
+      );
+    }
     if (app.format == 'hybrid') {
       final extracted = extractPythonBlocks(clean);
       // Header CSP only (same delivery as the proven CLI page); a meta
@@ -607,7 +612,20 @@ class _RunnerScreenState extends State<RunnerScreen>
         });
       case 'py.getSource':
         final codeText = await widget.store.codeFile(app).readAsString();
-        return {'code': stripExportBlock(codeText)};
+        return {
+          'code': stripExportBlock(codeText),
+          'usage':
+              _manifest?.usageText ?? parseManifest(codeText)?.usageText ?? '',
+        };
+      case 'py.copyText':
+        // Host clipboard for CLI output (rev17): gesture-initiated
+        // from the page's Copy output button; 1M chars cap like kv.
+        final copyText = args['text']?.toString() ?? '';
+        if (copyText.length > 1000000) {
+          return {'error': 'text too large to copy'};
+        }
+        await Clipboard.setData(ClipboardData(text: copyText));
+        return {'ok': true};
       case 'py.db.query':
         // Non-transaction relay calls serialize with JS db.query
         // (DS7-12); in-transaction calls run inside the open txn.
