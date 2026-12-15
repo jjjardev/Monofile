@@ -15,12 +15,13 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../agent_service.dart';
 import '../csp.dart';
 import '../export_block.dart';
 import '../models.dart';
 import '../theme/app_tokens.dart';
 import '../prompt_kit.dart';
-import 'prompt_kit_screen.dart' show showImproveFlow;
+import 'prompt_kit_screen.dart' show showAgentCreationFlow, showImproveFlow;
 import '../python_host.dart';
 import '../storage.dart';
 
@@ -1306,11 +1307,7 @@ class _RunnerScreenState extends State<RunnerScreen>
     if (userMessage == null || !mounted) return;
     // "Full log" is the retained buffer (max 500 lines): disclose
     // truncation instead of silently dropping the earliest lines.
-    final log =
-        (logOverride ?? _console.join('\n')) +
-        (_consoleTruncated
-            ? '\n[earliest lines truncated - host keeps the most recent 500]'
-            : '');
+    final log = logOverride ?? consoleLogSnapshot(_console, _consoleTruncated);
     final String text;
     if (full) {
       final code = await widget.store.codeFile(app).readAsString();
@@ -1324,16 +1321,14 @@ class _RunnerScreenState extends State<RunnerScreen>
       // The user's message fills the Improve slot (single slot, ending
       // the prompt body); the console log follows it, so it comes after
       // the change request.
-      text = buildConsolePromptFull(
-        improvePrompt: buildImprovePrompt(
-          code: code,
-          manifestJson: manifestJson,
-          schemaVersion: app.schemaVersion,
-          schemaText: schemaText,
-          changeRequest: userMessage,
-          runtime: app.format,
-        ),
+      text = buildConsoleFullPromptFor(
+        code: code,
+        manifestJson: manifestJson,
+        schemaVersion: app.schemaVersion,
+        schemaText: schemaText,
+        userMessage: userMessage,
         consoleLog: log,
+        runtime: app.format,
       );
     } else {
       // Source version/schema from the parsed manifest when
@@ -1357,6 +1352,157 @@ class _RunnerScreenState extends State<RunnerScreen>
           ),
         ),
       );
+    }
+  }
+
+  Future<void> _fixWithAiHere() async {
+    // Frozen at the confirm tap inside the dialog (Int4): the log
+    // is captured synchronously in the button handler, so lines
+    // logged while the dialog is open are included but nothing
+    // after it can extend the payload.
+    var frozenLog = '';
+    var frozenTruncated = false;
+    var frozenCount = 0;
+    final msgController = TextEditingController();
+    final userMessage = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Fix ${app.name} with AI here'),
+        content: SizedBox(
+          width: dialogWidth(ctx),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Monofile sends the app file, the prompt, and the full console log to your provider. Monofile checks the fix file before you update the app.',
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    height: 120,
+                    child: TextField(
+                      controller: msgController,
+                      maxLines: null,
+                      expands: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'What happened (optional)',
+                        hintText: 'e.g. It crashes when I tap Add...',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  if (_consoleTruncated)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.sm),
+                      child: Text(
+                        'Log truncated: only the most recent 500 lines are included; earlier lines were dropped.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              frozenLog = consoleLogSnapshot(_console, _consoleTruncated);
+              frozenTruncated = _consoleTruncated;
+              frozenCount = _console.length;
+              Navigator.pop(ctx, msgController.text);
+            },
+            child: const Text('Fix with AI here'),
+          ),
+        ],
+      ),
+    );
+    msgController.dispose();
+    if (userMessage == null || !mounted) return;
+    final effectiveMessage = userMessage.trim().isEmpty
+        ? 'Fix the failure shown in the console log below. Change nothing else.'
+        : userMessage.trim();
+    final code = await widget.store.codeFile(app).readAsString();
+    final manifestJson = jsonEncode(
+      (_manifest ?? syntheticManifestFor(app)).toJson(),
+    );
+    final schemaText = await widget.store.sampleSchemaAndRows(app);
+    final promptText = buildConsoleFullPromptFor(
+      code: code,
+      manifestJson: manifestJson,
+      schemaVersion: app.schemaVersion,
+      schemaText: schemaText,
+      userMessage: effectiveMessage,
+      consoleLog: frozenLog,
+      runtime: app.format,
+    );
+    if (!mounted) return;
+    _killDialogOpen = true;
+    try {
+      await showAgentCreationFlow(
+        context,
+        widget.store,
+        promptTextOverride: promptText,
+        expectedFormat: appFormatFromLabel(app.format),
+        verifyOverride: (candidate) => verifyAgentImproveCandidate(
+          widget.store,
+          app: app,
+          currentCode: code,
+          candidateCode: candidate,
+        ),
+        installOverride: (candidate) async {
+          final nav = Navigator.of(context);
+          final messenger = ScaffoldMessenger.of(context);
+          nav.popUntil((r) => r.isFirst);
+          await Future<void>.delayed(Duration.zero);
+          final repaired = await installAgentUpgradeCandidate(
+            widget.store,
+            app: app,
+            code: candidate,
+          );
+          if (!repaired.applied) {
+            throw StateError(
+              repaired.problems.isEmpty
+                  ? 'Upgrade ${repaired.status.name}'
+                  : repaired.problems.join('\n'),
+            );
+          }
+          messenger.showSnackBar(
+            SnackBar(content: Text('${app.name} updated. Data preserved.')),
+          );
+        },
+        applyLabel: 'Update app',
+        targetApp: app,
+        previewWarningLine: frozenTruncated
+            ? 'Log truncated: only the most recent 500 lines are included; earlier lines were dropped. $frozenCount log lines included'
+            : '$frozenCount log lines included',
+        onCopyPromptInstead: () async {
+          await Clipboard.setData(ClipboardData(text: promptText));
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Prompt copied. Paste it into any AI chat and send.',
+                ),
+              ),
+            );
+          }
+        },
+      );
+    } finally {
+      _killDialogOpen = false;
     }
   }
 
@@ -1597,6 +1743,31 @@ class _RunnerScreenState extends State<RunnerScreen>
                     ],
                   ),
                 ),
+                if (app.format == 'html')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      0,
+                      AppSpacing.lg,
+                      AppSpacing.sm,
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.auto_fix_high),
+                        label: const Text('Fix with AI here'),
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          await Future<void>.delayed(
+                            const Duration(milliseconds: 300),
+                          );
+                          if (mounted) {
+                            unawaited(_fixWithAiHere());
+                          }
+                        },
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

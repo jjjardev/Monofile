@@ -1117,6 +1117,41 @@ String buildConsolePromptFull({
 
 /// Context-light console copy (D80): short diagnose prompt + log,
 /// for an AI that already has the file in context.
+/// Frozen console log text for copy and agent flows (Int4):
+/// lines joined exactly as the clipboard path built them, with
+/// the truncation suffix iff the host dropped earliest lines.
+String consoleLogSnapshot(List<String> lines, bool truncated) {
+  final joined = lines.join('\n');
+  return truncated
+      ? '$joined\n[earliest lines truncated - host keeps the most recent 500]'
+      : joined;
+}
+
+/// Full-context console prompt shared by the clipboard path and
+/// the agent Console Fix flow (Int4): one assembly, byte-identical
+/// for the same inputs on both routes.
+String buildConsoleFullPromptFor({
+  required String code,
+  required String manifestJson,
+  required int schemaVersion,
+  required String schemaText,
+  required String userMessage,
+  required String consoleLog,
+  required String runtime,
+}) {
+  return buildConsolePromptFull(
+    improvePrompt: buildImprovePrompt(
+      code: code,
+      manifestJson: manifestJson,
+      schemaVersion: schemaVersion,
+      schemaText: schemaText,
+      changeRequest: userMessage,
+      runtime: runtime,
+    ),
+    consoleLog: consoleLog,
+  );
+}
+
 String buildConsolePromptLight({
   required String appName,
   required String version,

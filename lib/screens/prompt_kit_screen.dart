@@ -310,6 +310,7 @@ Future<void> showAgentCreationFlow(
     Future<bool> Function(AgentRequest request) confirmSend,
   )?
   buildOverride,
+  String? previewWarningLine,
 }) async {
   // DeepSeek is the default preset (D110); the last used provider
   // and model are remembered in prefs, keys in the Keystore.
@@ -743,11 +744,22 @@ Future<void> showAgentCreationFlow(
         context,
         req,
         attempt: sendAttempt,
-        warningLine: keySaveFailed
-            ? 'Could not save the key on this device. It will be used for this attempt only.'
-            : keyForgetFailed
-            ? 'Could not forget the saved key on this device. The previously saved key may still be present.'
-            : null,
+        warningLine:
+            [
+              previewWarningLine,
+              if (keySaveFailed)
+                'Could not save the key on this device. It will be used for this attempt only.',
+              if (keyForgetFailed)
+                'Could not forget the saved key on this device. The previously saved key may still be present.',
+            ].whereType<String>().join('\n').isEmpty
+            ? null
+            : [
+                previewWarningLine,
+                if (keySaveFailed)
+                  'Could not save the key on this device. It will be used for this attempt only.',
+                if (keyForgetFailed)
+                  'Could not forget the saved key on this device. The previously saved key may still be present.',
+              ].whereType<String>().join('\n'),
       );
     }
 
@@ -2516,7 +2528,8 @@ Future<void> showImproveFlow(
   final designCustomController = TextEditingController();
   final showDesign = offerDesign && app.format != 'python';
   var qna = store.prefs.qnaMode;
-  final result = await showDialog<({String change, String design, bool qna})>(
+  var route = _NewAppRoute.copy;
+  final result = await showDialog<({String change, String design, bool qna, bool useAgent})>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) => AlertDialog(
@@ -2530,6 +2543,38 @@ Future<void> showImproveFlow(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    'How do you want to improve it?',
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  SegmentedButton<_NewAppRoute>(
+                    style: SegmentedButton.styleFrom(
+                      minimumSize: const Size(64, 48),
+                    ),
+                    segments: const [
+                      ButtonSegment(
+                        value: _NewAppRoute.copy,
+                        icon: Icon(Icons.copy),
+                        label: Text('Copy prompt'),
+                      ),
+                      ButtonSegment(
+                        value: _NewAppRoute.agent,
+                        icon: Icon(Icons.auto_fix_high),
+                        label: Text('Improve with AI here'),
+                      ),
+                    ],
+                    selected: {route},
+                    onSelectionChanged: (s) =>
+                        setDialogState(() => route = s.first),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    route == _NewAppRoute.copy
+                        ? 'Default. You copy the prompt and paste it into any AI chat yourself.'
+                        : 'Your app file and schema are sent to the provider below. You see exactly what will be sent before every send.',
+                  ),
+                  const SizedBox(height: AppSpacing.md),
                   const Text(
                     'Describe the change you want (it goes at the end of the prompt for the AI):',
                   ),
@@ -2558,7 +2603,7 @@ Future<void> showImproveFlow(
                       ),
                     ),
                   ),
-                  if (showDesign) ...[
+                  if (showDesign && route == _NewAppRoute.copy) ...[
                     const SizedBox(height: AppSpacing.md),
                     DesignThemePicker(
                       value: designId,
@@ -2566,54 +2611,56 @@ Future<void> showImproveFlow(
                       onIdChanged: (v) => setDialogState(() => designId = v),
                     ),
                   ],
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('QnA first'),
-                    subtitle: const Text(
-                      'The AI first checks whether this change can be made in Monofile without losing saved data, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of editing straight away.',
-                    ),
-                    value: qna,
-                    onChanged: (v) {
-                      setDialogState(() => qna = v);
-                      unawaited(store.setQnaMode(v));
-                    },
-                  ),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: includeRowsNotifier,
-                    builder: (context, includeRowsLocal, child) => SwitchListTile(
+                  if (route == _NewAppRoute.copy)
+                    SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Include sample rows'),
+                      title: const Text('QnA first'),
                       subtitle: const Text(
-                        'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
+                        'The AI first checks whether this change can be made in Monofile without losing saved data, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of editing straight away.',
                       ),
-                      value: includeRowsLocal,
-                      onChanged: (v) async {
-                        if (v) {
-                          final ok = await showDialog<bool>(
-                            context: ctx,
-                            builder: (dctx) => AlertDialog(
-                              title: const Text('Include sample rows?'),
-                              content: const Text(
-                                'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(dctx, false),
-                                  child: const Text('Keep off'),
-                                ),
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(dctx, true),
-                                  child: const Text('Include rows'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (ok != true) return;
-                        }
-                        includeRowsNotifier.value = v;
+                      value: qna,
+                      onChanged: (v) {
+                        setDialogState(() => qna = v);
+                        unawaited(store.setQnaMode(v));
                       },
                     ),
-                  ),
+                  if (route == _NewAppRoute.copy)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: includeRowsNotifier,
+                      builder: (context, includeRowsLocal, child) => SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Include sample rows'),
+                        subtitle: const Text(
+                          'Off by default. Up to 3 sample rows per table (values shortened) can contain personal data and go to the external AI if you copy OR share the prompt. The database schema is always included.',
+                        ),
+                        value: includeRowsLocal,
+                        onChanged: (v) async {
+                          if (v) {
+                            final ok = await showDialog<bool>(
+                              context: ctx,
+                              builder: (dctx) => AlertDialog(
+                                title: const Text('Include sample rows?'),
+                                content: const Text(
+                                  'Up to 3 sample rows per table (values shortened) from this app will be included if you copy OR share the prompt, and sent to an external AI. Only turn this on if you are comfortable sharing that data.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(dctx, false),
+                                    child: const Text('Keep off'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(dctx, true),
+                                    child: const Text('Include rows'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok != true) return;
+                          }
+                          includeRowsNotifier.value = v;
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -2634,19 +2681,28 @@ Future<void> showImproveFlow(
                   (designId != 'none' &&
                       (designId != 'custom' ||
                           designCustomController.text.trim().isNotEmpty));
-              final enabled = val.text.trim().isNotEmpty || designOk;
+              final enabled = route == _NewAppRoute.copy
+                  ? (val.text.trim().isNotEmpty || designOk)
+                  : val.text.trim().isNotEmpty;
               return FilledButton(
                 onPressed: enabled
                     ? () => Navigator.pop(ctx, (
                         change: changeController.text,
-                        design: designFragmentForId(
-                          designId,
-                          custom: designCustomController.text,
-                        ),
-                        qna: qna,
+                        design: route == _NewAppRoute.copy
+                            ? designFragmentForId(
+                                designId,
+                                custom: designCustomController.text,
+                              )
+                            : '',
+                        qna: route == _NewAppRoute.copy ? qna : false,
+                        useAgent: route == _NewAppRoute.agent,
                       ))
                     : null,
-                child: const Text('Create prompt'),
+                child: Text(
+                  route == _NewAppRoute.copy
+                      ? 'Create prompt'
+                      : 'Improve with AI here',
+                ),
               );
             },
           ),
@@ -2685,6 +2741,61 @@ Future<void> showImproveFlow(
     qna: result.qna,
   );
   if (!context.mounted) return;
+  if (result.useAgent) {
+    final schemaOnlyText = (await store.schemaAndRows(
+      app,
+      includeRows: false,
+    )).schema;
+    final agentPrompt = buildImprovePrompt(
+      code: code,
+      manifestJson: manifestJson,
+      schemaVersion: app.schemaVersion,
+      schemaText: schemaOnlyText,
+      changeRequest: result.change,
+      runtime: app.format,
+    );
+    if (!context.mounted) return;
+    await showAgentCreationFlow(
+      context,
+      store,
+      promptTextOverride: agentPrompt,
+      expectedFormat: appFormatFromLabel(app.format),
+      verifyOverride: (candidate) => verifyAgentImproveCandidate(
+        store,
+        app: app,
+        currentCode: code,
+        candidateCode: candidate,
+      ),
+      installOverride: (candidate) async {
+        final applied = await installAgentUpgradeCandidate(
+          store,
+          app: app,
+          code: candidate,
+        );
+        if (!applied.applied) {
+          throw StateError(
+            applied.problems.isEmpty
+                ? 'Upgrade ${applied.status.name}'
+                : applied.problems.join('\n'),
+          );
+        }
+      },
+      applyLabel: 'Update app',
+      targetApp: app,
+      onCopyPromptInstead: () async {
+        if (!context.mounted) return;
+        await showPromptPreview(
+          context,
+          '$title ${app.name}',
+          prompt,
+          warning: includeRows
+              ? 'Includes up to 3 sample rows per table (values shortened) - anyone you copy or share this prompt to will see them.'
+              : null,
+        );
+      },
+    );
+    return;
+  }
   await showPromptPreview(
     context,
     '$title ${app.name}',

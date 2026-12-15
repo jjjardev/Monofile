@@ -659,6 +659,50 @@ void main() {
         expect(variantHybrid(), contains('no pip imports'));
       },
     );
+    test('shared console full prompt helper equals manual composition', () {
+      final manual = buildConsolePromptFull(
+        improvePrompt: buildImprovePrompt(
+          code: 'x',
+          manifestJson: '{}',
+          schemaVersion: 1,
+          schemaText: 'SCHEMA',
+          changeRequest: 'fix it',
+          runtime: 'html',
+        ),
+        consoleLog: 'line1\nline2',
+      );
+      final helped = buildConsoleFullPromptFor(
+        code: 'x',
+        manifestJson: '{}',
+        schemaVersion: 1,
+        schemaText: 'SCHEMA',
+        userMessage: 'fix it',
+        consoleLog: 'line1\nline2',
+        runtime: 'html',
+      );
+      expect(helped, manual);
+      final empty = buildConsoleFullPromptFor(
+        code: 'x',
+        manifestJson: '{}',
+        schemaVersion: 1,
+        schemaText: 'SCHEMA',
+        userMessage: '',
+        consoleLog: '',
+        runtime: 'html',
+      );
+      expect('<describe the change you want here>'.allMatches(empty).length, 1);
+      expect(empty, contains('(console empty)'));
+    });
+
+    test('consoleLogSnapshot joins and suffixes only when truncated', () {
+      expect(consoleLogSnapshot(['a', 'b'], false), 'a\nb');
+      expect(
+        consoleLogSnapshot(['a', 'b'], true),
+        'a\nb\n[earliest lines truncated - host keeps the most recent 500]',
+      );
+      expect(consoleLogSnapshot(const [], false), '');
+    });
+
     test('no TAM jargon in user-facing prompts', () {
       for (final p in [
         variantNewHtml(),
