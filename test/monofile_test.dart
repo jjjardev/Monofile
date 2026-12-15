@@ -685,6 +685,112 @@ void main() {
         expect(p, contains('Monofile Builder'));
       }
     });
+    test('rev17: QnA mode blocks, suppression, budgets', () {
+      for (final (name, off, on) in [
+        ('html', variantNewHtml(), variantNewHtml(qna: true)),
+        ('py', variantNewPython(), variantNewPython(qna: true)),
+        ('hy', variantHybrid(), variantHybrid(qna: true)),
+      ]) {
+        expect(off, isNot(contains('FEASIBILITY FIRST')), reason: name);
+        expect(on, contains('FEASIBILITY FIRST'), reason: name);
+        expect(on, contains('Verdict:'), reason: name);
+        expect(on, contains('STOP after step 3'), reason: name);
+        expect(on, contains('Recommended:'), reason: name);
+        // Contradictory classic bullet suppressed while qna is on.
+        expect(on, isNot(contains('ask at most 3 questions')), reason: name);
+        expect(off, contains('ask at most 3 questions'), reason: name);
+        // User slot still last.
+        expect(
+          on.trim().endsWith('>') || on.contains('<describe your app here>'),
+          isTrue,
+          reason: name,
+        );
+        expect(wordCount(on), lessThanOrEqualTo(1750), reason: name);
+      }
+      final imp = buildImprovePrompt(
+        code: 'x',
+        manifestJson: '{}',
+        schemaVersion: 1,
+        qna: true,
+      );
+      expect(imp, contains('FEASIBILITY FIRST'));
+      expect(imp, contains('existing data must survive'));
+      final impOff = buildImprovePrompt(
+        code: 'x',
+        manifestJson: '{}',
+        schemaVersion: 1,
+      );
+      expect(impOff, isNot(contains('FEASIBILITY FIRST')));
+      final conv = buildConverterPrompt(sourceCode: '<html></html>', qna: true);
+      expect(conv, contains('FEASIBILITY FIRST'));
+      final convOff = buildConverterPrompt(sourceCode: '<html></html>');
+      expect(convOff, isNot(contains('FEASIBILITY FIRST')));
+    });
+
+    test('rev17: Python CLI self-describing contract + usage manifest', () {
+      final py = variantNewPython();
+      expect(py, contains('SELF-DESCRIBING CLI'));
+      expect(py, contains('--help/-h'));
+      expect(py, contains('zero side effects'));
+      expect(py, contains('"usage"'));
+      expect(py, contains('help panel'));
+      // Manifest usage field parses and caps.
+      final m = parseManifest(
+        '# monofile-manifest: {"id":"com.x.y","name":"Y","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":0,"migrations":[]},"usage":"  does things  "}',
+      );
+      expect(m, isNotNull);
+      expect(m!.usageText, 'does things');
+      expect(m.toJson()['usage'], 'does things');
+      final big = parseManifest(
+        '# monofile-manifest: {"id":"com.x.y","name":"Y","usage":"${'x' * 3000}"}',
+      );
+      expect(big!.usageText.length, 2000);
+      // No usage key -> empty, and toJson omits it.
+      final bare = parseManifest(
+        '# monofile-manifest: {"id":"com.x.y","name":"Y"}',
+      );
+      expect(bare!.usageText, '');
+      expect(bare.toJson().containsKey('usage'), isFalse);
+    });
+
+    test('rev17: builder guidebook entries are complete', () {
+      expect(kBuilderGuide.length, 8);
+      final ids = <String>{};
+      for (final e in kBuilderGuide) {
+        expect(e.name, isNotEmpty);
+        expect(e.pickBecause, isNotEmpty);
+        expect(e.avoidWhen, isNotEmpty);
+        expect(e.example, isNotEmpty);
+        if (e.actionId != null) ids.add(e.actionId!);
+      }
+      expect(ids, {
+        'newHtml',
+        'newPython',
+        'newHybrid',
+        'convert',
+        'improve',
+        'optimize',
+        'restyle',
+      });
+    });
+
+    test('rev17: AppMeta pinned round-trips', () {
+      final a = AppMeta(
+        uuid: 'u1',
+        name: 'Pinned',
+        format: 'html',
+        source: 't',
+        contentHash: 'h',
+        createdAt: DateTime(2026),
+        lastOpenedAt: DateTime(2026),
+        pinned: true,
+      );
+      expect(a.toJson()['pinned'], isTrue);
+      expect(AppMeta.fromJson(a.toJson()).pinned, isTrue);
+      final b = AppMeta.fromJson({...a.toJson(), 'pinned': null});
+      expect(b.pinned, isFalse);
+    });
+
     test('Stage-8: rename/copy-name/formatBytes helpers (lens 8)', () {
       AppMeta app(String uuid, String name, {String? manifestId}) => AppMeta(
         uuid: uuid,

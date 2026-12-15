@@ -178,6 +178,27 @@ void main() {
       expect(store2.customPrompts, isEmpty);
     });
 
+    test('rev17: libraryGrid/qnaMode round-trip + defaults', () {
+      const p0 = Prefs();
+      expect(p0.libraryGrid, isFalse);
+      expect(p0.qnaMode, isFalse);
+      final p1 = p0.copyWith(libraryGrid: true, qnaMode: true);
+      final back = Prefs.fromJson(p1.toJson());
+      expect(back.libraryGrid, isTrue);
+      expect(back.qnaMode, isTrue);
+      // Legacy file without the keys -> false, and reserved keys are
+      // not duplicated via unknownKeys.
+      final legacy = Prefs.fromJson({'version': 2, 'sortMode': 1});
+      expect(legacy.libraryGrid, isFalse);
+      expect(legacy.qnaMode, isFalse);
+      expect(legacy.unknownKeys.containsKey('libraryGrid'), isFalse);
+      expect(legacy.unknownKeys.containsKey('qnaMode'), isFalse);
+      // Garbage values coerce to false.
+      final junk = Prefs.fromJson({'libraryGrid': 'yes', 'qnaMode': 1});
+      expect(junk.libraryGrid, isFalse);
+      expect(junk.qnaMode, isFalse);
+    });
+
     test('upsert rejects over-cap and at-cap new prompts', () async {
       final store = MonofileStore()..debugSetRoot(tmp);
       expect(
