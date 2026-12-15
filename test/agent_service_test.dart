@@ -1,0 +1,159 @@
+// BYOK agent pilot (D108): transport is injected, so these tests
+// never touch a network or a real key. Fixtures are the contract:
+// a good candidate verifies first try, a bad one gets repair
+// rounds with plain failure text, transport errors stop at once.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:monofile/agent_service.dart';
+import 'package:monofile/storage.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+const goodCode = r'''
+<!-- Monofile-Builder: 1
+Intent: Agent test app
+App-Id: com.agent.test
+App-Version: 1.0
+Schema-Version: 1
+MinHost: 1.0
+Permissions: none
+Network: deny
+Changelog: 1.0 test
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Agent Test</title>
+<script type="application/json" id="monofile-manifest">
+{"id":"com.agent.test","name":"Agent Test","version":"1.0","minHost":"1.0","runtime":["html"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);"}]}}
+</script></head>
+<body><main><h1>Agent Test</h1><ul id="list"></ul></main>
+<script>
+async function render(){
+  const rows = await monofile.db.query('SELECT name FROM items ORDER BY id');
+  const ul = document.getElementById('list');
+  for (const r of rows){ const li = document.createElement('li'); li.textContent = r.name; ul.appendChild(li); }
+}
+render();
+</script></body></html>
+''';
+
+const badCode = r'''
+<!-- Monofile-Builder: 1
+Intent: Agent test app
+App-Id: com.agent.test
+App-Version: 1.0
+Schema-Version: 1
+MinHost: 1.0
+Permissions: none
+Network: deny
+Changelog: 1.0 test
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Agent Test</title>
+<script type="application/json" id="monofile-manifest">
+{"id":"com.agent.test","name":"Agent Test","version":"1.0","minHost":"1.0","runtime":["html"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);"}]}}
+</script></head>
+<body><main><h1>Agent Test</h1></main>
+<script>
+fetch('https://tracker.example.com/collect');
+</script></body></html>
+''';
+
+void main() {
+  late MonofileStore store;
+  late Directory tmp;
+
+  setUp(() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    tmp = await Directory.systemTemp.createTemp('monofile-agent-test-');
+    store = MonofileStore()..debugSetRoot(tmp);
+  });
+
+  tearDown(() async {
+    if (await tmp.exists()) await tmp.delete(recursive: true);
+  });
+
+  Future<AgentResult> runWith(AgentTransport transport) {
+    return buildAgentCandidate(
+      store: store,
+      transport: transport,
+      baseUrl: 'https://provider.example/v1',
+      apiKey: 'test-key-not-real',
+      model: 'test-model',
+      promptText: 'Build a tiny agent test app.',
+    );
+  }
+
+  test('good candidate verifies first try and installs deny-all', () async {
+    final result = await runWith(
+      (req) async => (content: goodCode, totalTokens: 123),
+    );
+    expect(result.success, isTrue);
+    expect(result.attempts, 1);
+    expect(result.tokensUsed, 123);
+    expect(result.formatLabel, 'html');
+
+    final meta = await installAgentCandidate(
+      store,
+      code: result.code!,
+      formatLabel: result.formatLabel,
+    );
+    expect(meta.name, 'Agent Test');
+    expect(meta.approvedPermissions, isEmpty);
+    expect(meta.approvedHosts, isEmpty);
+    expect(await store.codeFile(meta).exists(), isTrue);
+    await store.dbFor(meta);
+  });
+
+  test('undeclared host gets one repair round, then succeeds', () async {
+    var calls = 0;
+    String? repairText;
+    final result = await runWith((req) async {
+      calls++;
+      if (calls == 1) {
+        return (content: badCode, totalTokens: 10);
+      }
+      repairText = req.messages.last.content;
+      return (content: goodCode, totalTokens: 20);
+    });
+    expect(result.success, isTrue);
+    expect(result.attempts, 2);
+    expect(result.tokensUsed, 30);
+    expect(repairText, contains('tracker.example.com'));
+    expect(repairText, contains('Fix these problems'));
+  });
+
+  test('persistent failure stops after the repair cap', () async {
+    final result = await runWith(
+      (req) async => (content: badCode, totalTokens: 5),
+    );
+    expect(result.success, isFalse);
+    expect(result.attempts, kAgentMaxRepairs + 1);
+    expect(result.code, isNull);
+    expect(result.failures.join(' '), contains('tracker.example.com'));
+  });
+
+  test('transport error stops immediately with a plain message', () async {
+    final result = await runWith((req) async {
+      throw const AgentException('The provider returned HTTP 401: bad key');
+    });
+    expect(result.attempts, 1);
+    expect(result.transportError, contains('HTTP 401'));
+    expect(result.success, isFalse);
+  });
+
+  test('verifier flags broken chain and remote scripts', () async {
+    const brokenChain = r'''
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Broken</title>
+<script type="application/json" id="monofile-manifest">
+{"id":"com.agent.broken","name":"Broken","version":"1.0","minHost":"1.0","runtime":["html"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":2,"migrations":[{"to":1,"sql":"CREATE TABLE t (id INTEGER PRIMARY KEY);"}]}}
+</script>
+<script src="https://cdn.example.com/x.js"></script>
+</head><body><main><h1>Broken</h1></main></body></html>
+''';
+    final (failures, _) = await verifyAgentCandidate(store, code: brokenChain);
+    expect(failures.join('\n'), contains('incomplete'));
+    expect(failures.join('\n'), contains('remote script'));
+  });
+}
