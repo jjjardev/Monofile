@@ -421,3 +421,51 @@ operator evidence dir:
   two-char escapes; re-verified on device (this addendum).
 - Cleanup: pin removed, grid restored to list, QnA restored off,
   no sandbox apps created this round beyond the pre-existing ones.
+
+## Addendum 2026-12-15 (batch-2 deep test with inserted real apps)
+
+Authored a contract-conforming Python CLI app (Batch Counter,
+com.batchtest.counter: manifest "usage" field, --help-first argv
+handling, DB counter) and installed it on device through the real
+picker intake, then exercised the new surfaces end-to-end
+(signed arm64 builds 4011-4014, `adb install -r` over v1.4.0;
+evidence shots 86-160 + batch2.log):
+
+- Manifest usage renders in the CLI page's "How to use this tool"
+  panel, auto-opened, ahead of the generic rules (apps without a
+  usage field see the generic Monofile CLI rules text).
+- Run --help sets argv, echoes `$ --help` as the output header,
+  prints the tool's usage, exit 0 - and does NOT increment the
+  counter (side-effect-free help, verified by the next count).
+- Increment runs persist in the bridge DB across runs (count=1,
+  count=2, ...), `--show` prints without incrementing, bad args
+  print "Error: ..." + usage hint to stderr with exit code 2.
+- Copy output copies the full buffered output (toast confirmed).
+- Upgrade v1.0.0 -> v1.1.0 via picker + identity dialog preserves
+  the DB (count2=6, new output format immediately live).
+- Visual Git on the real upgrade chain: timeline shows Current
+  v1.1.0, "Upgraded to v1.1.0" (After: First installed), and the
+  "First version / First installed" v1.0.0 node. Restore code-only
+  to First installed appended a "Restored copy" node (Copied from
+  First installed); the restored v1 code then printed count=7 -
+  code rolled back, saved data untouched.
+- Encrypted backup roundtrip on the inserted app: password dialog
+  (scrollable under keyboard, disambiguated eye-toggle tooltips)
+  -> share-to-self -> unlock -> Install as copy -> restored copy
+  ran and printed count=8 (7 carried across the backup).
+- Long-press app menu: first implementation (manual rect math)
+  silently failed on device; replaced with per-tile
+  PopupMenuButton GlobalKeys (showButtonMenu) - menu now opens
+  anchored at the tile in list and grid. Found+fixed in fe71d23.
+- Grid persistence: grid survives force-stop relaunch; restored
+  to list afterwards. Pin/unpin verified both ways.
+- Runner Improve deep path: typed a real change request
+  ("Add a --reset option...") in the dialog over the running app;
+  the created prompt embeds the real file + schema and ends with
+  the WHAT TO CHANGE slot carrying the typed request.
+- Details-sheet export group dispatches all flows (verified
+  With-data to the share sheet, cancelled).
+- Cleanup: both Batch Counter apps deleted (staged-delete purge
+  waited out, absence re-verified after cold relaunch), device
+  test files removed; Focus Board (Doing 1, 60 min) and all other
+  original apps verified intact at the end.
