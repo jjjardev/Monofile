@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | REVIEW (revision 19: D96 pending Oracle decision; D105 to D107 decided under automode, for ratification) |
-| Decisions | 107 (D1 to D107), 2 OPEN (D52 waived D68; D96 pending Oracle) |
+| Status | REVIEW (revision 20: D96 pending Oracle decision; D105 to D108 decided under automode, for ratification) |
+| Decisions | 108 (D1 to D108), 2 OPEN (D52 waived D68; D96 pending Oracle) |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -299,6 +299,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D105 [DECIDED] Batch-2 feature set: guided Python CLI with embedded help and Copy output, Builder guidebook, QnA mode, library grid and pin, runner Improve action, export discoverability, dialog inset caps (rev17)
 - D106 [DECIDED] Polish-round punctuation: new decision entries carry no em dash in entry text; the structural source suffix keeps the em dash form the spec verifier requires; live text (app strings, prompts, public docs) carries zero em dashes. Entries D1 to D105 unchanged.
 - D107 [DECIDED] Production name decided: EntireFile (Oracle, 2026-12-15). Rename execution deferred to the launch gate (code, package, markers unchanged until then; checklist in NAME_RESEARCH.md). Trademark clearance for EntireFile remains required before production launch.
+- D108 [DECIDED] BYOK in-app agent pilot authorized (amends NG-2/D6 for the host only): user key at user direction, prompt kit assembly reused verbatim, host verification with up to 2 repair rounds, no server or proxy, nothing auto-installs. Production gates: Keystore persistence review, Play re-review, Data safety update, EntireFile clearance, measured baseline. Prototype keys stay in memory only.
 
 ## 7. Acceptance Criteria
 
