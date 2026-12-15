@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:monofile/agent_service.dart';
+import 'package:monofile/models.dart';
 import 'package:monofile/prefs.dart';
 import 'package:monofile/storage.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -513,5 +514,131 @@ void main() {
     final (failures, _) = await verifyAgentCandidate(store, code: brokenChain);
     expect(failures.join('\n'), contains('incomplete'));
     expect(failures.join('\n'), contains('remote script'));
+  });
+
+  group('agent improve verification', () {
+    late AppMeta app;
+    late String currentCode;
+    late Manifest v1;
+
+    setUp(() async {
+      v1 = Manifest(
+        id: 'com.agent.test',
+        name: 'Agent Test',
+        schemaVersion: 1,
+        migrations: const [
+          Migration(
+            1,
+            'CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT);',
+          ),
+        ],
+      );
+      app = AppMeta(
+        uuid: '55555555-5555-4555-8555-555555555555',
+        name: 'Agent Test',
+        format: 'html',
+        source: 'test',
+        contentHash: '0',
+        manifestId: 'com.agent.test',
+        schemaVersion: 1,
+        createdAt: DateTime(2026),
+        lastOpenedAt: DateTime(2026),
+      );
+      await store.installFreshDb(app, v1, null, 0);
+      final db = await store.dbFor(app);
+      await db.insert('items', {'name': 'keep-me'});
+      await db.insert('items', {'name': 'keep-me-too'});
+      currentCode = goodCode;
+      await store.codeFile(app).writeAsString(currentCode);
+      store.apps.add(app);
+      await store.save();
+    });
+
+    String variant({
+      String id = 'com.agent.test',
+      int schema = 2,
+      String extraMigration = "ALTER TABLE items ADD COLUMN tag TEXT;",
+      String? migration1Sql,
+    }) {
+      final m1 =
+          migration1Sql ??
+          'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);';
+      return '<!doctype html>\n<html><head><meta charset="utf-8"><title>Agent Test</title>'
+          '<script type="application/json" id="monofile-manifest">'
+          '{"id":"$id","name":"Agent Test","version":"1.1","minHost":"1.0","runtime":["html"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":$schema,"migrations":[{"to":1,"sql":"$m1"},{"to":2,"sql":"$extraMigration"}]}}'
+          '</script></head><body><main><h1>Agent Test</h1></main></body></html>';
+    }
+
+    test('append-only candidate passes with no side effects', () async {
+      final before = await store.dbRowCounts(store.dbFile(app));
+      Future<int> snapCount() async {
+        final dir = store.snapshotsDir(app);
+        return await dir.exists() ? await dir.list().length : 0;
+      }
+
+      final snapsBefore = await snapCount();
+      final (failures, _) = await verifyAgentImproveCandidate(
+        store,
+        app: app,
+        currentCode: currentCode,
+        candidateCode: variant(),
+      );
+      expect(failures, isEmpty);
+      final after = await store.dbRowCounts(store.dbFile(app));
+      expect(after.tables, before.tables);
+      expect(after.kvCount, before.kvCount);
+      expect(await snapCount(), snapsBefore);
+      expect(app.schemaVersion, 1);
+    });
+
+    test('rewritten old migration and id change fail by name', () async {
+      final (f1, _) = await verifyAgentImproveCandidate(
+        store,
+        app: app,
+        currentCode: currentCode,
+        candidateCode: variant(
+          migration1Sql:
+              'CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, extra TEXT);',
+        ),
+      );
+      expect(f1.join(' '), contains('step 1 was rewritten'));
+
+      final (f2, _) = await verifyAgentImproveCandidate(
+        store,
+        app: app,
+        currentCode: currentCode,
+        candidateCode: variant(id: 'com.agent.other'),
+      );
+      expect(f2.join(' '), contains('identity'));
+    });
+
+    test('row loss in new migration fails preservation compare', () async {
+      final (failures, _) = await verifyAgentImproveCandidate(
+        store,
+        app: app,
+        currentCode: currentCode,
+        candidateCode: variant(extraMigration: 'DELETE FROM items;'),
+      );
+      expect(failures.join(' '), contains('lose saved rows'));
+    });
+
+    test('installAgentUpgradeCandidate denies all declared caps', () async {
+      final candidate = variant().replaceAll(
+        '"permissions":[]',
+        '"permissions":["notifications"]',
+      );
+      final result = await installAgentUpgradeCandidate(
+        store,
+        app: app,
+        code: candidate,
+      );
+      expect(result.applied, isTrue);
+      expect(app.schemaVersion, 2);
+      expect(app.approvedPermissions, isEmpty);
+      expect(app.deniedPermissions, contains('notifications'));
+      final db = await store.dbFor(app);
+      final rows = await db.query('items');
+      expect(rows.length, 2);
+    });
   });
 }

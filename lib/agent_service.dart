@@ -10,6 +10,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'export_block.dart';
 import 'models.dart';
+import 'prompt_kit.dart';
 import 'storage.dart';
 
 /// BYOK in-app agent pilot (D108, rev1): the host calls an external
@@ -604,6 +605,262 @@ Future<(List<String>, List<String>)> verifyAgentCandidate(
 /// The create loop: generate, verify, repair with plain failure
 /// text, at most [kAgentMaxRepairs] repairs. Transport failures
 /// stop immediately with [AgentResult.transportError] set.
+AppFormat appFormatFromLabel(String label) => switch (label) {
+  'python' => AppFormat.python,
+  'hybrid' => AppFormat.hybrid,
+  _ => AppFormat.html,
+};
+
+/// Upgrade verification for agent Improve and Console Fix (coh5
+/// Layer 1): identity, format, monotonic schema, prefix-identical
+/// old migrations, snapshot-copy dry-run with row and kv
+/// preservation compares, and the trust scan. Runs on copies only;
+/// never quiesces, never snapshots into history, never writes the
+/// live database. The shared apply re-verifies at install time.
+Future<(List<String>, List<String>)> verifyAgentImproveCandidate(
+  MonofileStore store, {
+  required AppMeta app,
+  required String currentCode,
+  required String candidateCode,
+}) async {
+  final failures = <String>[];
+  final warnings = <String>[];
+  final newManifest = parseManifest(candidateCode);
+  final oldParsed = parseManifest(currentCode);
+  final oldManifest = oldParsed ?? syntheticManifestFor(app);
+  if (newManifest == null) {
+    failures.add(
+      'This file has no Monofile manifest, so the agent cannot install it. Ask the AI to include the manifest and output the complete file again.',
+    );
+  } else {
+    if (!minHostAllowed(newManifest.minHost, kHostVersion)) {
+      failures.add(
+        'This file needs a newer Monofile version (needs $kHostVersion or later host version ${newManifest.minHost}).',
+      );
+    }
+    String norm(String? s) => (s ?? '').trim().toLowerCase();
+    if (norm(oldManifest.id).isNotEmpty &&
+        norm(newManifest.id) != norm(oldManifest.id)) {
+      failures.add(
+        'This file changes the app identity from ${oldManifest.id} to '
+        '${(newManifest.id ?? '').isEmpty ? '(none)' : newManifest.id}. Keep the original identity.',
+      );
+    }
+    final detected = detectFormat(candidateCode);
+    if (detected.name != app.format || detected != detectFormat(currentCode)) {
+      failures.add(
+        'Expected a ${app.format} file here, but the reply was detected as ${detected.name}.',
+      );
+    }
+    if (newManifest.schemaVersion < app.schemaVersion) {
+      failures.add(
+        'This file uses saved-data version ${newManifest.schemaVersion}, which is older than the installed app (${app.schemaVersion}). Keep the current version and add a new step instead.',
+      );
+    }
+    if (newManifest.schemaVersion == 0 && newManifest.migrations.isNotEmpty) {
+      failures.add(
+        'The saved-data version is written as 0 but includes setup steps. Write the highest step number as a bare integer.',
+      );
+    }
+    final info = planCodeUpgrade(app, newManifest);
+    if (info.chainBlocked) {
+      failures.add(
+        'Saved data setup is incomplete: migrations must run from ${app.schemaVersion} to ${newManifest.schemaVersion} with no gaps.',
+      );
+    }
+    if (newManifest.schemaVersion > app.schemaVersion &&
+        !chainComplete(newManifest.migrations, 0, newManifest.schemaVersion)) {
+      failures.add(
+        'Saved data setup is incomplete: migrations must run from 0 to ${newManifest.schemaVersion} with no gaps.',
+      );
+    }
+    if (oldParsed == null &&
+        app.schemaVersion > 0 &&
+        newManifest.schemaVersion > app.schemaVersion) {
+      failures.add(
+        'The current file has no readable manifest, so Monofile cannot check that old saved-data steps stay identical. Use copy-prompt Improve for this app.',
+      );
+    } else {
+      final byTo = <int, Migration>{
+        for (final m in newManifest.migrations) m.to: m,
+      };
+      for (final old in oldManifest.migrations.where(
+        (m) => m.to <= app.schemaVersion,
+      )) {
+        final cand = byTo[old.to];
+        if (cand == null || cand.sql != old.sql) {
+          failures.add(
+            'Saved-data step ${old.to} was rewritten. Steps already applied to existing data must stay identical; add a new step instead.',
+          );
+        }
+      }
+    }
+    if (info.plan.isNotEmpty && !info.chainBlocked && !info.downgradeBlocked) {
+      final dir = Directory(
+        '${store.root.path}/agent-verify-${DateTime.now().microsecondsSinceEpoch}',
+      );
+      try {
+        await dir.create(recursive: true);
+        final dbFile = store.dbFile(app);
+        File? probe;
+        if (await dbFile.exists()) {
+          probe = File('${dir.path}/probe.db');
+          await store.snapshotDb(dbFile, probe);
+        } else if (app.schemaVersion == 0) {
+          probe = File('${dir.path}/probe.db');
+          final seed = await openDatabase(probe.path);
+          await seed.close();
+        } else {
+          failures.add(
+            'The installed app database is missing, so the update cannot be checked.',
+          );
+        }
+        if (probe != null) {
+          final before = await store.dbRowCounts(probe);
+          final copy = File('${dir.path}/copy.db');
+          final problems = await store.applyMigrationsToCopy(
+            probe,
+            info.plan,
+            copy,
+          );
+          if (problems.isNotEmpty) {
+            for (final p in problems.take(3)) {
+              failures.add('Saved data setup failed on a test copy: $p');
+            }
+          } else {
+            final after = await store.dbRowCounts(copy);
+            for (final entry in before.tables.entries) {
+              final afterCount = after.tables[entry.key];
+              if (afterCount == null || afterCount != entry.value) {
+                failures.add(
+                  'Table ${entry.key} would lose saved rows (before: ${entry.value}, after: ${afterCount ?? 0}). Preserve every row or say so in a visible delete step.',
+                );
+              }
+            }
+            if (after.kvCount != before.kvCount) {
+              failures.add(
+                'Monofile settings (kv) would change during setup. Setup steps must not touch settings.',
+              );
+            }
+          }
+        }
+      } catch (e) {
+        failures.add('Saved data setup failed on a test copy: $e');
+      } finally {
+        try {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+  final trust = scanForTrust(code: candidateCode, manifest: newManifest);
+  for (final h in trust.undeclaredHosts) {
+    failures.add('It contacts $h, which is not declared in the file.');
+  }
+  if (trust.hasRemoteScript) {
+    failures.add(
+      'It loads a remote script or stylesheet, which Monofile blocks.',
+    );
+  }
+  if (trust.hasBuiltSql) {
+    failures.add(
+      'It builds database queries by joining text instead of using placeholders.',
+    );
+  }
+  if (trust.notifyUndeclared) {
+    failures.add('It tries notifications without declaring that permission.');
+  }
+  if (newManifest != null) {
+    final oldWarnings = migrationSummary(
+      oldManifest.migrations,
+    ).where((l) => l.startsWith('WARNING:')).toSet();
+    for (final w in trust.destructiveWarnings) {
+      if (!oldWarnings.contains(w)) failures.add(w);
+    }
+  }
+  if (trust.cannotTell) {
+    warnings.add(
+      'Monofile could not fully check this file: it contains encoded or dynamically built code.',
+    );
+  }
+  return (failures, warnings);
+}
+
+/// Builds an Improve candidate: assembles the improve prompt from
+/// the installed app (schema-only, no sample rows, no QnA, no
+/// design) and runs the shared generate-verify-repair loop with
+/// upgrade verification.
+Future<AgentResult> buildAgentImproveCandidate({
+  required MonofileStore store,
+  required AppMeta app,
+  required AgentTransport transport,
+  required String baseUrl,
+  required String apiKey,
+  required String model,
+  required String changeRequest,
+  int maxTokensPerCall = 8192,
+  Map<String, dynamic> extraBody = const {},
+  int timeoutSeconds = 180,
+  Future<bool> Function(AgentRequest request)? confirmSend,
+}) async {
+  final code = await store.codeFile(app).readAsString();
+  final canonical = parseManifest(code) ?? syntheticManifestFor(app);
+  final schemaText = (await store.schemaAndRows(
+    app,
+    includeRows: false,
+  )).schema;
+  final promptText = buildImprovePrompt(
+    code: code,
+    manifestJson: jsonEncode(canonical.toJson()),
+    schemaVersion: app.schemaVersion,
+    schemaText: schemaText,
+    changeRequest: changeRequest,
+    runtime: app.format,
+  );
+  return buildAgentCandidate(
+    store: store,
+    transport: transport,
+    baseUrl: baseUrl,
+    apiKey: apiKey,
+    model: model,
+    promptText: promptText,
+    maxTokensPerCall: maxTokensPerCall,
+    extraBody: extraBody,
+    timeoutSeconds: timeoutSeconds,
+    confirmSend: confirmSend,
+    expectedFormat: appFormatFromLabel(app.format),
+    verifyOverride: (candidate) => verifyAgentImproveCandidate(
+      store,
+      app: app,
+      currentCode: code,
+      candidateCode: candidate,
+    ),
+  );
+}
+
+/// Applies a verified Improve candidate deny-all-declared through
+/// the shared upgrade core. The caller closes any runner for the
+/// app first; this wrapper never chooses the policy.
+Future<UpgradeApplyResult> installAgentUpgradeCandidate(
+  MonofileStore store, {
+  required AppMeta app,
+  required String code,
+  void Function(UpgradeStage stage)? onStage,
+}) async {
+  final manifest = parseManifest(code);
+  if (manifest == null) {
+    throw StateError('agent upgrade candidate has no manifest');
+  }
+  return store.applyUpgrade(
+    app,
+    code,
+    manifest,
+    approvals: const DenyAllUpgradeApprovalPolicy(),
+    onStage: onStage,
+    historyLabel: 'Updated with AI on this phone',
+  );
+}
+
 Future<AgentResult> buildAgentCandidate({
   required MonofileStore store,
   required AgentTransport transport,
@@ -616,6 +873,7 @@ Future<AgentResult> buildAgentCandidate({
   int timeoutSeconds = 180,
   Future<bool> Function(AgentRequest request)? confirmSend,
   AppFormat? expectedFormat,
+  Future<(List<String>, List<String>)> Function(String code)? verifyOverride,
 }) async {
   const placeholderMarkers = [
     '<describe your app here>',
@@ -741,7 +999,9 @@ Future<AgentResult> buildAgentCandidate({
       ];
       warnings = const [];
     } else {
-      final (f, w) = await verifyAgentCandidate(store, code: extracted.code);
+      final (f, w) = verifyOverride != null
+          ? await verifyOverride(candidateCode)
+          : await verifyAgentCandidate(store, code: candidateCode);
       failures = f;
       warnings = w;
     }
