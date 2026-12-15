@@ -11,15 +11,12 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
 import android.net.Uri
-import android.speech.tts.TextToSpeech
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
-import java.util.Locale
-
 class MainActivity : FlutterActivity() {
     private var pendingText: String? = null
     private var pendingSource: String = "shared"
@@ -36,8 +33,6 @@ class MainActivity : FlutterActivity() {
     private var pendingNotifyAppName: String = ""
     private var pendingOpenUuid: String? = null
     private val channelsCreated = mutableSetOf<String>()
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -61,12 +56,6 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(false)
                     }
-                } else if (call.method == "ttsSpeak") {
-                    val text = call.argument<String>("text") ?: ""
-                    result.success(speakText(text))
-                } else if (call.method == "ttsStop") {
-                    tts?.stop()
-                    result.success(true)
                 } else if (call.method == "pinShortcut") {
                     val uuid = call.argument<String>("uuid") ?: ""
                     val label = call.argument<String>("label") ?: "Monofile app"
@@ -118,43 +107,6 @@ class MainActivity : FlutterActivity() {
                 }
             })
         handleIntent(intent)
-    }
-
-    // Template wizard speech (rev9): system TextToSpeech, device
-    // locale, no audio ever leaves the phone. Best effort only:
-    // false means the engine is still starting or unavailable and
-    // the UI keeps the question readable on screen.
-    private fun speakText(text: String): Boolean {
-        if (text.isBlank()) return false
-        try {
-            if (tts == null) {
-                tts = TextToSpeech(this) { status ->
-                    if (status == TextToSpeech.SUCCESS) {
-                        try {
-                            tts?.setLanguage(Locale.getDefault())
-                        } catch (_: Exception) {
-                        }
-                        ttsReady = true
-                    }
-                }
-                return false
-            }
-            if (!ttsReady) return false
-            val spoken = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "monofile-tts")
-            return spoken == TextToSpeech.SUCCESS
-        } catch (e: Exception) {
-            return false
-        }
-    }
-
-    override fun onDestroy() {
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {
-        }
-        tts = null
-        super.onDestroy()
     }
 
     private fun notificationsGranted(): Boolean =
