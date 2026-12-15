@@ -88,7 +88,7 @@ void main() {
 
   test('good candidate verifies first try and installs deny-all', () async {
     final result = await runWith(
-      (req) async => (content: goodCode, totalTokens: 123),
+      (req) async => AgentReply(content: goodCode, totalTokens: 123),
     );
     expect(result.success, isTrue);
     expect(result.attempts, 1);
@@ -113,10 +113,10 @@ void main() {
     final result = await runWith((req) async {
       calls++;
       if (calls == 1) {
-        return (content: badCode, totalTokens: 10);
+        return AgentReply(content: badCode, totalTokens: 10);
       }
       repairText = req.messages.last.content;
-      return (content: goodCode, totalTokens: 20);
+      return AgentReply(content: goodCode, totalTokens: 20);
     });
     expect(result.success, isTrue);
     expect(result.attempts, 2);
@@ -127,7 +127,7 @@ void main() {
 
   test('persistent failure stops after the repair cap', () async {
     final result = await runWith(
-      (req) async => (content: badCode, totalTokens: 5),
+      (req) async => const AgentReply(content: badCode, totalTokens: 5),
     );
     expect(result.success, isFalse);
     expect(result.attempts, kAgentMaxRepairs + 1);
@@ -283,7 +283,7 @@ void main() {
       store: store,
       transport: (req) async {
         seen = req.extraBody;
-        return (content: goodCode, totalTokens: 1);
+        return AgentReply(content: goodCode, totalTokens: 1);
       },
       baseUrl: preset.baseUrl,
       apiKey: 'test-key-not-real',
@@ -345,7 +345,7 @@ void main() {
       store: store,
       transport: (req) async {
         calls++;
-        return (content: goodCode, totalTokens: 1);
+        return AgentReply(content: goodCode, totalTokens: 1);
       },
       baseUrl: 'https://api.deepseek.com',
       apiKey: 'test-key-not-real',
@@ -369,11 +369,11 @@ void main() {
       store: store,
       transport: (req) async {
         calls++;
-        if (calls == 1) return (content: keyed, totalTokens: 1);
+        if (calls == 1) return AgentReply(content: keyed, totalTokens: 1);
         repairAssistant = req.messages
             .firstWhere((m) => m.role == 'assistant')
             .content;
-        return (content: goodCode, totalTokens: 1);
+        return AgentReply(content: goodCode, totalTokens: 1);
       },
       baseUrl: 'https://api.deepseek.com',
       apiKey: 'test-key-not-real',
@@ -397,7 +397,8 @@ void main() {
 ''';
     final result = await buildAgentCandidate(
       store: store,
-      transport: (req) async => (content: badSql, totalTokens: 1),
+      transport: (req) async =>
+          const AgentReply(content: badSql, totalTokens: 1),
       baseUrl: 'https://api.deepseek.com',
       apiKey: 'test-key-not-real',
       model: 'deepseek-flash',
@@ -407,6 +408,31 @@ void main() {
     expect(result.failures.join(' '), contains('test copy'));
     expect(result.failures.join(' '), isNot(contains(tmp.path)));
     expect(result.failures.join(' '), isNot(contains('test-key-not-real')));
+  });
+
+  test('empty reply retries as a repair round, then succeeds', () async {
+    var calls = 0;
+    final result = await runWith((req) async {
+      calls++;
+      if (calls == 1) return const AgentReply(content: '', totalTokens: 9);
+      return const AgentReply(content: goodCode, totalTokens: 9);
+    });
+    expect(result.success, isTrue);
+    expect(result.attempts, 2);
+  });
+
+  test('length finish with empty content stops with token guidance', () async {
+    final result = await runWith(
+      (req) async => const AgentReply(
+        content: '',
+        totalTokens: 9999,
+        finishReason: 'length',
+      ),
+    );
+    expect(result.success, isFalse);
+    expect(result.attempts, 1);
+    expect(result.failures.join(' '), contains('output space'));
+    expect(result.failures.join(' '), contains('max tokens'));
   });
 
   test('verifier flags broken chain and remote scripts', () async {

@@ -163,8 +163,18 @@ Future<bool> deleteAgentKey(String slot) async {
   }
 }
 
-typedef AgentTransport =
-    Future<({String content, int? totalTokens})> Function(AgentRequest request);
+class AgentReply {
+  final String content;
+  final int? totalTokens;
+  final String? finishReason;
+  const AgentReply({
+    required this.content,
+    this.totalTokens,
+    this.finishReason,
+  });
+}
+
+typedef AgentTransport = Future<AgentReply> Function(AgentRequest request);
 
 class AgentException implements Exception {
   final String message;
@@ -313,9 +323,7 @@ String _providerStatusMessage(int code) {
 /// Default transport: OpenAI-compatible chat completions over HTTPS
 /// (HTTP only for loopback endpoints on this phone; LAN and .local
 /// endpoints must use https, for example a local https proxy).
-Future<({String content, int? totalTokens})> httpAgentTransport(
-  AgentRequest request,
-) async {
+Future<AgentReply> httpAgentTransport(AgentRequest request) async {
   if (request.apiKey.trim().isEmpty) {
     throw const AgentException('Add your provider API key first.');
   }
@@ -407,7 +415,12 @@ Future<({String content, int? totalTokens})> httpAgentTransport(
     final tokens = usage is Map && usage['total_tokens'] is num
         ? (usage['total_tokens'] as num).toInt()
         : null;
-    return (content: content, totalTokens: tokens);
+    final finishReason = (choices.first as Map?)?['finish_reason']?.toString();
+    return AgentReply(
+      content: content,
+      totalTokens: tokens,
+      finishReason: finishReason,
+    );
   } on AgentException {
     rethrow;
   } on TimeoutException {
@@ -563,7 +576,7 @@ Future<AgentResult> buildAgentCandidate({
             'Sending cancelled. Nothing was sent in this round and nothing was installed.',
       );
     }
-    final ({String content, int? totalTokens}) reply;
+    final AgentReply reply;
     try {
       reply = await transport(request);
     } on AgentException catch (e) {
@@ -582,8 +595,21 @@ Future<AgentResult> buildAgentCandidate({
       tokensUsed = (tokensUsed ?? 0) + reply.totalTokens!;
     }
     if (reply.content.trim().isEmpty) {
-      lastFailures = ['The provider returned an empty answer.'];
-      break;
+      final ranOut = reply.finishReason == 'length';
+      lastFailures = [
+        ranOut
+            ? 'The provider ran out of output space before finishing the file. Raise max tokens, or turn thinking off, then try again.'
+            : 'The provider returned an empty answer.',
+      ];
+      lastWarnings = const [];
+      if (ranOut || round == kAgentMaxRepairs) break;
+      messages.add((
+        role: 'user',
+        content:
+            'Your last reply was empty. Output only the complete file, '
+            'with no other text.',
+      ));
+      continue;
     }
     final extracted = extractAgentCandidate(reply.content);
     lastFormat = extracted.format;

@@ -933,6 +933,16 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                       ),
                       onChanged: (_) => setLocal(() {}),
                     ),
+                    if (thinkingOn &&
+                        (int.tryParse(maxTokensController.text.trim()) ??
+                                8192) <
+                            16384)
+                      const Padding(
+                        padding: EdgeInsets.only(top: AppSpacing.xs),
+                        child: Text(
+                          'Thinking on: replies may need 16384 or more max tokens to finish the file.',
+                        ),
+                      ),
                     const SizedBox(height: AppSpacing.md),
                     DropdownButtonFormField<int>(
                       initialValue: timeoutSecs,
