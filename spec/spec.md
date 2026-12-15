@@ -4,8 +4,8 @@
 |---|---|
 | Artifact | Android/Flutter runner for single-file AI-generated apps (.html/.py/hybrid), offline, per-app SQLite |
 | Date | 2026-12-12 |
-| Status | REVIEW (revision 23: D96 pending Oracle decision; D105 to D111 decided under automode, for ratification) |
-| Decisions | 111 (D1 to D111), 2 OPEN (D52 waived D68; D96 pending Oracle) |
+| Status | REVIEW (revision 24: D96 pending Oracle decision; D105 to D112 decided under automode, for ratification) |
+| Decisions | 112 (D1 to D112), 2 OPEN (D52 waived D68; D96 pending Oracle) |
 | Completeness at draft | 93% |
 | Skill version | 0.6.14 |
 | Author | Jessie James Jarder (jjjardev) |
@@ -303,6 +303,7 @@ Full entries live in `decisions.md`; this index is what reviewers quote when ann
 - D109 [DECIDED] Template-first creation and spoken wizard removed as scope creep (Oracle, 2026-12-15): template presets, wizard, Listen buttons, and the TextToSpeech engine are deleted; the agent prototype and all other Wave A and Wave B features stay.
 - D110 [DECIDED] BYOK agent prototype preset, qualified by D111: the prototype create dialog is intended to open on the DeepSeek preset (deepseek-flash) with thinking configurable, defaults on/high; one real-key New HTML generation was device verified (Bacolod Daily Weather v1.0.0, installed deny-all); Keystore persistence is wired in the prototype, not production reviewed; agent flows beyond New HTML are not built; D108 production gates stand.
 - D111 [DECIDED] D110 qualification plus configurable API configuration: thinking toggle and effort, max tokens (256 to 65536, default 8192), reply timeout (60 to 600, default 180), and custom URL persist as one non-secret snapshot; presets carry only base URL and default model; temperature not exposed; custom endpoint keys stay session-only.
+- D112 [DECIDED] Agent route authorized inside New HTML, New Python, and New Hybrid dialogs only (copy-paste remains the default route on every open): agent route forces QnA off, design picker stays on both routes, Python and hybrid candidates are not executed during checks and the result dialog says so. Improve, Convert, and Console Fix agent routes remain copy-paste until their own slices.
 
 ## 7. Acceptance Criteria
 
