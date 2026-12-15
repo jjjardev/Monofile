@@ -142,6 +142,41 @@ void main() {
     expect(result.success, isFalse);
   });
 
+  test('provider presets carry DeepSeek base, model, thinking-off', () {
+    final deepseek = kAgentProviderPresets.firstWhere(
+      (p) => p.id == 'deepseek',
+    );
+    expect(deepseek.baseUrl, 'https://api.deepseek.com');
+    expect(deepseek.defaultModel, 'deepseek-flash');
+    expect(deepseek.extraBody, {
+      'thinking': {'type': 'disabled'},
+    });
+    final openai = kAgentProviderPresets.firstWhere((p) => p.id == 'openai');
+    expect(openai.baseUrl, 'https://api.openai.com/v1');
+    expect(openai.extraBody, isEmpty);
+  });
+
+  test('extraBody reaches the transport unchanged', () async {
+    Map<String, dynamic>? seen;
+    final preset = kAgentProviderPresets.firstWhere((p) => p.id == 'deepseek');
+    final result = await buildAgentCandidate(
+      store: store,
+      transport: (req) async {
+        seen = req.extraBody;
+        return (content: goodCode, totalTokens: 1);
+      },
+      baseUrl: preset.baseUrl,
+      apiKey: 'test-key-not-real',
+      model: preset.defaultModel,
+      promptText: 'Build a tiny agent test app.',
+      extraBody: preset.extraBody,
+    );
+    expect(result.success, isTrue);
+    expect(seen, {
+      'thinking': {'type': 'disabled'},
+    });
+  });
+
   test('verifier flags broken chain and remote scripts', () async {
     const brokenChain = r'''
 <!doctype html>

@@ -630,23 +630,27 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         labelText: 'Provider',
                         border: OutlineInputBorder(),
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'openai',
-                          child: Text('OpenAI compatible'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'custom',
-                          child: Text('Custom base URL'),
-                        ),
+                      items: [
+                        for (final preset in kAgentProviderPresets)
+                          DropdownMenuItem(
+                            value: preset.id,
+                            child: Text(preset.label),
+                          ),
                       ],
                       onChanged: (v) => setLocal(() {
                         provider = v ?? 'openai';
-                        if (provider == 'openai') {
-                          modelController.text = 'gpt-4o-mini';
-                        }
+                        modelController.text = kAgentProviderPresets
+                            .firstWhere((p) => p.id == provider)
+                            .defaultModel;
                       }),
                     ),
+                    if (provider == 'deepseek')
+                      const Padding(
+                        padding: EdgeInsets.only(top: AppSpacing.sm),
+                        child: Text(
+                          'DeepSeek preset: thinking is off, so replies are the file only. deepseek-flash is the current fast model name in the DeepSeek API docs.',
+                        ),
+                      ),
                     if (provider == 'custom') ...[
                       const SizedBox(height: AppSpacing.md),
                       TextField(
@@ -722,9 +726,10 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     final apiKey = keyController.text.trim();
     final model = modelController.text.trim();
     final idea = ideaController.text.trim();
+    final preset = kAgentProviderPresets.firstWhere((p) => p.id == provider);
     final baseUrl = provider == 'custom'
         ? urlController.text.trim()
-        : 'https://api.openai.com/v1';
+        : preset.baseUrl;
     modelController.dispose();
     keyController.dispose();
     ideaController.dispose();
@@ -760,6 +765,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         apiKey: apiKey,
         model: model,
         promptText: variantNewHtml(idea: idea),
+        extraBody: preset.extraBody,
       );
     } finally {
       if (busyCtx != null && busyCtx!.mounted) {

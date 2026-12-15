@@ -31,14 +31,64 @@ class AgentRequest {
   final String model;
   final List<AgentMessage> messages;
   final int maxTokens;
+  // Provider-specific top-level JSON fields (for example DeepSeek's
+  // thinking toggle). Standard OpenAI fields always win on conflict.
+  final Map<String, dynamic> extraBody;
   const AgentRequest({
     required this.baseUrl,
     required this.apiKey,
     required this.model,
     required this.messages,
     required this.maxTokens,
+    this.extraBody = const {},
   });
 }
+
+/// Provider presets for the prototype dialog (rev1 + DeepSeek):
+/// OpenAI-compatible endpoints reshaped only by base URL, default
+/// model, and at most a small extra-body hint. Custom has no base
+/// URL and takes whatever the user typed.
+class AgentProviderPreset {
+  final String id;
+  final String label;
+  final String baseUrl;
+  final String defaultModel;
+  final Map<String, dynamic> extraBody;
+  const AgentProviderPreset({
+    required this.id,
+    required this.label,
+    required this.baseUrl,
+    required this.defaultModel,
+    this.extraBody = const {},
+  });
+}
+
+const List<AgentProviderPreset> kAgentProviderPresets = [
+  AgentProviderPreset(
+    id: 'openai',
+    label: 'OpenAI compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+  ),
+  AgentProviderPreset(
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    defaultModel: 'deepseek-flash',
+    // DeepSeek thinking mode is on by default (docs, 2026-12-15):
+    // reasoning would spend the output budget before the file.
+    // The preset turns it off so replies are the file only.
+    extraBody: {
+      'thinking': {'type': 'disabled'},
+    },
+  ),
+  AgentProviderPreset(
+    id: 'custom',
+    label: 'Custom base URL',
+    baseUrl: '',
+    defaultModel: '',
+  ),
+];
 
 typedef AgentTransport =
     Future<({String content, int? totalTokens})> Function(AgentRequest request);
@@ -117,6 +167,7 @@ Future<({String content, int? totalTokens})> httpAgentTransport(
     httpRequest.add(
       utf8.encode(
         jsonEncode({
+          ...request.extraBody,
           'model': request.model,
           'messages': [
             for (final m in request.messages)
@@ -299,6 +350,7 @@ Future<AgentResult> buildAgentCandidate({
   required String model,
   required String promptText,
   int maxTokensPerCall = 8192,
+  Map<String, dynamic> extraBody = const {},
 }) async {
   final messages = <AgentMessage>[(role: 'user', content: promptText)];
   int? tokensUsed;
@@ -317,6 +369,7 @@ Future<AgentResult> buildAgentCandidate({
           model: model,
           messages: List.unmodifiable(messages),
           maxTokens: maxTokensPerCall,
+          extraBody: extraBody,
         ),
       );
     } on AgentException catch (e) {
