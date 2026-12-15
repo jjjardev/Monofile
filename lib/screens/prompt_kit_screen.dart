@@ -2594,7 +2594,9 @@ Future<void> showImproveFlow(
                       controller: changeController,
                       maxLines: null,
                       expands: true,
-                      autofocus: true,
+                      // No autofocus: it scrolls the route selector
+                      // above this field out of view on open
+                      // (device-caught on VC4025, same fix as _newApp).
                       decoration: const InputDecoration(
                         labelText: 'Change you want',
                         hintText:

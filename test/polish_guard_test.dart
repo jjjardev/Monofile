@@ -30,6 +30,22 @@ void main() {
     expect('QnA first'.allMatches(screen).length, 3);
   });
 
+  test('route-selector dialogs do not autofocus-scroll selectors away', () {
+    final screen = File(
+      'lib/screens/prompt_kit_screen.dart',
+    ).readAsStringSync();
+    final improveStart = screen.indexOf('Future<void> showImproveFlow(');
+    expect(improveStart, greaterThan(0));
+    final improveBody = screen.substring(improveStart);
+    expect(improveBody, contains('How do you want to improve it?'));
+    // The change field sits below the route selector; autofocus on it
+    // scrolled the selector off-screen on open (VC4025 device catch).
+    final changeField = improveBody.indexOf("labelText: 'Change you want'");
+    expect(changeField, greaterThan(0));
+    final head = improveBody.substring(0, changeField);
+    expect('autofocus: true'.allMatches(head).length, 0);
+  });
+
   test('backup rules exclude the root domain and backup is off', () {
     final rules = File(
       'android/app/src/main/res/xml/data_extraction_rules.xml',
