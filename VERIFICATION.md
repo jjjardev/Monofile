@@ -680,3 +680,23 @@ Signed arm64 VC 4022 (next test build 4023).
   commit. Bacolod Daily Weather (earlier thinking-off run) and
   Habits (thinking-on run) both remain in the library as
   evidence; neither was deleted by this test.
+
+## Addendum 2026-12-15 (New + Convert agent routes, VC 4024)
+
+Signed arm64 VC 4024 on TECNO KL6 (next test build 4025).
+
+- New HTML dialog opens on the copy route with the route selector
+  visible (shot 211; earlier VC 4023 autofocus hid it, fixed by
+  removing autofocus). Switching to Create with AI here swaps the
+  destination text and primary label and hides QnA plus Write it
+  in the AI instead (shot 213).
+- Convert dialog: python one-line source typed in, agent route
+  selected, QnA disabled with the new subtitle (shot 215).
+  Proceeding showed the HTML-only gate dialog with
+  Use copy-prompt Convert; tapping it flipped the primary back
+  to Create prompt (shot 215 retry).
+- Gates at commits: flutter analyze clean; flutter test 141/141
+  before the Convert slice, guard subtitle fix after. Live
+  agent success on this build not re-run (prior thinking-on
+  success on VC 4022 stands; Convert success paths are covered
+  by service tests, device gate behavior verified here).

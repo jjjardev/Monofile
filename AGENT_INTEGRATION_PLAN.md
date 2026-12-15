@@ -1,5 +1,13 @@
 # Agent integration plan: DeepSeek everywhere it belongs (2026-12-15)
 
+Status 2026-12-15 (same day): New dialogs and Convert dialogs have
+the agent route (copy route default). Improve and Console Fix agent
+routes are not built yet; they follow the coh2/coh5 sequence below
+(shared upgrade apply extraction, upgrade verification, then the
+routes). The standalone prototype card is removed; the shared
+agent runner dialog remains the engine behind the new routes until
+the coh4 skeleton extraction lands with those slices.
+
 Consolidated from six coherence lenses (coh1 config surface, coh2
 flow roadmap, coh3 security spec, coh4 Builder UX, coh5 verification
 architecture, coh6 docs/spec) plus the earlier rev1/rev7 designs.
