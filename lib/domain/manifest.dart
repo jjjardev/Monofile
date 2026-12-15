@@ -38,6 +38,12 @@ class Manifest {
   final String networkMode;
   final int schemaVersion;
   final List<Migration> migrations;
+
+  /// Optional plain-text usage summary ("usage" key, <=2000 chars):
+  /// what the tool does, its arguments/input, and output shape. The
+  /// Python CLI host page shows it as the embedded help panel before
+  /// the first run (rev17). Empty when the file declares none.
+  final String usageText;
   const Manifest({
     this.id,
     required this.name,
@@ -49,6 +55,7 @@ class Manifest {
     this.networkMode = '',
     this.schemaVersion = 0,
     this.migrations = const [],
+    this.usageText = '',
   });
 
   /// Declared permissions ∩ v1 vocabulary, deduplicated, order kept.
@@ -77,6 +84,7 @@ class Manifest {
   /// one of which fabricated a stub manifest for Improve prompts).
   Map<String, dynamic> toJson() => {
     if (id != null) 'id': id,
+    if (usageText.isNotEmpty) 'usage': usageText,
     'name': name,
     'version': version,
     'minHost': minHost,
@@ -95,6 +103,13 @@ class Manifest {
       ],
     },
   };
+}
+
+String _cappedUsage(Object? v) {
+  if (v is! String) return '';
+  var s = v.trim();
+  if (s.length > 2000) s = s.substring(0, 2000);
+  return s;
 }
 
 Manifest manifestFromMap(Map<String, dynamic> j) {
@@ -127,6 +142,7 @@ Manifest manifestFromMap(Map<String, dynamic> j) {
     schemaVersion: schemaVersion is num
         ? schemaVersion.toInt()
         : int.tryParse(schemaVersion?.toString() ?? '') ?? 0,
+    usageText: _cappedUsage(j['usage']),
     migrations: (schema?['migrations'] is List
         ? (schema!['migrations'] as List)
               .whereType<Map>()

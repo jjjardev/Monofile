@@ -16,6 +16,12 @@ class Prefs {
   final ThemeMode themeMode;
   final String? lastDesignThemeId;
 
+  /// Library presentation: false = list (default), true = grid.
+  final bool libraryGrid;
+
+  /// Builder QnA mode default for setup dialogs (decisions rev17).
+  final bool qnaMode;
+
   /// Unrecognized top-level keys preserved verbatim across saves, so
   /// a newer build's keys survive a downgrade/upgrade cycle.
   final Map<String, dynamic> unknownKeys;
@@ -25,6 +31,8 @@ class Prefs {
     this.onboardingDone = false,
     this.themeMode = ThemeMode.system,
     this.lastDesignThemeId,
+    this.libraryGrid = false,
+    this.qnaMode = false,
     this.unknownKeys = const {},
   });
 
@@ -35,6 +43,8 @@ class Prefs {
     bool? onboardingDone,
     ThemeMode? themeMode,
     Object? lastDesignThemeId = _sentinel,
+    bool? libraryGrid,
+    bool? qnaMode,
   }) {
     return Prefs(
       sortMode: sortMode ?? this.sortMode,
@@ -43,6 +53,8 @@ class Prefs {
       lastDesignThemeId: identical(lastDesignThemeId, _sentinel)
           ? this.lastDesignThemeId
           : lastDesignThemeId as String?,
+      libraryGrid: libraryGrid ?? this.libraryGrid,
+      qnaMode: qnaMode ?? this.qnaMode,
       unknownKeys: unknownKeys,
     );
   }
@@ -60,6 +72,8 @@ class Prefs {
       'onboardingDone',
       'themeMode',
       'lastDesignThemeId',
+      'libraryGrid',
+      'qnaMode',
     };
     return Prefs(
       sortMode: sortRaw is num ? sortRaw.toInt().clamp(0, 2) : 0,
@@ -77,6 +91,8 @@ class Prefs {
               designTrimmed.length > 64)
           ? null
           : designTrimmed,
+      libraryGrid: j['libraryGrid'] == true,
+      qnaMode: j['qnaMode'] == true,
       unknownKeys: {
         for (final e in j.entries)
           if (!reserved.contains(e.key)) e.key: e.value,
@@ -94,6 +110,8 @@ class Prefs {
       ThemeMode.system => 'system',
     },
     if (lastDesignThemeId != null) 'lastDesignThemeId': lastDesignThemeId,
+    'libraryGrid': libraryGrid,
+    'qnaMode': qnaMode,
     ...unknownKeys,
   };
 }

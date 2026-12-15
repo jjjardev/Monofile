@@ -92,7 +92,7 @@ const String _manifestHtml = r'''
 </script>
 ''';
 
-const String _outputRules = r'''
+const String _outputRulesHead = r'''
 
 You build ONE self-contained file for Monofile (Android, offline). The
 file IS the app: no project, no build step, no external assets.
@@ -101,9 +101,16 @@ OUTPUT RULES (strict)
 - Output ONLY the complete file (no prose/fences before it). After
   it, CHECK lines: exactly one per item, `CHECK <item>: PASS|FAIL`;
   fix failures first, never false-PASS. (Python: `# CHECK …` comments.)
-- If the request is ambiguous, ask at most 3 questions first (one line
+''';
+
+const String _ambiguousBulletHtml =
+    r'''- If the request is ambiguous, ask at most 3 questions first (one line
   each, lettered options a/b/c), then build. Otherwise just build.
 ''';
+
+const String _outputRules = '$_outputRulesHead$_ambiguousBulletHtml';
+
+String _outputRulesFor(bool qna) => qna ? _outputRulesHead : _outputRules;
 
 const String _headerHtml = r'''
 1) HEADER: first thing in the file, this exact block, always accurate:
@@ -233,8 +240,10 @@ await there.)
 - First screen is the app, not a landing page
 ''';
 
-final String builderCore =
-    '$_outputRules$_headerHtml$_manifestHtmlSection$_dataRules$_bridgeJsSafetyInterface';
+String _builderCore({bool qna = false}) =>
+    '${_outputRulesFor(qna)}$_headerHtml$_manifestHtmlSection$_dataRules$_bridgeJsSafetyInterface';
+
+final String builderCore = _builderCore();
 
 const String htmlTail = r'''
 HTML TAIL: one .html file, inline <style>/<script>, semantic
@@ -289,7 +298,7 @@ monofile.net only; the `js` module is not available in pure-Python
 apps). Header uses leading "# Key: value" lines with the same keys;
 manifest on ONE comment line with ALL keys (exact types: ints bare,
 lists as lists):
-# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);"}]}}
+# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);"}]},"usage":"Increments the saved count and prints count=<n>. No arguments or input needed."}
 API (import monofile; all calls SYNCHRONOUS - never await):
 - rows = monofile.db.query(sql, params): SELECT returns a LIST OF
   DICTS; INSERT/UPDATE/DELETE returns a DICT {"affected": int}
@@ -355,6 +364,17 @@ API (import monofile; all calls SYNCHRONOUS - never await):
   nothing persists past the run unless the user saves or you store
   via monofile.db/monofile.kv. Persistent data goes through the
   bridge only; never claim a scratch file is saved permanently.
+- SELF-DESCRIBING CLI (required): handle --help/-h and the no-args
+  case FIRST, before any db/kv/net/ui/scratch access: print usage
+  and exit 0 with zero side effects (no bridge calls, no writes).
+  The usage text covers: every argument; the stdin format (or "no
+  input needed"); the seeded scratch filename when file-based; 2-3
+  copyable example commands; the output format; exit codes; and any
+  data/network side effects. Bad arguments: print "Error: ..." plus
+  a one-line usage hint to stderr and exit 2. Put the same summary
+  (at most 1200 characters, plain text) in the manifest "usage"
+  field so the host page shows it as the tool's help panel before
+  the first run.
 ''';
 
 const String _pythonExample = r'''
@@ -369,9 +389,20 @@ Python COMMENTS so the pasted file still parses:
 # Permissions: none
 # Network: deny
 # Changelog: 1.0 initial
-# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));"}]}}
+# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')));"}]},"usage":"Increments the saved count and prints count=<n>. No arguments or input needed."}
 import sys
 import monofile
+
+USAGE = ("count - increments the saved counter and prints it.\n"
+         "Usage: run with no arguments and no input.\n"
+         "Output: one line, count=<n>. Example: just press Run.")
+if len(sys.argv) > 1:
+    if sys.argv[1] in ("--help", "-h") and len(sys.argv) == 2:
+        print(USAGE)
+        raise SystemExit(0)
+    print(f"Error: unexpected argument {sys.argv[1]!r}", file=sys.stderr)
+    print(USAGE, file=sys.stderr)
+    raise SystemExit(2)
 try:
     rows = monofile.db.query("SELECT n FROM counts ORDER BY id DESC LIMIT 1")
     n = (rows[0]["n"] + 1) if rows else 1
@@ -382,17 +413,25 @@ except RuntimeError as e:
 print(f"count={n}")
 raise SystemExit(0)
 # CHECK parses: PASS
+# CHECK --help/no-args prints usage, exits 0, no side effects: PASS
 ''';
 
-const String _outputRulesPy = r'''
+const String _outputRulesPyHead = r'''
 OUTPUT RULES (strict)
 - Output ONLY the complete .py file. No prose before it, no fences.
 - After the file ends, print self-check lines as Python COMMENTS
   (`# CHECK <item>: PASS|FAIL`, one per item) so the pasted file
   still parses. If any item would FAIL, fix the file first.
-- If the request is ambiguous, ask at most 3 questions first
+''';
+
+const String _ambiguousBulletPy =
+    r'''- If the request is ambiguous, ask at most 3 questions first
   (lettered a/b/c), then build. Otherwise just build.
 ''';
+
+const String _outputRulesPy = '$_outputRulesPyHead$_ambiguousBulletPy';
+
+String _outputRulesPyFor(bool qna) => qna ? _outputRulesPyHead : _outputRulesPy;
 
 const String _headerPy = r'''
 1) HEADER: first lines, this exact block ("# Key: value"), accurate:
@@ -414,8 +453,11 @@ const String _manifestPySection = r'''
 (schema.version and each "to" bare ints - "1.0" parses 0 = NO tables;
 version/minHost dotted-numeric strings; lists for permissions/
 allowlist/migrations; host checks chain NUMBERING only: version =
-highest "to", exactly 1..N from 0):
-# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);"}]}}
+highest "to", exactly 1..N from 0). Add ONE more key for CLI tools:
+"usage" (plain text, at most 1200 chars: what it does, its
+arguments/input, its output shape) - the host page shows it as the
+help panel:
+# monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);"}]},"usage":"Increments the saved count and prints count=<n>. No arguments or input needed."}
 ''';
 
 const String _bridgePyRules = r'''
@@ -428,8 +470,8 @@ DNS names in network.allowlist (the LIST decides; "mode" ignored;
 empty = deny).
 ''';
 
-final String _pythonCore =
-    '$_outputRulesPy$_headerPy$_manifestPySection$_dataRules$_bridgePyRules';
+String _pythonCoreFor(bool qna) =>
+    '${_outputRulesPyFor(qna)}$_headerPy$_manifestPySection$_dataRules$_bridgePyRules';
 
 final String pythonTail = '$_pythonTailA$netRule$hostLimitsPy$_pythonExample';
 
@@ -711,6 +753,116 @@ const DesignTheme kPolishTheme = DesignTheme(
 
 /// Canned change request for the Builder "Optimize this app" tile.
 /// Rides the Improve machinery; behavior/data/hosts must not change.
+/// One guidebook entry for the Builder screen (rev17): helps the
+/// user pick the right builder for their situation. [actionId]
+/// matches the tile ids in prompt_kit_screen; null = cross-reference
+/// only (the action lives elsewhere, e.g. console-fix in the runner).
+class BuilderGuideEntry {
+  final String name;
+  final String pickBecause;
+  final String avoidWhen;
+  final String example;
+  final String? actionId;
+  const BuilderGuideEntry({
+    required this.name,
+    required this.pickBecause,
+    required this.avoidWhen,
+    required this.example,
+    this.actionId,
+  });
+}
+
+const List<BuilderGuideEntry> kBuilderGuide = [
+  BuilderGuideEntry(
+    name: 'New HTML app',
+    pickBecause:
+        'You need screens, buttons, forms or lists with saved data — '
+        'most everyday apps live here.',
+    avoidWhen:
+        'The main job is heavy calculation or processing files in '
+        'bulk; that belongs in Python.',
+    example: 'A job checklist where I save notes and tick items off.',
+    actionId: 'newHtml',
+  ),
+  BuilderGuideEntry(
+    name: 'New Python app',
+    pickBecause:
+        'Calculations, converters, CSV/text cleanup, or a simple '
+        'run-it-and-get-a-result tool.',
+    avoidWhen:
+        'You need a custom screen or layout, or one long task with '
+        'no progress for over 10 seconds.',
+    example: 'Clean up this price list and give me a finished file to save.',
+    actionId: 'newPython',
+  ),
+  BuilderGuideEntry(
+    name: 'New Hybrid app',
+    pickBecause:
+        'It needs an interactive page AND substantial Python '
+        'working-out behind it.',
+    avoidWhen:
+        'HTML or Python alone would do; expect a short wait while '
+        'Python loads on first use.',
+    example: 'A budget page where Python does the money calculations.',
+    actionId: 'newHybrid',
+  ),
+  BuilderGuideEntry(
+    name: 'Convert a file to Monofile',
+    pickBecause:
+        'You already have a complete HTML, Python or hybrid file '
+        'from somewhere else.',
+    avoidWhen:
+        'You only have an idea (use New instead), or you expect old '
+        'saved data or servers to carry over — converted apps '
+        'start with an empty database.',
+    example: 'Turn this single-file to-do page into a Monofile app.',
+    actionId: 'convert',
+  ),
+  BuilderGuideEntry(
+    name: 'Improve this app',
+    pickBecause:
+        'An installed app needs a new feature, a fix, or a '
+        'behaviour change — its saved data is preserved.',
+    avoidWhen:
+        'Nothing is installed yet, or the request is only speed '
+        'or appearance (use Optimize / Restyle).',
+    example: 'Add search and due dates, but keep my existing items.',
+    actionId: 'improve',
+  ),
+  BuilderGuideEntry(
+    name: 'Optimize this app',
+    pickBecause:
+        'It works, but it is slow, freezes, or handles long lists '
+        'badly. Behaviour and data stay exactly the same.',
+    avoidWhen: 'You want anything new or different.',
+    example: 'Make my 1,000-item list load faster.',
+    actionId: 'optimize',
+  ),
+  BuilderGuideEntry(
+    name: 'Restyle design',
+    pickBecause:
+        'An HTML or hybrid app works but looks messy or is hard '
+        'to read. Behaviour and data stay the same.',
+    avoidWhen:
+        'It is a Python app (no page to restyle), or you also want '
+        'behaviour changes (use Improve).',
+    example: 'Keep everything, but use bigger text and a navy-and-white look.',
+    actionId: 'restyle',
+  ),
+  BuilderGuideEntry(
+    name: 'Fix from the console log',
+    pickBecause:
+        'The app errors or crashes and you can open its Console '
+        'inside the app — the log explains what happened.',
+    avoidWhen:
+        'There is no error and you simply want a new feature — '
+        'use Improve this app.',
+    example:
+        'Open the app, tap Console, then “Copy for AI” — new chat '
+        'if the AI has never seen this app, same chat if it built it.',
+  ),
+];
+
 const String kOptimizeChangeRequest = r'''
 Optimize this app without changing any feature, behaviour, saved data, hosts or permissions - speed and reliability only. Chunk long work into steps with awaits/bridge calls between batches so no Python/hybrid run is idle 10 seconds (yield via monofile.db/kv/net every few seconds). Use monofile.db.executemany and monofile.transaction() for bulk Python writes. Replace unbounded SELECTs with LIMIT/OFFSET paging, fetch only needed columns, and add indexes only via an appended migration. Eliminate N+1 bridge calls: no per-row db.query, kv get/set, net.post or py.call inside loops - join or batch into one query, or fetch once and map in memory. Keep parameterized SQL, re-query after writes, and loading/empty/error states. Preserve all rows; bump App-Version and changelog. In CHECK notes, list each optimization and trade-off.
 ''';
@@ -750,16 +902,89 @@ String _designBlock(String designTheme) {
       : '\n\nDESIGN THEME - apply within the INTERFACE rules above:\n$t';
 }
 
-String variantNewHtml({String idea = '', String designTheme = ''}) =>
-    '$builderCore\n$htmlTail${_designBlock(designTheme)}\n[$promptVersionStamp]${_ideaEnding(idea)}';
+/// QnA mode (rev17): the external AI first judges feasibility in
+/// Monofile and asks a few multiple-choice questions with marked
+/// defaults, then STOPS. Placement is after core+tail+design, before
+/// the stamp + user slot, so the slot stays last; the "ask at most 3
+/// questions" bullet is suppressed while qna is on (it contradicts
+/// STOP). ~180 words; counted in the variant word budget.
+const String qnaBlockNew = r'''
+QNA MODE - OVERRIDES "output only the file" for this FIRST reply only.
+1) FEASIBILITY FIRST (at most 60 words): begin exactly "Verdict:
+Buildable / Buildable with this change / Not buildable in Monofile:"
+then state only the Monofile constraints affecting THIS idea (single
+offline file; data only in the per-app bridge database, never
+localStorage/files as app data; no server, background work or sync;
+network only to declared bare https hosts, no remote scripts/styles;
+Python: stdlib only, no pip/sockets/threads/subprocess; the only
+permission is notifications) and, if needed, the workable reshaped
+version. No platform tour, no host internals.
+2) QUESTIONS (only unsettled ones, at most 4): format each as
+"Q1 - <question>? a) <option> b) <option> c) <option> Recommended:
+<letter> - <under 8 words why>". One recommendation per question; if
+none is safe write "No safe default - please choose". Ask only where
+the answer changes purpose, who uses it, what data is saved, the
+first screen/main flow, or the look (HTML/hybrid only; pure-Python
+windows are host-rendered). Recommend the feasible, least-permission,
+offline, simplest-schema option.
+3) YOUR NOTES: invite replies like "Q1=b Q2=defaults" plus free-text
+comments. STOP after step 3: no code, no file, no CHECK lines. Wait
+for the answers. Next turn build normally, using the stated defaults
+for unanswered questions, and say which defaults you used.
+THE IDEA BELOW IS WHAT STEPS 1-2 ARE ABOUT, NOT ANSWERS TO THEM:
+''';
+
+/// Improve-flavour QnA: the feasibility question is whether the
+/// change can be made without losing existing saved data.
+const String qnaBlockImprove = r'''
+QNA MODE - OVERRIDES "output the updated file" for this FIRST reply
+only.
+1) FEASIBILITY FIRST (at most 60 words): begin exactly "Verdict:
+Buildable / Buildable with this change / Not buildable in Monofile:"
+then state only what this change touches in Monofile terms (single
+offline file; existing data must survive - schema changes only by
+appending a migration; bridge database only, no localStorage/files;
+no server/sync; network only to declared bare https hosts; Python:
+stdlib only) and, if needed, the workable reshaped change. No
+platform tour, no host internals.
+2) QUESTIONS (only unsettled ones, at most 4): format each as
+"Q1 - <question>? a) <option> b) <option> c) <option> Recommended:
+<letter> - <under 8 words why>". One recommendation per question; if
+none is safe write "No safe default - please choose". Ask only where
+the answer changes what the change does for the user, what happens
+to existing saved data, or the first screen/flow. Recommend the
+option that preserves existing data with the smallest change.
+3) YOUR NOTES: invite replies like "Q1=b Q2=defaults" plus free-text
+comments. STOP after step 3: no code, no file, no CHECK lines. Wait
+for the answers. Next turn apply the change normally, using the
+stated defaults for unanswered questions, and say which defaults
+you used.
+THE CHANGE REQUEST BELOW IS WHAT STEPS 1-2 ARE ABOUT, NOT ANSWERS
+TO THEM:
+''';
+
+String variantNewHtml({
+  String idea = '',
+  String designTheme = '',
+  bool qna = false,
+}) =>
+    '${_builderCore(qna: qna)}\n$htmlTail${_designBlock(designTheme)}${qna ? '\n\n$qnaBlockNew' : ''}\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
 /// designTheme is accepted for a uniform callback type and IGNORED:
 /// pure-Python UI is host-rendered with no page styling (lens 3 DT-03).
-String variantNewPython({String idea = '', String designTheme = ''}) =>
-    '$_pythonCore$pythonTail\n[$promptVersionStamp]${_ideaEnding(idea)}';
+String variantNewPython({
+  String idea = '',
+  String designTheme = '',
+  bool qna = false,
+}) =>
+    '${_pythonCoreFor(qna)}$pythonTail${qna ? '\n\n$qnaBlockNew' : ''}\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
-String variantHybrid({String idea = '', String designTheme = ''}) =>
-    '$builderCore\n$htmlTail\n$hybridTail${_designBlock(designTheme)}\n[$promptVersionStamp]${_ideaEnding(idea)}';
+String variantHybrid({
+  String idea = '',
+  String designTheme = '',
+  bool qna = false,
+}) =>
+    '${_builderCore(qna: qna)}\n$htmlTail\n$hybridTail${_designBlock(designTheme)}${qna ? '\n\n$qnaBlockNew' : ''}\n[$promptVersionStamp]${_ideaEnding(idea)}';
 
 String buildImprovePrompt({
   required String code,
@@ -771,6 +996,7 @@ String buildImprovePrompt({
   String changeRequest = '',
   String runtime = 'html',
   String designTheme = '',
+  bool qna = false,
 }) {
   final reminder = runtime == 'python' ? bridgeReminderPy : bridgeReminder;
   final designFrag = (runtime == 'python'
@@ -780,6 +1006,9 @@ String buildImprovePrompt({
     ..writeln(improveTail)
     ..writeln(reminder)
     ..writeln(selfCheckList);
+  if (qna) {
+    buf.writeln(qnaBlockImprove);
+  }
   if (designFrag.isNotEmpty) {
     buf.writeln(
       'DESIGN THEME (user-chosen restyle; keep behaviour, data and '
@@ -894,7 +1123,11 @@ String _manifestTemplateFor(AppFormat format) => switch (format) {
 /// never invented), then the source file, ending with the user's
 /// conversion-notes slot (standard format: every copied prompt ends
 /// with the user's description).
-String buildConverterPrompt({required String sourceCode, String notes = ''}) {
+String buildConverterPrompt({
+  required String sourceCode,
+  String notes = '',
+  bool qna = false,
+}) {
   final trimmed = sourceCode.trim();
   final format = trimmed.isEmpty ? AppFormat.html : detectFormat(trimmed);
   final tail = switch (format) {
@@ -911,6 +1144,7 @@ String buildConverterPrompt({required String sourceCode, String notes = ''}) {
       'MANIFEST TEMPLATE:\n${_manifestTemplateFor(format)}\n'
       '$tail\n'
       '$selfCheckList\n'
+      '${qna ? '$qnaBlockNew\n' : ''}'
       'SOURCE FILE:\n$sourceBlock\n'
       '[$promptVersionStamp]'
       '${_slotEnding('WHAT TO CONVERT / NOTES: instructions and the source file end above. Below, the user adds conversion notes:', '<describe anything to preserve or change, or leave the conversion faithful to the source>', notes)}';

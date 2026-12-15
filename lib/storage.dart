@@ -133,6 +133,20 @@ class MonofileStore {
     } catch (_) {}
   }
 
+  Future<void> setLibraryGrid(bool v) async {
+    prefs = prefs.copyWith(libraryGrid: v);
+    try {
+      await _enqueuePrefsSave();
+    } catch (_) {}
+  }
+
+  Future<void> setQnaMode(bool v) async {
+    prefs = prefs.copyWith(qnaMode: v);
+    try {
+      await _enqueuePrefsSave();
+    } catch (_) {}
+  }
+
   Future<void> setThemeMode(ThemeMode mode) async {
     prefs = prefs.copyWith(themeMode: mode);
     themeModeNotifier.value = mode;
