@@ -649,3 +649,34 @@ Signed arm64 VC 4021 on TECNO KL6, fingerprint unchanged.
   (4020 keys were memory-only and are gone).
 - Gates: flutter analyze clean; flutter test 135/135 at commit.
   Next test build starts at 4022.
+
+## Addendum 2026-12-15 (live DeepSeek thinking-on run + general smoke, VC 4022)
+
+Oracle entered a real DeepSeek key on device (saved by the new
+Keystore Remember path; loaded masked on dialog open, shot 198).
+Signed arm64 VC 4022 (next test build 4023).
+
+- First live attempt on VC 4021 (thinking on, 9999 max tokens)
+  returned an empty answer after about a minute: reasoning
+  consumed the output budget. Device-caught defect, fixed in
+  a9a3d88: length finishes stop with raise-max-tokens guidance,
+  empty replies continue as repair rounds, dialog warns when
+  thinking is on below 16384 max tokens. Regression tests added.
+- Retry on VC 4022 with max tokens raised to 16384 for this run:
+  preview showed thinking and reasoning_effort extra settings
+  (shot 202), generation passed host checks in 1 attempt
+  (shot 203), installed deny-all as Habits v1.0.0 (shot 204).
+- Generated-app defect found by exercise: adding a habit cleared
+  the input but no row appeared, including after page reload;
+  console clean with no bridge errors (shots 205 to 209). The
+  host pipeline (generate, verify, install, run) worked; the
+  model's Add logic does not persist visibly. This is the class
+  of first-try failure AC-2 measures; recorded honestly, not a
+  host bridge failure.
+- General smoke: Counter + Post opens with saved count 24 and
+  remote post content intact (shot 210); Settings opens and
+  backs out cleanly; library, search, and navigation normal.
+- Gates: flutter analyze clean; flutter test 137/137 at fix
+  commit. Bacolod Daily Weather (earlier thinking-off run) and
+  Habits (thinking-on run) both remain in the library as
+  evidence; neither was deleted by this test.
