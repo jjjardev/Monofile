@@ -373,3 +373,51 @@ Findings (minor, not fixed in this round):
 - Builder tile copy still says first Python opening takes ~10 s;
   with D104 preload the load now happens in the background during
   setup, so the copy slightly understates the improvement.
+
+## Addendum 2026-12-15 (batch-2 device acceptance, uitap, TECNO KL6)
+
+Signed arm64 builds (build-numbers 4011-4013) installed with
+`adb install -r` over the published v1.3.1/v1.4.0 installs; library
+data intact throughout. Evidence shots 86-113 + batch2.log in the
+operator evidence dir:
+
+- Library grid: SearchBar toggle switches list<->grid (persisted);
+  grid cards show real thumbnails, name, version/format, per-card
+  menu. Settings "Library display" segmented control mirrors it.
+- Pin-to-top: Focus Board pinned via its menu jumped to first with
+  a "Pinned ·" subtitle cue in both views; unpinned after the test
+  (user state restored).
+- Menu discoverability: export entries carry outcome subtitles;
+  "Duplicate in library" and "Copy app code" present; long-press
+  opens the same menu anchored at the tile.
+- Settings: Library display section works; "Send feedback" opens
+  the share sheet (prefilled text only) and cancels cleanly.
+- Builder guidebook: all 8 cards render under "Which builder should
+  I pick?"; expanding "Improve this app" shows Avoid-when, Example,
+  and a working Start button.
+- QnA mode: New HTML setup dialog toggle ON (persisted pref) ->
+  Create prompt -> preview contains the full QnA protocol
+  (FEASIBILITY FIRST / Verdict / STOP / defaults) with the user's
+  idea as the final slot (1364 words). Toggled back off after.
+- Python CLI page (D105): "How to use this tool" panel (generic
+  Monofile CLI rules for Hash Chain, which declares no manifest
+  usage), argv quoting hint, Run --help button sets argv and runs
+  (output begins with the `$ --help` run-header echo; exit 0 in
+  0.3 s on the warmed runtime), Copy output copies the full buffer
+  via the new py.copyText bridge ("Output copied to clipboard.").
+- Runner Improve: "Improve Focus Board" AppBar action opens the
+  Improve dialog over the running app; Cancel leaves the runner
+  untouched.
+- App details export group: Duplicate / Code only / With data /
+  Encrypted backup buttons dispatch the existing flows (With data
+  verified to the share sheet, cancelled).
+- Bug found and fixed in this round (device-caught): the first
+  batch-2 build shipped a CLI page whose inserted JS referenced
+  #usage/#helpbtn/#copyout elements the HTML never emitted (silent
+  anchor miss), and its help strings carried single-backslash \n
+  escapes that became literal newlines in the served JS
+  (SyntaxError, page stuck at "Loading tool..."). Fixed in
+  60cc40b with a regression test pinning the element ids and the
+  two-char escapes; re-verified on device (this addendum).
+- Cleanup: pin removed, grid restored to list, QnA restored off,
+  no sandbox apps created this round beyond the pre-existing ones.
