@@ -753,6 +753,22 @@ void main() {
       expect(bare.toJson().containsKey('usage'), isFalse);
     });
 
+    test('rev17: CLI host page carries help panel + actions (regression)', () {
+      // Device round caught a silent anchor miss: JS referenced
+      // #usage/#helpbtn/#copyout elements the HTML never emitted,
+      // killing the page script on load ('Loading tool...' forever).
+      final page = pythonHostPage('Tool');
+      expect(page, contains('id="howto"'));
+      expect(page, contains('How to use this tool'));
+      expect(page, contains('id="usage"'));
+      expect(page, contains('id="helpbtn"'));
+      expect(page, contains('id="copyout"'));
+      expect(page, contains('MANIFEST_USAGE'));
+      final withUsage = pythonHostPage('Tool', usage: 'does <b>things</b>');
+      expect(withUsage, contains('\\u003cb>things'));
+      expect(withUsage, isNot(contains('<b>things</b>')));
+    });
+
     test('rev17: builder guidebook entries are complete', () {
       expect(kBuilderGuide.length, 8);
       final ids = <String>{};

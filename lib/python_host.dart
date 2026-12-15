@@ -491,17 +491,21 @@ summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:
 </style></head><body>
 <h1>$title</h1>
 <p>Run this Python tool. Arguments and input below; output appears here. Your data stays in this app's private database.</p>
+<details id="howto"><summary>How to use this tool</summary><pre id="usage">Loading help...</pre></details>
 <label for="argv">Arguments (e.g. --upper)</label>
 <input id="argv" type="text" placeholder="--flag value">
+<p class="hint">Split on spaces; quotes ('...' or "...") group values with spaces. There is no shell: no pipes or redirects, and a backslash eats the next character.</p>
 <label for="stdin">Input text</label>
 <textarea id="stdin" placeholder="Text fed to the tool's stdin…"></textarea>
 <button id="pick" type="button">Choose input file instead</button>
+<button id="helpbtn" type="button">Run --help</button>
 <button id="run" class="primary" disabled>Run</button>
 <p id="status" aria-live="polite">Loading tool…</p>
 <div id="ui"></div>
 <label>Output</label>
 <pre id="out" aria-live="polite"></pre>
 <button id="save" disabled>Save output as file</button>
+<button id="copyout" disabled>Copy output</button>
 <div id="files"></div>
 <script>
 (function(){
