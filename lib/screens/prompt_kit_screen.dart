@@ -305,6 +305,7 @@ Future<void> showAgentCreationFlow(
   Future<(List<String>, List<String>)> Function(String code)? verifyOverride,
   Future<void> Function(String code)? installOverride,
   String applyLabel = 'Install app',
+  String createLabel = 'Create app',
   AppMeta? targetApp,
   Future<AgentResult> Function(
     Future<bool> Function(AgentRequest request) confirmSend,
@@ -679,7 +680,7 @@ Future<void> showAgentCreationFlow(
                     if (ctx.mounted) Navigator.pop(ctx, true);
                   }
                 : null,
-            child: const Text('Create app'),
+            child: Text(createLabel),
           ),
         ],
       ),
@@ -980,11 +981,12 @@ Future<void> showAgentResultDialog(
               );
               return;
             }
-            if (installOverride != null) {
-              // Console Fix install already popped to the library
-              // root inside the override; popping again is a no-op.
-              return;
-            }
+            // Pop to the library root after every successful apply.
+            // Console Fix's override already popped there (this
+            // dialog's context is then unmounted and this is
+            // skipped); Improve's override only applies, so it
+            // pops here. Device-caught on VC4026: without this the
+            // dialog stayed open with Update still tappable.
             if (ctx.mounted) {
               Navigator.of(ctx).popUntil((r) => r.isFirst);
             }
@@ -2783,6 +2785,7 @@ Future<void> showImproveFlow(
         }
       },
       applyLabel: 'Update app',
+      createLabel: 'Improve app',
       targetApp: app,
       onCopyPromptInstead: () async {
         if (!context.mounted) return;

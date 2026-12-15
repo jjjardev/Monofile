@@ -1484,6 +1484,7 @@ class _RunnerScreenState extends State<RunnerScreen>
           );
         },
         applyLabel: 'Update app',
+        createLabel: 'Create fix',
         targetApp: app,
         previewWarningLine: frozenTruncated
             ? 'Log truncated: only the most recent 500 lines are included; earlier lines were dropped. $frozenCount log lines included'
