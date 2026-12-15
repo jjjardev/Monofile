@@ -623,3 +623,29 @@ Authentication Fails with our key masked (shot 190). No app
 installed. A live success run still needs a real DeepSeek key
 typed on the device by the Oracle. Gates: analyze clean,
 flutter test 129/129 incl. preset and extraBody threading tests.
+
+## Addendum 2026-12-15 (configurable API config + Keystore, VC 4021)
+
+First 4021 build attempt was lost to a host OOM (server restart);
+rebuilt alone with the Gradle heap cap, daemons stopped after.
+Signed arm64 VC 4021 on TECNO KL6, fingerprint unchanged.
+
+- Config dialog: opens on DeepSeek preset, model deepseek-flash,
+  thinking switch on with high effort, max tokens 8192, timeout
+  180 seconds (default), DeepSeek model helper text (shot 193).
+- Payload preview: bogus key plus idea submitted, preview sheet
+  showed destination https://api.deepseek.com, model, Attempt 1
+  of 3, hidden Bearer header, extra settings thinking and
+  reasoning_effort, exact message counts (shot 194). Send reached
+  api.deepseek.com and returned the catalog HTTP 401 message with
+  no provider body echo (shot 195).
+- Key persistence: reopening the dialog showed the saved key as
+  masked dots (shot 196). Forget saved key cleared the field and
+  it stayed empty after reopen, proving the Keystore delete
+  (shot 197). Earlier real-key success (Bacolod Daily Weather,
+  thinking disabled build) stands from the VC 4020 addendum;
+  thinking-on quality is unmeasured until a real-key run on this
+  build, which needs the Oracle's key typed on device again
+  (4020 keys were memory-only and are gone).
+- Gates: flutter analyze clean; flutter test 135/135 at commit.
+  Next test build starts at 4022.
