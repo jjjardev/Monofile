@@ -565,7 +565,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                         title: const Text('QnA first'),
                         subtitle: Text(
                           route == _NewAppRoute.agent
-                              ? 'QnA first works only with the copy-prompt route. On-phone conversion builds straight away.'
+                              ? 'Questions work only with the copy-prompt route. On-phone conversion builds straight away.'
                               : 'The AI first checks whether this file can be converted to Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of converting straight away.',
                         ),
                         value: qnaOn,
