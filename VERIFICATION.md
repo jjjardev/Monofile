@@ -700,3 +700,73 @@ Signed arm64 VC 4024 on TECNO KL6 (next test build 4025).
   agent success on this build not re-run (prior thinking-on
   success on VC 4022 stands; Convert success paths are covered
   by service tests, device gate behavior verified here).
+
+## Addendum 2026-12-15 (Improve + Console Fix agent routes, VC 4026)
+
+Signed arm64 VC 4026 on TECNO KL6 (4025 first; 4026 adds the
+autofocus fix below). Shots 216 to 247 in
+/tmp/opencode/monofile-evidence/ (wave-a.log). Assessment only
+per Oracle instruction: no new fixes beyond the autofocus item
+this round.
+
+- DEFECT found on VC 4025 and fixed in VC 4026: the Improve
+  dialog autofocused its change field, scrolling the route
+  selector out of view on open (shot 218). Same defect class
+  as the earlier _newApp fix. Autofocus removed; polish guard
+  test pins zero autofocus before the Change label inside
+  showImproveFlow. On VC 4026 the selector is visible on open
+  with Copy prompt default (shot 220). flutter test 148/148.
+- Improve agent route, live end to end: switching to
+  Improve with AI here hides QnA, design picker, and sample
+  rows, and disables the primary until text is entered
+  (shot 221). Change request asked to fix the Habits Add
+  flow (shot 222). Agent dialog carried DeepSeek,
+  deepseek-flash, thinking on at high effort, 16384 max
+  tokens, 600s timeout, and the Keystore key masked
+  (shot 223). Payload preview: api.deepseek.com, Attempt 1
+  of 3, Bearer REDACTED, thinking plus reasoning_effort,
+  10563 characters (shot 224). Checks passed in 1 attempt;
+  notes describe bridge write plus re-render, no schema
+  change (shot 225). Below the notes fold: What will change
+  with the data-preservation and deny-all lines, plus the
+  scoped-checks text (shot 226).
+- Update applied: library card shows Habits v1.0.1
+  (shot 231). On the updated code the Add flow now persists:
+  Meditate added (shot 233) and still listed after page
+  reload (shot 234). Earlier same-session empty result
+  (shot 230) was the runner still holding pre-update code
+  in memory before its reload settled; from-library reopen
+  confirmed the fix. The original generated-app defect is
+  closed by the agent-improved file, with data preserved.
+- DEFECT found, not fixed this round (assessment scope):
+  after a successful Update through the Improve install
+  override, the result dialog stays open with Update app
+  still tappable (shot 227); the user must tap Cancel.
+  A second tap would re-apply the same upgrade. Console
+  Fix is unaffected because its override pops to the
+  library itself. Proposed fix: after override success in
+  showAgentResultDialog, pop to root when the dialog
+  context is still mounted (Console context is unmounted
+  by then, so it stays safe), plus a widget test.
+- Console Fix presence: HTML app (Habits) console sheet
+  shows Fix with AI here below the copy buttons (shot 235).
+  Its dialog states file plus prompt plus full log go to
+  the provider and checks run before update (shot 236).
+  Cancel dismisses and leaves the app running with data
+  intact (shot 238). Python app (Hash Chain) console sheet
+  has no Fix button; copy buttons unchanged (shot 239,
+  button count 0 in dump).
+- Extracted shell regressions checked on VC 4026: New HTML
+  dialog route selector opens, agent switch works, cancel
+  clean (shots 241, 242). Convert dialog opens source-first
+  with Create prompt disabled until source exists, as on
+  VC 4024 (shots 243 to 245); live Convert success still
+  rests on the VC 4024 device checks plus service tests.
+- Smoke: Counter + Post opens with saved count 24 and post
+  content intact (shot 247). Library and navigation normal.
+- Not run this round: live Console Fix generation to
+  update (cancel path only on device; prompt assembly and
+  apply covered by unit tests plus the live Improve run
+  through the same shell); Improve from the Builder list
+  entry (same dialog function; runner entry tested live);
+  Python and Hybrid agent execution (gated by design).
