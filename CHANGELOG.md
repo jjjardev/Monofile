@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-15
+
+Feature batch (design-swarm lenses, device-verified on TECNO KL6):
+Visual Git version history, Builder design themes, encrypted
+backups, community example-apps browse, onboarding, settings, and
+app management. No Pro gating in this build (D101/D102 flag the
+D88 interaction for the Stage-9 billing round).
+
+### Added
+- Visual Git: every install/upgrade/rollback/duplicate records a
+  history node (code + verified DB snapshot + JSON commit point);
+  restore appends a new node copied from the target, never deleting
+  newer versions; 30 nodes / 96 MiB retention per app; legacy
+  preupgrade snapshots bootstrap genesis nodes at first launch
+- Duplicate app: separate copy via verified snapshot -> embedded
+  restore, re-consented permissions/hosts, tags copied
+- Encrypted backup (.monofile.bak): PBKDF2-HMAC-SHA256 600k +
+  AES-256-GCM envelope with header AAD; unlock-then-intake restore
+  with wrong-password retry; delete flow offers backup-first
+- Community store: fixed-host browse of jjjardev/monofile-apps
+  (pinned GitHub fetches, blob SHA-1 verified) handing off to the
+  standard confirm/intake flow; no payments, nothing auto-installs
+- Onboarding: 5-page welcome guide on first launch + replay from
+  Settings (read-only)
+- Settings screen (gear): Appearance (system/light/dark persisted),
+  Builder (design theme, custom prompts), About
+- Builder design themes: 16 presets (retro internet to minimalism)
+  plus user custom prompts feeding the design block in New prompts;
+  Optimize/Restyle flows
+- App details (identity + async storage sizes), display-name rename
+- Pyodide cold-start warmup: CLI page preloads the runtime in the
+  background and the runner prefetches the verified assets
+  (warmed runs ~0.1-0.6 s vs 9.55 s fresh-boot baseline)
+
+
 ## [1.3.1] - 2026-12-14
 
 Prompt-coherence round: an 8-agent swarm audited every Builder
