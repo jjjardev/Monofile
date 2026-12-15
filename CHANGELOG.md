@@ -2,23 +2,57 @@
 
 ## [Unreleased]
 
-Polish round (D106, no version bump, no APK this round): removed em
-dashes and AI-slop phrasing from app strings, Builder prompts, and
-public docs (POLISH.md rules); completed dialog inset caps and
-accessibility labels; fixed Android backup rules to exclude the root
-domain where app data lives and turned Auto Backup off; added
-PRIVACY.md and STORE_LISTING.md drafts and TRADEMARK_RESEARCH.md
-(name collision with a live Monofile product; production name gate
-stands, OQ-3). No behavior changes beyond text, dialog sizing, and
-the backup rules.
+## [1.6.0] - 2026-12-15
 
-- Agent prototype (Unreleased, D108/D110/D111): create-with-AI
-  dialog for New HTML with DeepSeek as the intended default preset
-  (deepseek-flash, thinking configurable with defaults on/high),
-  Keystore-encrypted saved keys in the prototype, host verification
-  with repair rounds. One real-key device run on 2026-12-15 created
-  an app. Move bundle, home-screen shortcuts, per-app notifications,
-  and trust scan rows also land in this unreleased set.
+Bring-your-own-key agent routes, encrypted library move bundle,
+home-screen presence, trust scan rows, and the D106 polish round.
+Copy-paste remains the default route in every dialog. Not yet on
+Google Play: name clearance (OQ-3), Play closed testing, and the
+one-time Pro billing (D88) remain launch gates; the production
+name is decided (EntireFile, D107) with the rename itself
+deferred to launch.
+
+### Added
+- Agent routes (D108, D110/D111/D112): New, Convert, Improve, and
+  Console Fix dialogs offer Create/Improve/Fix with AI here beside
+  the copy-prompt default. OpenAI-compatible transport with
+  configurable base URL, model, thinking mode and effort, token
+  budget, and timeout (DeepSeek preset: deepseek-flash, thinking
+  on/high by default). Payload preview before every send,
+  Keystore-encrypted saved keys (Remember opt-out, Forget),
+  host verification with up to 2 repair rounds, snapshot-copy
+  dry-runs for updates, row and settings preservation compares,
+  and deny-all permission starts on agent installs and updates.
+  Console Fix sends the full console log (frozen at confirm;
+  HTML apps only) and closes the runner before applying.
+- Move bundle (rev2): encrypted whole-library `.monofilelib`
+  export and import (streaming AES-GCM, password-protected) with
+  a plan sheet (new / replace / fork); imported permissions
+  arrive as proposals to confirm.
+- Presence (rev5): pinned home-screen shortcuts routed by intent
+  (cold and warm), per-app notification channels, and an
+  Add to home screen library action.
+- Trust scan (rev7): install and upgrade confirms show declared
+  versus found hosts, remote scripts, built SQL, undeclared
+  notifications, and destructive migrations. Community catalog
+  fetches are pinned to a reviewed commit
+  (8ac4be8f93a8f2ec716617f7b85df2577bf94e79).
+- Polish round (D106): plain-language pass over app strings,
+  Builder prompts, and public docs (POLISH.md rules); dialog
+  inset caps and accessibility labels completed; PRIVACY.md and
+  STORE_LISTING.md drafts; TRADEMARK_RESEARCH.md and
+  NAME_RESEARCH.md (production name EntireFile picked, rename
+  deferred to launch, D107).
+
+### Changed
+- Android backup rules now exclude the root domain where app
+  data lives, and Auto Backup is off.
+
+### Removed
+- Template-first creation and the spoken wizard (D109): preset
+  templates, their cards and picker, Listen buttons, read-aloud,
+  and the text-to-speech engine are gone; New dialogs start from
+  your idea, and Convert/Improve cover the old paths.
 
 ## [1.5.0] - 2026-12-15
 

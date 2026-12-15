@@ -143,10 +143,14 @@ it): `storePassword`, `keyPassword`, `keyAlias`, `storeFile`.
 
 Verified on a real device (TECNO KL6, Android 14): HTML, Python
 CLI/UI, and hybrid apps all run offline with private databases and safe
-upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.5.0);
-v1.5.0 adds guided Python CLI with embedded help, Builder guidebook +
-QnA mode, library grid/pin, runner Improve action, and export
-discoverability, on top of v1.4.0's feature batch
+upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.6.0);
+v1.6.0 adds the optional bring-your-own-key agent routes (New, Convert,
+Improve, and Console Fix; copy-paste stays the default everywhere),
+an encrypted whole-library move bundle, home-screen shortcuts with
+per-app notifications, and trust scan rows on the install confirm,
+on top of v1.5.0's guided Python CLI with embedded help, Builder
+guidebook + QnA mode, library grid/pin, runner Improve action, and
+export discoverability, and v1.4.0's feature batch
 (Visual Git version history, Builder design themes, encrypted
 backups, community example-apps browse, onboarding, settings, app
 management, Pyodide preload warmup) and v1.3.1's hardening and
@@ -156,20 +160,22 @@ on Google Play: name clearance (OQ-3), Play closed testing, and the
 one-time Pro billing (D88) are the remaining launch gates. See
 [`VERIFICATION.md`](VERIFICATION.md) for the acceptance record.
 
-Prototype note (Unreleased, not in tagged releases v1.0.0 to v1.5.0,
-D111): the Builder screen prototype card opens a create-with-AI
-dialog for New HTML only (D108, D110 as qualified by D111). The
-dialog is intended to open on the DeepSeek preset (deepseek-flash,
+Agent note (v1.6.0, D108 with D110/D111/D112): every Builder flow
+offers an optional Create with AI here /
+Improve with AI here route beside the copy-prompt default. You
+bring your own provider key (DeepSeek preset: deepseek-flash,
 thinking configurable with defaults on/high; API docs checked
-2026-12-15). One real-key run on the TECNO KL6 on 2026-12-15 created
-Bacolod Daily Weather v1.0.0, passed host checks, and installed
-deny-all. Keystore persistence is wired in the prototype
-(encrypted ciphertext, Remember opt-out, Forget) and is not yet a
-production storage claim. Agent flows beyond New HTML are not
-built. Production use stays gated on the Play policy re-run, the
-Data safety update, EntireFile trademark clearance, and a measured
-baseline, so no measured advantage over the copy-paste flow is
-claimed yet.
+2026-12-15); keys are encrypted in the Android Keystore
+(Remember opt-out, Forget), sent only to the provider you choose,
+and shown to you in a payload preview before every send. The host
+verifies and dry-runs each candidate, and agent installs and
+updates start with no permissions or network granted. Live runs
+on the TECNO KL6 created Bacolod Daily Weather v1.0.0 and Habits,
+and an agent Improve updated Habits to v1.0.1 with data preserved
+(same-day receipts in VERIFICATION.md). Production Play use stays
+gated on the Play policy re-run, the Data safety update,
+EntireFile trademark clearance, and a measured baseline, so no
+measured advantage over the copy-paste flow is claimed yet.
 
 ## Open loops
 

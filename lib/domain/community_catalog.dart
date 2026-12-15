@@ -17,8 +17,9 @@ const String kCommunityApiBase =
 /// Catalog pin (rev7): fetch by this ref instead of the mutable
 /// default branch. At release time, set it to the exact commit SHA
 /// of jjjardev/monofile-apps that was reviewed for that release
-/// (see RELEASE.md). Until then it tracks main for development.
-const String kCommunityCatalogRef = 'main';
+/// (see RELEASE.md). Pinned for 1.6.0 to monofile-apps main at
+/// 2026-12-13 (content unchanged since); bump per release.
+const String kCommunityCatalogRef = '8ac4be8f93a8f2ec716617f7b85df2577bf94e79';
 const String kCommunityRawBase =
     'https://raw.githubusercontent.com/jjjardev/monofile-apps/$kCommunityCatalogRef/apps';
 const String kCommunityRepoUrl = 'https://github.com/jjjardev/monofile-apps';

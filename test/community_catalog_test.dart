@@ -42,7 +42,7 @@ void main() {
       expect(communityAppsUrl(), startsWith('https://api.github.com/'));
       expect(
         communityFilesUrl('focus-board'),
-        contains('focus-board?ref=main'),
+        contains('focus-board?ref=$kCommunityCatalogRef'),
       );
       expect(
         communityRawUrl('focus-board', 'app.html'),
