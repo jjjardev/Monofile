@@ -56,6 +56,13 @@ void main() {
     expect(scan.hasBuiltSql, isTrue);
   });
 
+  test('quote-inside-quote concatenation is flagged (device case)', () {
+    const code =
+        '''monofile.db.query("SELECT * FROM items WHERE name = '" + name + "'");''';
+    final scan = scanForTrust(code: code, manifest: manifestWith());
+    expect(scan.hasBuiltSql, isTrue);
+  });
+
   test('python f-string SQL and percent formatting are flagged', () {
     const code = '''
       monofile.db.query(f"SELECT * FROM t WHERE name = '{name}'")

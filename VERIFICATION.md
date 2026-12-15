@@ -518,3 +518,49 @@ build-first implementation, no APK this round per Oracle instruction.
   added, 3 new guard tests). Device verification NOT run this round
   (no APK per Oracle instruction); dialog and semantics changes need
   a uitap pass before release.
+
+## Addendum 2026-12-15 (Wave A device test, VC 4016 and 4017)
+
+Signed arm64 test builds on TECNO KL6 (fingerprint unchanged
+429af197...747473), installed with adb install -r over VC 4015,
+data intact. Screenshots 163 to 180 and wave-a.log in
+/tmp/opencode/monofile-evidence/.
+
+- Rev7 trust rows: badapp.html (undeclared tracker host, built SQL)
+  picked through the batchtest folder trick. VC 4016 showed only
+  the host row: device-found false negative in the SQL matcher
+  (quote-inside-quote concatenation). Fixed to segment-based
+  matching with a regression test; VC 4017 confirm sheet shows
+  both rows (shots 165, 166). No code ran: cancelled at confirm.
+- Rev2 move receive: host-generated .monofilelib fixture (1 app,
+  password testmove123) pushed to the batchtest folder. Settings
+  Receive flow: plan sheet showed New app plus Asks for:
+  notifications (shot 167), confirm moved it, snackbar Moved 1 app
+  (shot 171). App opened and rendered its moved database row
+  moved-row-42 (shots 175, 176). Earlier receive attempts in this
+  session had ambiguous capture (snackbar missed, tile below the
+  grid fold); final verified state was exactly one Move Test app,
+  no duplicates.
+- Rev5 notifications: Move Test Notify button posted a heads-up
+  notification (shot 176). dumpsys notification shows channel
+  monofile_app_-501969852 named Move Test, notification id equal
+  to uuid hashCode -501969852, title MoveTest, text hello from
+  wave test. OS permission was already granted on this device.
+- Rev5 shortcuts: Add to home screen from the app menu raised the
+  launcher Add to Desktop prompt for Move Test (shot 177).
+  Shortcut placed on home screen (shot 178); tapping it opened
+  Move Test directly in the runner with data (shot 179).
+- Cleanup: Move Test deleted through the staged-delete flow,
+  purge waited out, cold relaunch search returns zero matches
+  (shot 180). batchtest folder emptied on device. Temporary host
+  fixture tests deleted, never committed.
+- Gates: flutter analyze clean; flutter test green (121 before
+  the segment fix, trust corpus now 9 tests). Debug/release
+  builds used VC 4016 and 4017 (4016 burned on the false-negative
+  build). Next test build starts at 4018.
+- Open loop (Oracle noted): README and docs screenshots are
+  stale relative to current UI; recapture deferred to a later
+  pass. Not yet device-verified: WorkManager host tasks and
+  widgets (not built), opt-in trial run (deferred slice),
+  create-move share-sheet completion (receive side verified;
+  create verified on host plus bundle format identical).

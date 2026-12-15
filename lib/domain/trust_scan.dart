@@ -66,17 +66,35 @@ final _remoteScriptPattern = RegExp(
   r'''<(?:script|link)\b[^>]*(?:src|href)\s*=\s*["']https?://''',
   caseSensitive: false,
 );
-final _builtSqlPatterns = <RegExp>[
-  // JS/Python string concatenation into a bridge call.
-  RegExp(r"""\bdb\.query\(\s*["'][^"']*["']\s*\+"""),
-  // JS template interpolation into a bridge call.
-  RegExp(r'''\bdb\.query\(\s*`[^`]*\$\{'''),
+// Built-SQL detection works on the text right after each
+// db.query( call, because SQL strings routinely contain the other
+// quote character inside (device-caught false negative, 2026-12-15:
+// "WHERE name = '" + name slipped a whole-string regex).
+final _queryCallPattern = RegExp(r'\bdb\.query\(');
+final _builtSqlSegmentPatterns = <RegExp>[
+  // Any quoted chunk followed by concatenation within the call head.
+  RegExp(r'''["'][^;]{0,160}?["']\s*\+'''),
+  // JS template interpolation.
+  RegExp(r'`[^`]{0,160}?\$\{'),
   // Python f-string as the SQL argument.
-  RegExp(r"""\bdb\.query\(\s*f["']"""),
-  // Python percent-formatting or str.format into the call.
-  RegExp(r'\bdb\.query\([^)]*%'),
-  RegExp(r'\bdb\.query\([^)]*\.format\('),
+  RegExp(r'''^\s*f["']'''),
+  // Python percent-formatting or str.format.
+  RegExp(r'%'),
+  RegExp(r'\.format\('),
 ];
+
+bool _hasBuiltSql(String code) {
+  for (final m in _queryCallPattern.allMatches(code)) {
+    final start = m.end;
+    final end = start + 200 > code.length ? code.length : start + 200;
+    final segment = code.substring(start, end);
+    if (_builtSqlSegmentPatterns.any((p) => p.hasMatch(segment))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 final _notifyPattern = RegExp(r'\bnotify\s*\(');
 final _obfuscationPatterns = <RegExp>[
   RegExp(r'\beval\s*\('),
@@ -109,7 +127,7 @@ TrustScan scanForTrust({required String code, Manifest? manifest}) {
     foundHosts: foundSorted,
     undeclaredHosts: undeclared,
     hasRemoteScript: _remoteScriptPattern.hasMatch(code),
-    hasBuiltSql: _builtSqlPatterns.any((p) => p.hasMatch(code)),
+    hasBuiltSql: _hasBuiltSql(code),
     notifyUndeclared:
         _notifyPattern.hasMatch(code) &&
         !(manifest?.declaredPermissions.contains('notifications') ?? false),

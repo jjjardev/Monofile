@@ -410,7 +410,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(item.entry.name),
-                        subtitle: Text('${item.actionLabel}. ${item.reason}.'),
+                        subtitle: Text(
+                          [
+                            '${item.actionLabel}. ${item.reason}.',
+                            if (item.entry.approvedPermissions.isNotEmpty)
+                              'Asks for: ${item.entry.approvedPermissions.join(', ')}',
+                            if (item.entry.approvedHosts.isNotEmpty)
+                              'Network: ${item.entry.approvedHosts.join(', ')}',
+                          ].join('\n'),
+                        ),
                       ),
                     const SizedBox(height: AppSpacing.md),
                     const Text(
