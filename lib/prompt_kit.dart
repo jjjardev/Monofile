@@ -289,92 +289,69 @@ render();
 ''';
 
 const String _pythonTailA = r'''
-PYTHON TAIL: one .py file. The core's HTML forms (§1 header comment,
-§2 script-tag manifest, §5 textContent, §6 interface) do NOT apply -
-use the #-comment forms below instead. Standard library ONLY (no
-pip; no subprocess/sockets/threads - those imports fail at runtime;
-no curses/TTY; urllib/ssl networking sockets do not work - use
-monofile.net only; the `js` module is not available in pure-Python
-apps). Header uses leading "# Key: value" lines with the same keys;
-manifest on ONE comment line with ALL keys (exact types: ints bare,
-lists as lists):
+PYTHON TAIL: one .py file. The core HTML forms (§1 header, §2 script
+manifest, §5 textContent, §6 interface) do NOT apply - use the
+#-forms below. Standard library ONLY (no pip; no subprocess/sockets/
+threads - they fail at runtime; no curses/TTY; urllib sockets fail -
+use monofile.net only; no `js` module in pure-Python apps). Header:
+leading "# Key: value" lines, same keys. Manifest: ONE comment line,
+ALL keys (ints bare, lists as lists):
 # monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);"}]},"usage":"Increments the saved count and prints count=<n>. No arguments or input needed."}
-API (import monofile; all calls SYNCHRONOUS - never await):
-- rows = monofile.db.query(sql, params): SELECT returns a LIST OF
-  DICTS; INSERT/UPDATE/DELETE returns a DICT {"affected": int}
-  (check result["affected"] - the dict is truthy even when 0).
-  params must be a list/tuple of positional ? values - never a
-  string (it would split into characters) or a dict. No last-insert-
-  id: re-query ORDER BY id DESC LIMIT 1. Same SQL rules/caps as the
-  JS bridge (§4): one statement, denials, 10,000-row read cap,
-  1 MB SQL/params limits. BLOB cells come back as
-  {"__blob_b64": "..."} dicts.
-- Batch writes: monofile.db.executemany(sql, list_of_param_lists) -
-  one atomic host transaction (cap 1000 sets, ≤1 MB total params),
-  returns {"affected": n}. Use it for imports instead of query loops.
-- Transactions: with monofile.transaction(): ... commits on clean
-  exit, rolls back on exception; monofile.kv rides the same
-  transaction. No nesting. A transaction idle >120s is rolled back
-  by the host. (Low-level db.begin()/commit()/rollback() exist;
-  prefer the context manager.)
-- monofile.kv.get(k), monofile.kv.set(k, v), monofile.kv.delete(k) -
-  call POSITIONALLY (parameter names are k/v). JSON values round-
-  trip transparently (set an object, get the object; strings stay
-  strings; missing -> None). Binary only as a base64 string value.
-  Key 1-1024 chars, encoded value ≤1 MB.
-- monofile.notify(title, body='') only if `notifications` is declared
-  AND approved AND OS-granted; it RAISES RuntimeError on denial
-  (also title ≤500/body ≤5000 chars, max 1/sec). Wrap in try/except.
-- There is NO monofile.pickFile()/exportText() in Python (JS-only):
-  input arrives via stdin / the seeded scratch file (below); output
-  via print() (host Save buttons) or scratch files. Never call them.
-- UI helpers (pure-Python apps only; they render host dialogs):
-  monofile.ui.text_input(label, initial='') -> str (blocks);
-  monofile.ui.button(label) -> True when tapped (blocks);
-  monofile.ui.slider(label, min, max, value) -> number (blocks;
-  pass value explicitly, default 50 may be out of your range);
-  monofile.ui.confirm(label) -> True when tapped;
-  monofile.ui.table(rows, columns=None) -> {"ok": True} DISPLAYS
-  and returns IMMEDIATELY (does not block; a following chart/dialog
-  replaces it - show one at a time); rows are lists of cells or
-  dicts. monofile.ui.chart(points) -> {"ok": True} immediately;
-  points = [[label, value], ...] or [{"label":..., "value":...}, ...]
-  (bare numbers render blank).
+API (import monofile; SYNCHRONOUS - never await):
+- db.query(sql, params): SELECT -> LIST OF DICTS; writes ->
+  {"affected": int} (check it - the dict is truthy even at 0).
+  params: list/tuple of ? values, never a string/dict. No
+  last-insert-id: re-query ORDER BY id DESC LIMIT 1. Same SQL
+  rules/caps as §4: one statement, 10,000-row read cap, 1 MB
+  SQL/params. BLOB cells: {"__blob_b64": "..."} dicts.
+- db.executemany(sql, list_of_param_lists): one atomic transaction
+  (1000 sets, ≤1 MB params) -> {"affected": n}. Use for imports,
+  not query loops.
+- with monofile.transaction(): commits on clean exit, rolls back on
+  exception; kv rides the same transaction. No nesting; idle >120s
+  rolls back. (db.begin()/commit()/rollback() exist; prefer the
+  context manager.)
+- kv.get(k)/kv.set(k, v)/kv.delete(k) POSITIONALLY (params named
+  k/v). JSON round-trips transparently; binary only as a base64
+  string value. Key ≤1024 chars, encoded value ≤1 MB.
+- notify(title, body='') only if notifications declared AND
+  approved AND granted; RAISES RuntimeError on denial (title ≤500,
+  body ≤5000, max 1/sec) - wrap in try/except.
+- NO monofile.pickFile()/exportText() in Python (JS-only):
+  input via stdin / the seeded scratch file; output via print()
+  (host Save buttons) or scratch files.
+- UI helpers (pure-Python only, host-rendered, blocking):
+  ui.text_input(label, initial='') -> str; ui.button(label) -> True
+  when tapped; ui.slider(label, min, max, value) -> number (pass
+  value explicitly; default 50 may be out of range); ui.confirm(
+  label) -> True/False. ui.table(rows, columns=None) and
+  ui.chart(points) display and return IMMEDIATELY (a following
+  dialog replaces them - one at a time); chart points are
+  [[label, value], ...] (bare numbers render blank).
 - Errors: EVERY monofile.* call can raise RuntimeError (bad SQL,
   missing table, unapproved host, denied permission). Wrap calls
-  you depend on:
-    try:
-        rows = monofile.db.query("SELECT n FROM counts ORDER BY id DESC LIMIT 1")
-    except RuntimeError as e:
-        print(f"Error: {e}")
-        raise SystemExit(1)
-- CLI mode: read sys.argv (argv[0] is the tool name), read
-  sys.stdin.read() to EOF, print results to stdout, raise
-  SystemExit(0) on success (non-zero on error); the host shows a
-  console pane + finished banner. Arguments are split by the host
-  sheet: simple quoting ('...' or "...") works, but there is NO
-  shell expansion/redirection/comments, and an unquoted backslash
-  eats the next character (C:\data becomes C:data) - document
-  quoting in your tool's own help. Files: you run in a per-run
-  scratch cwd (/scratch, wiped each run); ONE picker-chosen input
-  file is seeded there under a sanitized name (spaces/other unsafe
-  chars become _, e.g. "My Data.csv" -> "My_Data.csv") - read
-  binary inputs from that file, NOT stdin text. Write outputs as
-  files in /scratch; the host offers per-file Save buttons and
-  nothing persists past the run unless the user saves or you store
-  via monofile.db/monofile.kv. Persistent data goes through the
-  bridge only; never claim a scratch file is saved permanently.
-- SELF-DESCRIBING CLI (required): handle --help/-h and the no-args
-  case FIRST, before any db/kv/net/ui/scratch access: print usage
-  and exit 0 with zero side effects (no bridge calls, no writes).
-  The usage text covers: every argument; the stdin format (or "no
-  input needed"); the seeded scratch filename when file-based; 2-3
-  copyable example commands; the output format; exit codes; and any
-  data/network side effects. Bad arguments: print "Error: ..." plus
-  a one-line usage hint to stderr and exit 2. Put the same summary
-  (at most 1200 characters, plain text) in the manifest "usage"
-  field so the host page shows it as the tool's help panel before
-  the first run.
+  you depend on: try: ... except RuntimeError as e:
+  print(f"Error: {e}"); raise SystemExit(1)
+- CLI mode: read sys.argv (argv[0] is the tool name), stdin.read()
+  to EOF, print results to stdout, SystemExit(0) on success
+  (non-zero on error). The host splits arguments: simple quoting
+  ('...' or "...") works; NO shell expansion/redirection/comments;
+  an unquoted backslash eats the next character (C:\data becomes
+  C:data) - document quoting in your help. Per-run scratch cwd
+  (/scratch, wiped each run); ONE picker-chosen input file is
+  seeded under a sanitized name (unsafe chars -> _, "My Data.csv"
+  -> "My_Data.csv"): read binary inputs there, not stdin text.
+  Write outputs to /scratch (host per-file Save buttons); nothing
+  persists past the run unless saved or stored via db/kv - never
+  claim a scratch file is saved permanently.
+- SELF-DESCRIBING CLI (required): handle --help/-h and no-args
+  FIRST, before any db/kv/net/ui/scratch access: print usage, exit
+  0, zero side effects. Usage covers every argument, stdin format
+  (or "no input needed"), seeded scratch filename if file-based,
+  2-3 copyable examples, output format, exit codes, side effects.
+  Bad args: "Error: ..." + one-line usage hint to stderr, exit 2.
+  Same summary (<=1200 chars) in manifest "usage" for the host
+  help panel.
 ''';
 
 const String _pythonExample = r'''
@@ -393,14 +370,13 @@ Python COMMENTS so the pasted file still parses:
 import sys
 import monofile
 
-USAGE = ("count - increments the saved counter and prints it.\n"
-         "Usage: run with no arguments and no input.\n"
-         "Output: one line, count=<n>. Example: just press Run.")
-if len(sys.argv) > 1:
-    if sys.argv[1] in ("--help", "-h") and len(sys.argv) == 2:
-        print(USAGE)
-        raise SystemExit(0)
-    print(f"Error: unexpected argument {sys.argv[1]!r}", file=sys.stderr)
+USAGE = "count - increments the saved counter. No arguments/input. Prints count=<n>."
+args = sys.argv[1:]
+if args in (["--help"], ["-h"]):
+    print(USAGE)
+    raise SystemExit(0)
+if args:
+    print(f"Error: unexpected argument {args[0]!r}", file=sys.stderr)
     print(USAGE, file=sys.stderr)
     raise SystemExit(2)
 try:
@@ -453,21 +429,17 @@ const String _manifestPySection = r'''
 (schema.version and each "to" bare ints - "1.0" parses 0 = NO tables;
 version/minHost dotted-numeric strings; lists for permissions/
 allowlist/migrations; host checks chain NUMBERING only: version =
-highest "to", exactly 1..N from 0). Add ONE more key for CLI tools:
-"usage" (plain text, at most 1200 chars: what it does, its
-arguments/input, its output shape) - the host page shows it as the
-help panel:
+highest "to", exactly 1..N from 0). Add "usage" (plain text <=1200 chars: purpose, arguments/input,
+output) for CLI tools - the host page shows it as the help panel:
 # monofile-manifest: {"id":"com.yourname.counter","name":"Counter","version":"1.0","minHost":"1.0","runtime":["python"],"permissions":[],"network":{"mode":"deny","allowlist":[]},"schema":{"version":1,"migrations":[{"to":1,"sql":"CREATE TABLE counts (id INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);"}]},"usage":"Increments the saved count and prints count=<n>. No arguments or input needed."}
 ''';
 
 const String _bridgePyRules = r'''
 4) BRIDGE (Python, synchronous): import monofile. Same SQL rules/
-caps, error-raising and limits as the PYTHON TAIL below - read it
-as normative. Persist only via monofile.db/kv; scratch files are
-per-run only (see tail). The only supported permission string is
-exactly `notifications`; network hosts are bare lowercase dotted
-DNS names in network.allowlist (the LIST decides; "mode" ignored;
-empty = deny).
+caps/limits as the PYTHON TAIL below (normative). Persist only via
+db/kv; scratch is per-run. Only permission string: `notifications`.
+Hosts: bare lowercase DNS names in network.allowlist (LIST decides;
+"mode" ignored; empty = deny).
 ''';
 
 String _pythonCoreFor(bool qna) =>
