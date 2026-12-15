@@ -770,3 +770,31 @@ this round.
   through the same shell); Improve from the Builder list
   entry (same dialog function; runner entry tested live);
   Python and Hybrid agent execution (gated by design).
+
+## Addendum 2026-12-16 (1.6.1 fix slice, VC 4028)
+
+Signed arm64 VC 4028 on TECNO KL6. Shots 248 to 258 in
+/tmp/opencode/monofile-evidence/ (wave-a.log). Fixes the three
+items recorded after the 1.6.0 assessment:
+
+- Result dialog dismissal: showAgentResultDialog now pops to
+  the library root after every successful apply when its
+  context is still mounted. Widget tests pin both shapes
+  (Improve-style override pops here; Console-style override
+  that pre-popped stays safe). flutter test 150/150.
+- Live re-verification: agent Improve on Bacolod Daily
+  Weather (heading larger, nothing else) passed checks,
+  viewable preview at 29138 characters (shot 255), and
+  tapping Update app popped straight to the library with
+  the card at v1.0.1 and no dialog remaining (shots 256,
+  257). The dialog-stays-open defect from shots 227 is gone.
+- Agent dialog primary labels: Create app (New/Convert,
+  unchanged), Improve app in the Improve flow (shot 254),
+  Create fix in the Console Fix flow (shot 258). Cancel from
+  the Console Fix agent dialog leaves Habits running with
+  its data intact.
+- docs/screenshots/builder.png recaptured from the current
+  Builder screen (guidebook cards, no prototype card;
+  shot 251), resized to the established 540x1230.
+- Catalog pin unchanged (8ac4be8); pinned browse already
+  verified on the 1.6.0 release build (shot 250).
