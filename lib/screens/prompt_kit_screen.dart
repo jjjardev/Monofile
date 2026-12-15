@@ -353,50 +353,67 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     final qnaNotifier = ValueNotifier<bool>(widget.store.prefs.qnaMode);
     final sourceController = TextEditingController();
     final notesController = TextEditingController();
-    final proceed = await showDialog<bool>(
+    var route = _NewAppRoute.copy;
+    final proceedResult = await showDialog<({bool proceed, bool useAgent})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Convert a file to Monofile'),
-        content: SizedBox(
-          width: dialogWidth(ctx),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features cannot carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.folder_open),
-                        label: const Text('Choose file'),
-                        onPressed: () async {
-                          final picked = await FilePicker.pickFiles(
-                            type: FileType.custom,
-                            allowedExtensions: ['html', 'htm', 'py', 'txt'],
-                          );
-                          if (picked.isEmpty || !ctx.mounted) return;
-                          final messenger = ScaffoldMessenger.of(ctx);
-                          final f = picked.single;
-                          // Streamed 32 MiB cap, counted during the read
-                          // Same bound as every intake path.
-                          final Uint8List bytes;
-                          if (f.path != null) {
-                            final out = BytesBuilder(copy: false);
-                            var total = 0;
-                            await for (final chunk in File(
-                              f.path!,
-                            ).openRead()) {
-                              total += chunk.length;
-                              if (total > kMaxIntakeBytes) {
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Convert a file to Monofile'),
+          content: SizedBox(
+            width: dialogWidth(ctx),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Paste the complete existing .html/.htm, .py, .txt or hybrid file, choose it from your files, or paste from the clipboard. It goes into the prompt for the AI, which rewrites it in Monofile format. Some features cannot carry over (local servers, sockets, remote fonts/images); the AI must list anything it drops or reshapes in its CHECK notes. Existing saved data does not transfer - the converted app starts empty.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.folder_open),
+                          label: const Text('Choose file'),
+                          onPressed: () async {
+                            final picked = await FilePicker.pickFiles(
+                              type: FileType.custom,
+                              allowedExtensions: ['html', 'htm', 'py', 'txt'],
+                            );
+                            if (picked.isEmpty || !ctx.mounted) return;
+                            final messenger = ScaffoldMessenger.of(ctx);
+                            final f = picked.single;
+                            // Streamed 32 MiB cap, counted during the read
+                            // Same bound as every intake path.
+                            final Uint8List bytes;
+                            if (f.path != null) {
+                              final out = BytesBuilder(copy: false);
+                              var total = 0;
+                              await for (final chunk in File(
+                                f.path!,
+                              ).openRead()) {
+                                total += chunk.length;
+                                if (total > kMaxIntakeBytes) {
+                                  messenger.showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'That file is larger than the 32 MB limit.',
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                out.add(chunk);
+                              }
+                              bytes = out.takeBytes();
+                            } else {
+                              bytes = await f.readAsBytes();
+                              if (bytes.length > kMaxIntakeBytes) {
                                 messenger.showSnackBar(
                                   const SnackBar(
                                     content: Text(
@@ -406,170 +423,299 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                                 );
                                 return;
                               }
-                              out.add(chunk);
                             }
-                            bytes = out.takeBytes();
-                          } else {
-                            bytes = await f.readAsBytes();
-                            if (bytes.length > kMaxIntakeBytes) {
+                            final String text;
+                            try {
+                              text = utf8.decode(bytes);
+                            } catch (_) {
                               messenger.showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'That file is larger than the 32 MB limit.',
+                                    'That file is not readable text, so it cannot be used as the source file.',
                                   ),
                                 ),
                               );
                               return;
                             }
-                          }
-                          final String text;
-                          try {
-                            text = utf8.decode(bytes);
-                          } catch (_) {
+                            if (!ctx.mounted) return;
+                            if (!await _confirmReplaceSource(
+                              ctx,
+                              sourceController,
+                            )) {
+                              return;
+                            }
+                            sourceController.text = text;
                             messenger.showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'That file is not readable text, so it cannot be used as the source file.',
+                                  'Loaded ${f.name} (${bytes.length} bytes).',
                                 ),
                               ),
                             );
-                            return;
-                          }
-                          if (!ctx.mounted) return;
-                          if (!await _confirmReplaceSource(
-                            ctx,
-                            sourceController,
-                          )) {
-                            return;
-                          }
-                          sourceController.text = text;
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Loaded ${f.name} (${bytes.length} bytes).',
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.paste),
-                        label: const Text('Paste'),
-                        onPressed: () async {
-                          final messenger = ScaffoldMessenger.of(ctx);
-                          final data = await Clipboard.getData('text/plain');
-                          if (data?.text == null || data!.text!.isEmpty) {
+                          },
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.paste),
+                          label: const Text('Paste'),
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(ctx);
+                            final data = await Clipboard.getData('text/plain');
+                            if (data?.text == null || data!.text!.isEmpty) {
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Clipboard has no text to paste.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            if (!ctx.mounted) return;
+                            if (!await _confirmReplaceSource(
+                              ctx,
+                              sourceController,
+                            )) {
+                              return;
+                            }
+                            sourceController.text = data.text!;
                             messenger.showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'Clipboard has no text to paste.',
+                                  'Pasted ${data.text!.length} characters.',
                                 ),
                               ),
                             );
-                            return;
-                          }
-                          if (!ctx.mounted) return;
-                          if (!await _confirmReplaceSource(
-                            ctx,
-                            sourceController,
-                          )) {
-                            return;
-                          }
-                          sourceController.text = data.text!;
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Pasted ${data.text!.length} characters.',
-                              ),
-                            ),
-                          );
-                        },
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    SizedBox(
+                      height: 190,
+                      child: TextField(
+                        controller: sourceController,
+                        maxLines: null,
+                        expands: true,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Source file',
+                          hintText: 'Paste the existing file here...',
+                          border: OutlineInputBorder(),
+                        ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  SizedBox(
-                    height: 190,
-                    child: TextField(
-                      controller: sourceController,
-                      maxLines: null,
-                      expands: true,
-                      autofocus: true,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: sourceController,
+                      builder: (context, v, child) => Text(
+                        v.text.trim().isEmpty
+                            ? 'No source file yet'
+                            : '${utf8.encode(v.text).length} bytes of source (the final prompt is longer)',
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: notesController,
+                      maxLines: 3,
                       decoration: const InputDecoration(
-                        labelText: 'Source file',
-                        hintText: 'Paste the existing file here...',
+                        labelText: 'Notes for the AI (optional)',
+                        hintText:
+                            'e.g. Keep the dark theme; the sync button must stay',
                         border: OutlineInputBorder(),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: sourceController,
-                    builder: (context, v, child) => Text(
-                      v.text.trim().isEmpty
-                          ? 'No source file yet'
-                          : '${utf8.encode(v.text).length} bytes of source (the final prompt is longer)',
-                      style: Theme.of(ctx).textTheme.bodySmall,
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      'How do you want to convert it?',
+                      style: Theme.of(ctx).textTheme.titleSmall,
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  TextField(
-                    controller: notesController,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Notes for the AI (optional)',
-                      hintText:
-                          'e.g. Keep the dark theme; the sync button must stay',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: qnaNotifier,
-                    builder: (context, qnaOn, child) => SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('QnA first'),
-                      subtitle: const Text(
-                        'The AI first checks whether this file can be converted to Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of converting straight away.',
+                    const SizedBox(height: AppSpacing.xs),
+                    SegmentedButton<_NewAppRoute>(
+                      style: SegmentedButton.styleFrom(
+                        minimumSize: const Size(64, 48),
                       ),
-                      value: qnaOn,
-                      onChanged: (v) {
-                        qnaNotifier.value = v;
-                        unawaited(widget.store.setQnaMode(v));
-                      },
+                      segments: const [
+                        ButtonSegment(
+                          value: _NewAppRoute.copy,
+                          icon: Icon(Icons.copy),
+                          label: Text('Copy prompt'),
+                        ),
+                        ButtonSegment(
+                          value: _NewAppRoute.agent,
+                          icon: Icon(Icons.auto_fix_high),
+                          label: Text('Convert with AI here'),
+                        ),
+                      ],
+                      selected: {route},
+                      onSelectionChanged: (s) =>
+                          setDialogState(() => route = s.first),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      route == _NewAppRoute.copy
+                          ? 'Default. You copy the prompt and paste it into any AI chat yourself.'
+                          : 'Your source file is sent to the provider below. You see exactly what will be sent before every send.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: qnaNotifier,
+                      builder: (context, qnaOn, child) => SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('QnA first'),
+                        subtitle: Text(
+                          route == _NewAppRoute.agent
+                              ? 'QnA first works only with the copy-prompt route. On-phone conversion builds straight away.'
+                              : 'The AI first checks whether this file can be converted to Monofile, then asks a few multiple-choice questions (recommended answers marked) and waits for your replies instead of converting straight away.',
+                        ),
+                        value: qnaOn,
+                        onChanged: route == _NewAppRoute.agent
+                            ? null
+                            : (v) {
+                                qnaNotifier.value = v;
+                                unawaited(widget.store.setQnaMode(v));
+                              },
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: sourceController,
-            builder: (context, v, child) => FilledButton(
-              onPressed: v.text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(ctx, true),
-              child: const Text('Create prompt'),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(ctx, (proceed: false, useAgent: false)),
+              child: const Text('Cancel'),
             ),
-          ),
-        ],
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: sourceController,
+              builder: (context, v, child) => FilledButton(
+                onPressed: v.text.trim().isEmpty
+                    ? null
+                    : () async {
+                        if (route == _NewAppRoute.copy) {
+                          Navigator.pop(ctx, (proceed: true, useAgent: false));
+                          return;
+                        }
+                        final detected = detectFormat(
+                          sourceController.text.trim(),
+                        );
+                        if (detected != AppFormat.html) {
+                          final useCopy = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dctx) => AlertDialog(
+                              title: const Text(
+                                'On-phone conversion is HTML-only',
+                              ),
+                              content: Text(
+                                detected == AppFormat.hybrid
+                                    ? 'This source looks hybrid (HTML plus embedded Python). On-phone conversion supports HTML only in this version. Copy-prompt Convert supports it.'
+                                    : 'This source looks like Python or plain text, not HTML. On-phone conversion supports HTML only in this version. Copy-prompt Convert supports it.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dctx, false),
+                                  child: const Text('Keep editing'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(dctx, true),
+                                  child: const Text('Use copy-prompt Convert'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (useCopy == true) {
+                            setDialogState(() => route = _NewAppRoute.copy);
+                          }
+                          return;
+                        }
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx, (proceed: true, useAgent: true));
+                      },
+                child: Text(
+                  route == _NewAppRoute.copy
+                      ? 'Create prompt'
+                      : 'Convert with AI here',
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
+    final capturedSource = sourceController.text;
+    final capturedNotes = notesController.text;
+    final capturedQna = qnaNotifier.value;
     qnaNotifier.dispose();
-    if (proceed != true || !mounted) return;
-    await _showPrompt(
-      'Convert to Monofile',
-      buildConverterPrompt(
-        sourceCode: sourceController.text,
-        notes: notesController.text,
-        qna: qnaNotifier.value,
-      ),
+    sourceController.dispose();
+    notesController.dispose();
+    final pr = proceedResult;
+    if (pr == null || !pr.proceed || !mounted) return;
+    if (!pr.useAgent) {
+      await _showPrompt(
+        'Convert a file to Monofile',
+        buildConverterPrompt(
+          sourceCode: capturedSource,
+          notes: capturedNotes,
+          qna: capturedQna,
+        ),
+      );
+      return;
+    }
+    final effectiveNotes = capturedNotes.trim().isEmpty
+        ? 'Convert faithfully: preserve the source name, layout, colours and features as closely as the Monofile contract allows. List every feature you drop or reshape, and any source data that cannot carry over, in CHECK note lines.'
+        : capturedNotes.trim();
+    final agentPrompt = buildConverterPrompt(
+      sourceCode: capturedSource,
+      notes: effectiveNotes,
+      qna: false,
+    );
+    if (agentPrompt.length > 90000) {
+      final useCopy = await showDialog<bool>(
+        context: context,
+        builder: (dctx) => AlertDialog(
+          title: const Text('Too large to send here'),
+          content: Text(
+            'That prompt is ${agentPrompt.length} characters. On-phone conversion can send up to 90000 characters here. Use copy-prompt Convert instead.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dctx, true),
+              child: const Text('Use copy-prompt Convert'),
+            ),
+          ],
+        ),
+      );
+      if (useCopy != true || !mounted) return;
+      await _showPrompt(
+        'Convert a file to Monofile',
+        buildConverterPrompt(
+          sourceCode: capturedSource,
+          notes: capturedNotes,
+          qna: capturedQna,
+        ),
+      );
+      return;
+    }
+    await _showAgentPrototype(
+      promptTextOverride: agentPrompt,
+      expectedFormat: AppFormat.html,
+      sourceLabel: 'Converted with AI on this phone (prototype)',
+      onCopyPromptInstead: () async {
+        await _showPrompt(
+          'Convert a file to Monofile',
+          buildConverterPrompt(
+            sourceCode: capturedSource,
+            notes: capturedNotes,
+            qna: capturedQna,
+          ),
+        );
+      },
     );
   }
 
@@ -735,7 +881,12 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     return result ?? false;
   }
 
-  Future<void> _showAgentPrototype({String? promptTextOverride}) async {
+  Future<void> _showAgentPrototype({
+    String? promptTextOverride,
+    AppFormat? expectedFormat,
+    String sourceLabel = 'Created with AI on this phone (prototype)',
+    Future<void> Function()? onCopyPromptInstead,
+  }) async {
     // DeepSeek is the default preset (D110); the last used provider
     // and model are remembered in prefs, keys in the Keystore.
     final savedProvider = widget.store.prefs.agentProvider;
@@ -1133,6 +1284,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
     final model = modelController.text.trim();
     final idea = ideaController.text.trim();
     final preset = kAgentProviderPresets.firstWhere((p) => p.id == provider);
+    final usedPromptText = promptTextOverride ?? variantNewHtml(idea: idea);
     final baseUrl = provider == 'custom'
         ? urlController.text.trim()
         : preset.baseUrl;
@@ -1188,7 +1340,8 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
         baseUrl: baseUrl,
         apiKey: apiKey,
         model: model,
-        promptText: promptTextOverride ?? variantNewHtml(idea: idea),
+        promptText: usedPromptText,
+        expectedFormat: expectedFormat,
         maxTokensPerCall: parsedMaxTokens,
         timeoutSeconds: timeoutSecs,
         extraBody: extraBody,
@@ -1211,7 +1364,15 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       }
     }
     if (!mounted) return;
-    await _showAgentResult(result);
+    await _showAgentResult(
+      result,
+      sourceLabel: sourceLabel,
+      onCopyPromptInstead:
+          onCopyPromptInstead ??
+          () async {
+            await _showPrompt('New HTML app', usedPromptText);
+          },
+    );
   }
 
   String _agentChecksScopeText(AppFormat f) => switch (f) {
@@ -1223,7 +1384,11 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       'Monofile did not run this page. The checks cover the file format, manifest, saved-data setup on a test copy, and the trust scan only, so JavaScript errors can still appear when you open the app.',
   };
 
-  Future<void> _showAgentResult(AgentResult result) async {
+  Future<void> _showAgentResult(
+    AgentResult result, {
+    String sourceLabel = 'Created with AI on this phone (prototype)',
+    Future<void> Function()? onCopyPromptInstead,
+  }) async {
     if (!mounted) return;
     if (result.transportError != null) {
       await showDialog<void>(
@@ -1232,6 +1397,14 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
           title: const Text('Could not reach the provider'),
           content: Text(result.transportError!),
           actions: [
+            if (onCopyPromptInstead != null)
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await onCopyPromptInstead();
+                },
+                child: const Text('Copy prompt instead'),
+              ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
@@ -1256,11 +1429,28 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                     child: Text('- $f'),
                   ),
+                if (result.notes.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    'Notes from the AI',
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                  SelectableText(scrubAgentSecrets(result.notes)),
+                ],
+                const SizedBox(height: AppSpacing.md),
                 const Text('No app was installed.'),
               ],
             ),
           ),
           actions: [
+            if (onCopyPromptInstead != null)
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await onCopyPromptInstead();
+                },
+                child: const Text('Copy prompt instead'),
+              ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
@@ -1288,6 +1478,14 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                   padding: const EdgeInsets.only(top: AppSpacing.sm),
                   child: Text(w),
                 ),
+              if (result.notes.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Notes from the AI',
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                SelectableText(scrubAgentSecrets(result.notes)),
+              ],
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.sm),
                 child: Text(_agentChecksScopeText(result.format)),
@@ -1309,6 +1507,7 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
               await installAgentCandidate(
                 widget.store,
                 code: result.code!,
+                sourceLabel: sourceLabel,
                 formatLabel: result.formatLabel,
               );
               if (ctx.mounted) {
@@ -1393,7 +1592,6 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
                     TextField(
                       controller: ideaController,
                       maxLines: 4,
-                      autofocus: true,
                       decoration: const InputDecoration(
                         labelText: 'Your app idea',
                         hintText:
@@ -1519,12 +1717,16 @@ class _PromptKitScreenState extends State<PromptKitScreen> {
       );
       return;
     }
+    final agentPrompt = build(
+      idea: result.idea.trim(),
+      designTheme: result.design,
+      qna: false,
+    );
     await _showAgentPrototype(
-      promptTextOverride: build(
-        idea: result.idea.trim(),
-        designTheme: result.design,
-        qna: false,
-      ),
+      promptTextOverride: agentPrompt,
+      onCopyPromptInstead: () async {
+        await _showPrompt(title, agentPrompt);
+      },
     );
   }
 

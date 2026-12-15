@@ -615,6 +615,7 @@ Future<AgentResult> buildAgentCandidate({
   Map<String, dynamic> extraBody = const {},
   int timeoutSeconds = 180,
   Future<bool> Function(AgentRequest request)? confirmSend,
+  AppFormat? expectedFormat,
 }) async {
   const placeholderMarkers = [
     '<describe your app here>',
@@ -721,13 +722,20 @@ Future<AgentResult> buildAgentCandidate({
     }
     final extracted = extractAgentCandidate(reply.content);
     lastFormat = extracted.format;
-    lastNotes = extracted.notes;
+    lastNotes = scrubAgentSecrets(extracted.notes, apiKey: apiKey);
     final candidateCode = stripExportBlock(extracted.code);
+    final formatMismatch =
+        expectedFormat != null && extracted.format != expectedFormat
+        ? 'Expected a ${expectedFormat.name} file here, but the reply was detected as ${extracted.format.name}.'
+        : null;
     // Candidate-contains-key guard: a file embedding the user's
     // credential can never install, and the repair copy is scrubbed.
     final List<String> failures;
     final List<String> warnings;
-    if (apiKey.isNotEmpty && candidateCode.contains(apiKey)) {
+    if (formatMismatch != null) {
+      failures = [formatMismatch];
+      warnings = const [];
+    } else if (apiKey.isNotEmpty && candidateCode.contains(apiKey)) {
       failures = [
         'The candidate contains your provider key text, so it cannot be installed.',
       ];
@@ -807,6 +815,7 @@ Future<AppMeta> installAgentCandidate(
   MonofileStore store, {
   required String code,
   required String formatLabel,
+  String sourceLabel = 'Created with AI on this phone (prototype)',
 }) async {
   final manifest = parseManifest(code);
   final declaredP = manifest?.declaredPermissions ?? const <String>[];
@@ -819,7 +828,7 @@ Future<AppMeta> installAgentCandidate(
         : 'New app',
     version: manifest?.version ?? '1.0',
     format: formatLabel,
-    source: 'Created with AI on this phone (prototype)',
+    source: sourceLabel,
     contentHash: sha256.convert(utf8.encode(code)).toString(),
     createdAt: DateTime.now(),
     lastOpenedAt: DateTime.now(),
@@ -849,7 +858,7 @@ Future<AppMeta> installAgentCandidate(
     await store.recordCurrentState(
       meta,
       reason: HistoryReason.install,
-      label: 'Created with AI on this phone',
+      label: sourceLabel.replaceAll(' (prototype)', ''),
     );
   } catch (e) {
     debugPrint('agent install history record failed: ${e.runtimeType}');
