@@ -143,7 +143,7 @@ it): `storePassword`, `keyPassword`, `keyAlias`, `storeFile`.
 
 Verified on a real device (TECNO KL6, Android 14): HTML, Python
 CLI/UI, and hybrid apps all run offline with private databases and safe
-upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.6.0);
+upgrades. Tagged releases are on GitHub (signed sideloads, v1.0.0–v1.6.1);
 v1.6.0 adds the optional bring-your-own-key agent routes (New, Convert,
 Improve, and Console Fix; copy-paste stays the default everywhere),
 an encrypted whole-library move bundle, home-screen shortcuts with

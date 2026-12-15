@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-16
+
+Patch release for the 1.6.0 agent flow defects found on device
+the same week.
+
+### Fixed
+- Agent result dialog now closes to the library after a
+  successful Improve update (it previously stayed open with
+  Update still tappable, risking a second apply).
+- Agent dialog primary reads Improve app / Create fix in the
+  Improve and Console Fix flows instead of Create app.
+- README Builder screenshot recaptured (showed the removed
+  prototype card).
+
 ## [1.6.0] - 2026-12-15
 
 Bring-your-own-key agent routes, encrypted library move bundle,
