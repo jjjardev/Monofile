@@ -59,6 +59,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     _sortMode = store.sortMode; // persisted choice (UX4-08)
+    _libraryGrid = store.prefs.libraryGrid;
     widget.intake.addListener(_onIntake);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowOnboarding());
   }
@@ -137,6 +138,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   int _sortMode = 0; // 0 recent, 1 A-Z, 2 recently added
+  bool _libraryGrid = false; // persisted grid/list showcase (rev17)
 
   List<AppMeta> get _visible {
     final q = _query.trim().toLowerCase();
@@ -309,73 +311,88 @@ class _LibraryScreenState extends State<LibraryScreen> {
           title: const Text('Protect this backup'),
           content: SizedBox(
             width: dialogWidth(ctx),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'If you forget this password, this backup cannot be recovered - Monofile does not keep a copy of it.',
-                ),
-                const SizedBox(height: AppSpacing.md),
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: pw,
-                  builder: (context, v, child) {
-                    final len = v.text.length;
-                    final hint = len < 8
-                        ? 'Use at least 8 characters - a short phrase you can remember works well.'
-                        : len < 12
-                        ? 'Okay, but longer is safer.'
-                        : 'Good length.';
-                    return TextField(
-                      controller: pw,
-                      obscureText: obscure1,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        helperText: hint,
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            obscure1 ? Icons.visibility : Icons.visibility_off,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'If you forget this password, this backup cannot be recovered - Monofile does not keep a copy of it.',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: pw,
+                      builder: (context, v, child) {
+                        final len = v.text.length;
+                        final hint = len < 8
+                            ? 'Use at least 8 characters - a short phrase you can remember works well.'
+                            : len < 12
+                            ? 'Okay, but longer is safer.'
+                            : 'Good length.';
+                        return TextField(
+                          controller: pw,
+                          obscureText: obscure1,
+                          enableSuggestions: false,
+                          autocorrect: false,
+                          decoration: InputDecoration(
+                            labelText: 'Password',
+                            helperText: hint,
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                obscure1
+                                    ? Icons.visibility
+                                    : Icons.visibility_off,
+                              ),
+                              tooltip: obscure1
+                                  ? 'Show password'
+                                  : 'Hide password',
+                              onPressed: () =>
+                                  setDialogState(() => obscure1 = !obscure1),
+                            ),
                           ),
-                          tooltip: obscure1 ? 'Show password' : 'Hide password',
-                          onPressed: () =>
-                              setDialogState(() => obscure1 = !obscure1),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: AppSpacing.md),
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: confirm,
-                  builder: (context, v, child) {
-                    final mismatch = v.text.isNotEmpty && v.text != pw.text;
-                    return TextField(
-                      controller: confirm,
-                      obscureText: obscure2,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      decoration: InputDecoration(
-                        labelText: 'Confirm password',
-                        errorText: mismatch
-                            ? "Those passwords don't match"
-                            : null,
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            obscure2 ? Icons.visibility : Icons.visibility_off,
+                        );
+                      },
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: confirm,
+                      builder: (context, v, child) {
+                        final mismatch = v.text.isNotEmpty && v.text != pw.text;
+                        return TextField(
+                          controller: confirm,
+                          obscureText: obscure2,
+                          enableSuggestions: false,
+                          autocorrect: false,
+                          decoration: InputDecoration(
+                            labelText: 'Confirm password',
+                            errorText: mismatch
+                                ? "Those passwords don't match"
+                                : null,
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                obscure2
+                                    ? Icons.visibility
+                                    : Icons.visibility_off,
+                              ),
+                              tooltip: obscure2
+                                  ? 'Show confirm password'
+                                  : 'Hide confirm password',
+                              onPressed: () =>
+                                  setDialogState(() => obscure2 = !obscure2),
+                            ),
                           ),
-                          tooltip: obscure2 ? 'Show password' : 'Hide password',
-                          onPressed: () =>
-                              setDialogState(() => obscure2 = !obscure2),
-                        ),
-                      ),
-                    );
-                  },
+                        );
+                      },
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           actions: [
@@ -433,34 +450,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
             title: Text('Unlock ${env.appName} backup'),
             content: SizedBox(
               width: dialogWidth(ctx),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Created ${_fmtDate(env.createdAt)}'),
-                  const SizedBox(height: AppSpacing.md),
-                  TextField(
-                    controller: controller,
-                    obscureText: obscure,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: 'Backup password',
-                      errorText: errorText,
-                      border: const OutlineInputBorder(),
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscure ? Icons.visibility : Icons.visibility_off,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: dialogMaxHeight(ctx, fraction: 0.85),
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Created ${_fmtDate(env.createdAt)}'),
+                      const SizedBox(height: AppSpacing.md),
+                      TextField(
+                        controller: controller,
+                        obscureText: obscure,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          labelText: 'Backup password',
+                          errorText: errorText,
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              obscure ? Icons.visibility : Icons.visibility_off,
+                            ),
+                            tooltip: obscure
+                                ? 'Show password'
+                                : 'Hide password',
+                            onPressed: () =>
+                                setDialogState(() => obscure = !obscure),
+                          ),
                         ),
-                        tooltip: obscure ? 'Show password' : 'Hide password',
-                        onPressed: () =>
-                            setDialogState(() => obscure = !obscure),
+                        onSubmitted: (v) => Navigator.pop(ctx, v),
                       ),
-                    ),
-                    onSubmitted: (v) => Navigator.pop(ctx, v),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
             actions: [
@@ -2011,7 +2037,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _showAppDetails(AppMeta a) async {
     final sizesF = store.appSizes(a);
-    await showDialog<void>(
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) {
         final theme = Theme.of(ctx);
@@ -2106,6 +2132,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             'Total on this device',
                             formatBytes(s.totalBytes),
                           ),
+                          const SizedBox(height: AppSpacing.md),
+                          Text(
+                            'Copy or export this app',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            'Use the buttons below to share this app as a file, protect it with a password, or duplicate it on this device.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                           Text(
                             'Exports matching this name is an estimate by file name and is not counted in the total. Sizes are measured when this sheet opens and can change while an app runs.',
                             style: theme.textTheme.bodySmall?.copyWith(
@@ -2121,14 +2159,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
           actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'duplicate'),
+              child: const Text('Duplicate'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'export_code'),
+              child: const Text('Code only'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'export_data'),
+              child: const Text('With data'),
+            ),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Done'),
+              onPressed: () => Navigator.pop(ctx, 'backup_encrypted'),
+              child: const Text('Encrypted backup'),
             ),
           ],
         );
       },
     );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'export_data':
+        await _export(a, withData: true);
+        break;
+      case 'export_code':
+        await _export(a, withData: false);
+        break;
+      case 'backup_encrypted':
+        await _backupEncrypted(a);
+        break;
+      case 'duplicate':
+        await _duplicateApp(a);
+        break;
+    }
   }
 
   Future<void> _renameApp(AppMeta a) async {
@@ -2439,6 +2504,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  /// Long-press shortcut (rev17): opens the same app menu anchored
+  /// at the pressed tile/card.
+  Future<void> _openAppMenu(AppMeta a, BuildContext from) async {
+    final box = from.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final v = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        rect,
+        Offset.zero & MediaQuery.of(context).size,
+      ),
+      items: _appMenuItems(a),
+    );
+    if (v != null) await _onAppAction(a, v);
+  }
+
   List<PopupMenuEntry<String>> _appMenuItems(AppMeta a) {
     final scheme = Theme.of(context).colorScheme;
     // Cached flag (PERF6-11): no sync directory IO while building a menu.
@@ -2450,18 +2532,48 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Text(label, style: TextStyle(color: color)),
       ],
     );
+    // Export trio with outcome subtitles (rev17, lens 5): the three
+    // exports differ in data/password, and users conflated them.
+    Widget exportItem(IconData icon, String label, String sub) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        item(icon, label),
+        Padding(
+          padding: const EdgeInsets.only(left: 40, top: 2),
+          child: Text(
+            sub,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
     return [
       PopupMenuItem(
         value: 'export_data',
-        child: item(Icons.upload_file, 'Export with data'),
+        child: exportItem(
+          Icons.upload_file,
+          'Export with data',
+          'App + saved data in a file you can share',
+        ),
       ),
       PopupMenuItem(
         value: 'export_code',
-        child: item(Icons.code, 'Export code only'),
+        child: exportItem(
+          Icons.code,
+          'Export code only',
+          'Just the app file; starts with empty saved data',
+        ),
       ),
       PopupMenuItem(
         value: 'backup_encrypted',
-        child: item(Icons.enhanced_encryption, 'Export encrypted backup'),
+        child: exportItem(
+          Icons.enhanced_encryption,
+          'Export encrypted backup',
+          'App + data protected by a password (.bak)',
+        ),
       ),
       const PopupMenuDivider(),
       PopupMenuItem(
@@ -2486,7 +2598,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       PopupMenuItem(
         value: 'duplicate',
-        child: item(Icons.content_copy_outlined, 'Duplicate'),
+        child: exportItem(
+          Icons.content_copy_outlined,
+          'Duplicate in library',
+          'A separate copy on this device; no file leaves',
+        ),
+      ),
+      PopupMenuItem(
+        value: 'copy_code',
+        child: exportItem(
+          Icons.copy,
+          'Copy app code',
+          'Paste the app file anywhere as text',
+        ),
       ),
       PopupMenuItem(
         value: 'rollback',
@@ -2515,6 +2639,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _permissions(a);
       case 'tags':
         await _editTags(a);
+      case 'copy_code':
+        final codeText = stripExportBlock(
+          await store.codeFile(a).readAsString(),
+        );
+        await Clipboard.setData(ClipboardData(text: codeText));
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('App code copied.')));
+        }
+        break;
       case 'history':
         await Navigator.push(
           context,
@@ -2566,6 +2701,96 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// One numbered step row for the empty-library state, merged into a
   /// single TalkBack stop (Stage-2).
   Widget _emptyStep(int n, String text) => StepRow(n: n, text: text);
+
+  Widget _gridThumb(AppMeta a) {
+    if (a.thumbReady) {
+      return Image.file(
+        store.thumbFile(a),
+        width: double.infinity,
+        height: double.infinity,
+        cacheWidth: 360,
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        errorBuilder: (_, _, _) => Center(child: _initialTile(a)),
+      );
+    }
+    return Center(child: _initialTile(a));
+  }
+
+  Widget _gridCard(AppMeta a) {
+    return Card(
+      child: Stack(
+        children: [
+          InkWell(
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => RunnerScreen(store: store, app: a),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
+            onLongPress: () => _openAppMenu(a, context),
+            child: MergeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(AppRadius.md),
+                        ),
+                        child: _gridThumb(a),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.sm,
+                      AppSpacing.md,
+                      0,
+                    ),
+                    child: Text(
+                      a.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.xs,
+                      AppSpacing.md,
+                      AppSpacing.sm,
+                    ),
+                    child: Text(
+                      'v${a.version} \u00b7 ${formatLabel(a.format)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 0,
+            child: PopupMenuButton<String>(
+              tooltip: 'App options for ${a.name}',
+              onSelected: (v) => _onAppAction(a, v),
+              itemBuilder: (_) => _appMenuItems(a),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _thumb(AppMeta a) {
     // Real captured thumbnail from first run when available (D38).
@@ -2686,6 +2911,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         setState(() => _query = '');
                       },
                     ),
+                  IconButton(
+                    icon: Icon(
+                      _libraryGrid ? Icons.view_list : Icons.grid_view,
+                    ),
+                    tooltip: _libraryGrid ? 'Show as list' : 'Show as grid',
+                    onPressed: () {
+                      setState(() => _libraryGrid = !_libraryGrid);
+                      unawaited(store.setLibraryGrid(_libraryGrid));
+                    },
+                  ),
                   PopupMenuButton<int>(
                     icon: const Icon(Icons.sort),
                     tooltip: 'Sort apps',
@@ -2846,7 +3081,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   ),
                                   const SizedBox(height: AppSpacing.sm),
                                   const Text(
-                                    'Example apps you can download (needs internet once; the apps then work offline) live in the Monofile Apps collection at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Download a file there, then open it here or share it into Monofile.',
+                                    'Example apps you can download (needs internet once; the apps then work offline) live in the Monofile Apps collection at github.com/jjjardev/monofile-apps. Isekai Indexer (an offline anime catalogue) is there too. Tap Browse example apps above to install one right here in Monofile, or download a file from the collection and open/share it in.',
                                     textAlign: TextAlign.center,
                                   ),
                                   const SizedBox(height: AppSpacing.md),
@@ -2946,6 +3181,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ],
                     ),
                   )
+                : _libraryGrid
+                ? GridView.builder(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 190,
+                          mainAxisExtent: 212,
+                          mainAxisSpacing: AppSpacing.md,
+                          crossAxisSpacing: AppSpacing.md,
+                        ),
+                    itemCount: visible.length,
+                    itemBuilder: (ctx, i) => _gridCard(visible[i]),
+                  )
                 : ListView.builder(
                     itemCount: visible.length,
                     itemBuilder: (ctx, i) {
@@ -2973,6 +3221,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           );
                           if (mounted) setState(() {});
                         },
+                        onLongPress: () => _openAppMenu(a, ctx),
                       );
                     },
                   ),
