@@ -292,6 +292,9 @@ class AppMeta {
   DateTime lastOpenedAt;
   bool exportedWithData;
 
+  /// Pinned apps always sort first in the library (rev17, lens 4/7).
+  bool pinned;
+
   /// Transient (not persisted): thumbnail file known to exist, set at
   /// load/capture so build() never stats the disk per tile (Stage-1 perf).
   bool thumbReady = false;
@@ -321,6 +324,7 @@ class AppMeta {
     required this.createdAt,
     required this.lastOpenedAt,
     this.exportedWithData = false,
+    this.pinned = false,
     this.approvedPermissions = const [],
     this.approvedHosts = const [],
     this.deniedPermissions = const [],
@@ -345,9 +349,11 @@ class AppMeta {
     'deniedPermissions': deniedPermissions,
     'deniedHosts': deniedHosts,
     'permissionsAskedAtMs': permissionsAskedAtMs,
+    'pinned': pinned,
   };
 
   factory AppMeta.fromJson(Map<String, dynamic> j) => AppMeta(
+    pinned: j['pinned'] == true,
     uuid: j['uuid'] as String,
     manifestId: j['manifestId'] as String?,
     name: j['name'] as String,

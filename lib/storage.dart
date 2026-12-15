@@ -587,6 +587,7 @@ class MonofileStore {
         createdAt: DateTime.now(),
         lastOpenedAt: DateTime.now(),
         tags: copyTags ? List<String>.of(source.tags) : const [],
+        pinned: source.pinned,
         approvedPermissions: declaredP
             .where(approvedPermissions.contains)
             .toList(),

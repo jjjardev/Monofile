@@ -154,6 +154,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               a.format.toLowerCase().contains(q) ||
               a.tags.any((t) => t.toLowerCase().contains(q));
         }).toList()..sort((a, b) {
+          // Pinned apps always stay on top (rev17), within every sort.
+          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
           if (_sortMode == 1) {
             return lowerName[a.uuid]!.compareTo(lowerName[b.uuid]!);
           }
@@ -2585,6 +2587,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         child: item(Icons.sell_outlined, 'Edit tags'),
       ),
       PopupMenuItem(
+        value: 'pin',
+        child: item(
+          a.pinned ? Icons.push_pin_outlined : Icons.push_pin,
+          a.pinned ? 'Unpin' : 'Pin to top',
+        ),
+      ),
+      PopupMenuItem(
         value: 'history',
         child: item(Icons.timeline, 'Version history'),
       ),
@@ -2649,6 +2658,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             context,
           ).showSnackBar(const SnackBar(content: Text('App code copied.')));
         }
+        break;
+      case 'pin':
+        a.pinned = !a.pinned;
+        await store.save();
+        if (mounted) setState(() {});
         break;
       case 'history':
         await Navigator.push(
@@ -2768,7 +2782,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       AppSpacing.sm,
                     ),
                     child: Text(
-                      'v${a.version} \u00b7 ${formatLabel(a.format)}',
+                      '${a.pinned ? 'Pinned \u00b7 ' : ''}v${a.version} \u00b7 ${formatLabel(a.format)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall,
@@ -3202,7 +3216,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         leading: ExcludeSemantics(child: _thumb(a)),
                         title: Text(a.name),
                         subtitle: Text(
-                          'v${a.version} · ${formatLabel(a.format)} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
+                          '${a.pinned ? 'Pinned · ' : ''}v${a.version} · ${formatLabel(a.format)} · ${_relativeDay(a.lastOpenedAt)}${a.tags.isEmpty ? '' : ' · ${a.tags.join(', ')}'}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
