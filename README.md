@@ -1,3 +1,12 @@
+> **Archived: Monofile is superseded by CubbiFile.**
+>
+> This repository is archived and no longer receives updates. The new app is
+> **CubbiFile**: https://github.com/jjjardev/CubbiFile/releases
+> (application id `com.jjjardev.cubbifile`, a separate install that can sit
+> beside Monofile). App files exported from Monofile can be shared into
+> CubbiFile and are converted on import with their saved data; old Monofile
+> libraries, agent keys, backups and move files do not migrate automatically.
+
 <p align="center">
   <img src="assets/icon.png" alt="Monofile app icon" width="128">
 </p>
